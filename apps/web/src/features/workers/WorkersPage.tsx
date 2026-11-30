@@ -488,10 +488,19 @@ function MaterialDistributionPanel({
   const [targetQuantity, setTargetQuantity] = useState("");
   const [rawPerUnit, setRawPerUnit] = useState("1");
   const [issueQuantity, setIssueQuantity] = useState("");
+  const [pricePerUnit, setPricePerUnit] = useState("");
   const [wageAmount, setWageAmount] = useState("");
   const [date, setDate] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const selectedRawItem = rawItems.find((r) => r.id === selectedRawItemId);
+
+  function handleRawItemChange(nextId: string) {
+    setSelectedRawItemId(nextId);
+    const nextRaw = rawItems.find((r) => r.id === nextId);
+    setPricePerUnit(nextRaw && Number(nextRaw.cost_price || 0) > 0 ? String(nextRaw.cost_price) : "");
+  }
 
   useEffect(() => {
     async function loadDependencies() {
@@ -536,6 +545,14 @@ function MaterialDistributionPanel({
       toast.error("Please enter a valid target quantity");
       return;
     }
+    let parsedPricePerUnit: number | undefined;
+    if (pricePerUnit.trim() !== "") {
+      parsedPricePerUnit = Number(pricePerUnit);
+      if (Number.isNaN(parsedPricePerUnit) || parsedPricePerUnit <= 0) {
+        toast.error("Raw cost per unit must be greater than 0, or leave blank if unknown");
+        return;
+      }
+    }
 
     setSaving(true);
     try {
@@ -546,6 +563,7 @@ function MaterialDistributionPanel({
         quantity: qty,
         raw_per_unit: Number(rawPerUnit) || 1,
         issue_quantity: issueQuantity === "" ? undefined : Number(issueQuantity),
+        ...(parsedPricePerUnit !== undefined ? { price_per_unit: parsedPricePerUnit } : {}),
         wage_amount: Number(wageAmount) || 0,
         date: date || undefined,
         notes: notes.trim() || undefined,
@@ -557,6 +575,7 @@ function MaterialDistributionPanel({
       setTargetQuantity("");
       setRawPerUnit("1");
       setIssueQuantity("");
+      setPricePerUnit("");
       setWageAmount("");
       setNotes("");
       await refresh();
@@ -621,18 +640,30 @@ function MaterialDistributionPanel({
             Raw Material to Issue *
             <select
               value={selectedRawItemId}
-              onChange={(e) => setSelectedRawItemId(e.target.value)}
+              onChange={(e) => handleRawItemChange(e.target.value)}
               className="mt-1.5 w-full rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs outline-none transition focus:border-[#4F6BF5] focus:ring-4 focus:ring-[#4F6BF5]/10"
             >
               <option value="">Select raw item…</option>
               {rawItems.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.name} ({r.quantity} {r.unit} available)
+                  {r.name} ({r.quantity} {r.unit} available · {Number(r.cost_price || 0) > 0 ? `₹${r.cost_price}/${r.unit}` : "Cost unknown"})
                 </option>
               ))}
             </select>
           </label>
+          {selectedRawItem && !(Number(pricePerUnit) > 0) && (
+            <p className="mt-1.5 text-xs font-medium text-amber-700">
+              Raw cost is unknown — set Cost Price on the raw item or enter Raw Cost / Unit below.
+            </p>
+          )}
         </div>
+
+        <Field
+          label="Raw Cost / Unit (₹)"
+          type="number"
+          value={pricePerUnit}
+          onChange={setPricePerUnit}
+        />
 
         <Field
           label="Target Output Quantity *"

@@ -455,6 +455,9 @@ function AssignmentRow({
             {assignment.raw_item_name ? `Raw: ${assignment.raw_item_name} · ` : ""}
             Raw Issued: {assignment.raw_issued_quantity ?? assignment.quantity} · Raw Returned: {assignment.raw_returned_quantity ?? 0}
             {assignment.wastage_quantity !== undefined && ` · Wastage: ${assignment.wastage_quantity}`}
+            {Number(assignment.price_per_unit || 0) > 0
+              ? ` · Unit Cost: ₹${Number(assignment.price_per_unit).toLocaleString("en-IN")}`
+              : " · Unit Cost: Unknown"}
           </p>
         </div>
 
@@ -764,16 +767,28 @@ function AssignWorkerModal({
   onAssigned,
 }: AssignWorkerModalProps) {
   const activeWorkers = workers.filter((w) => w.is_active !== false);
+  const initialRaw = rawItems[0];
   const [productName, setProductName] = useState(lines[0]?.product_name || "");
   const [workerId, setWorkerId] = useState(activeWorkers[0]?.id || "");
-  const [rawItemId, setRawItemId] = useState(rawItems[0]?.id || "");
+  const [rawItemId, setRawItemId] = useState(initialRaw?.id || "");
   const [targetQuantity, setTargetQuantity] = useState("");
   const [rawPerUnit, setRawPerUnit] = useState("1");
   const [issueQuantity, setIssueQuantity] = useState("");
+  const [pricePerUnit, setPricePerUnit] = useState(
+    initialRaw && Number(initialRaw.cost_price || 0) > 0 ? String(initialRaw.cost_price) : ""
+  );
   const [wageAmount, setWageAmount] = useState("");
   const [date, setDate] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const selectedRawItem = rawItems.find((r) => r.id === rawItemId);
+
+  function handleRawItemChange(nextId: string) {
+    setRawItemId(nextId);
+    const nextRaw = rawItems.find((r) => r.id === nextId);
+    setPricePerUnit(nextRaw && Number(nextRaw.cost_price || 0) > 0 ? String(nextRaw.cost_price) : "");
+  }
 
   async function handleAssign(e: React.FormEvent) {
     e.preventDefault();
@@ -794,6 +809,14 @@ function AssignWorkerModal({
       toast.error("Enter a valid target quantity");
       return;
     }
+    let parsedPricePerUnit: number | undefined;
+    if (pricePerUnit.trim() !== "") {
+      parsedPricePerUnit = Number(pricePerUnit);
+      if (Number.isNaN(parsedPricePerUnit) || parsedPricePerUnit <= 0) {
+        toast.error("Raw cost per unit must be greater than 0, or leave blank if unknown");
+        return;
+      }
+    }
     setSaving(true);
     try {
       await api.post(`/workers/${workerId}/materials/`, {
@@ -803,6 +826,7 @@ function AssignWorkerModal({
         quantity: qty,
         raw_per_unit: Number(rawPerUnit) || 1,
         issue_quantity: issueQuantity === "" ? undefined : Number(issueQuantity),
+        ...(parsedPricePerUnit !== undefined ? { price_per_unit: parsedPricePerUnit } : {}),
         wage_amount: Number(wageAmount) || 0,
         date: date || undefined,
         notes: notes.trim() || undefined,
@@ -872,17 +896,39 @@ function AssignWorkerModal({
               Raw Material Item *
               <select
                 value={rawItemId}
-                onChange={(e) => setRawItemId(e.target.value)}
+                onChange={(e) => handleRawItemChange(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs outline-none transition focus:border-[#4F6BF5] focus:ring-4 focus:ring-[#4F6BF5]/10"
               >
                 <option value="">Select raw item…</option>
                 {rawItems.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.name} ({r.quantity} {r.unit} in stock)
+                    {r.name} ({r.quantity} {r.unit} in stock · {Number(r.cost_price || 0) > 0 ? `₹${r.cost_price}/${r.unit}` : "Cost unknown"})
                   </option>
                 ))}
               </select>
             </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
+                Raw Cost / Unit (₹)
+                <input
+                  type="number"
+                  value={pricePerUnit}
+                  onChange={(e) => setPricePerUnit(e.target.value)}
+                  placeholder="Cost unknown"
+                  className="mt-1 w-full rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs outline-none transition focus:border-[#4F6BF5] focus:ring-4 focus:ring-[#4F6BF5]/10"
+                />
+              </label>
+            </div>
+            <div className="flex items-end pb-1">
+              {selectedRawItem && !(Number(pricePerUnit) > 0) && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+                  Raw cost is unknown; profit preview will flag this material until cost is set.
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

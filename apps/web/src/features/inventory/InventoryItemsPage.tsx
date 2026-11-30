@@ -164,7 +164,7 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
     ["unit", "Unit", "text"],
     ["quantity", "Quantity", "number"],
     ["selling_price", "Selling Price", "number"],
-    ["cost_price", "Cost Price", "number"],
+    ["cost_price", itemType === "raw" ? "Cost Price (₹ / unit)" : "Cost Price", "number"],
     ["reorder_level", "Reorder Level", "number"],
     ["image_url", "Image URL", "text"],
   ];
@@ -214,6 +214,9 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
                   {label}
                   {isQuantityDisabled && (
                     <span className="ml-1 text-[10px] font-normal normal-case text-slate-400">(managed via production)</span>
+                  )}
+                  {itemType === "raw" && key === "cost_price" && Number(form.cost_price) <= 0 && (
+                    <span className="ml-1 text-[10px] font-normal normal-case text-amber-600">(0 = cost unknown)</span>
                   )}
                   <input
                     type={type}
@@ -320,10 +323,28 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
                   </div>
                   <div className="rounded-xl bg-[#f8fafc] p-2.5">
                     <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Stock Value</p>
-                    <p className="mt-0.5 font-bold text-slate-900 text-sm">
-                      ₹{(Number(item.quantity || 0) * Number(item.cost_price || 0)).toLocaleString("en-IN")}
-                    </p>
+                    {itemType === "raw" && Number(item.cost_price || 0) <= 0 && Number(item.quantity || 0) > 0 ? (
+                      <p className="mt-0.5 font-semibold text-amber-700 text-sm">Cost unknown</p>
+                    ) : (
+                      <p className="mt-0.5 font-bold text-slate-900 text-sm">
+                        ₹{(Number(item.quantity || 0) * Number(item.cost_price || 0)).toLocaleString("en-IN")}
+                      </p>
+                    )}
                   </div>
+                  {itemType === "raw" && (
+                    <div className="col-span-2 rounded-xl bg-[#f8fafc] p-2.5 flex items-center justify-between">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Cost / Unit</span>
+                      {Number(item.cost_price || 0) > 0 ? (
+                        <span className="font-bold text-slate-900 text-sm">
+                          ₹{Number(item.cost_price).toLocaleString("en-IN")} / {item.unit || "pcs"}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          Cost unknown (₹0)
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div className="mt-4 flex gap-2">
                   <button

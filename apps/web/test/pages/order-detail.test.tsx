@@ -230,4 +230,88 @@ describe("OrderDetailPage - Lifecycle States", () => {
     });
     expect(toast.success).toHaveBeenCalledWith("Profit confirmed");
   });
+
+  it("exposes raw cost_price and price_per_unit in AssignWorkerModal and distinguishes unknown cost in ProfitConfirmationModal", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/assignments/")) return { data: [] };
+      if (url.includes("/workers/")) return { data: [{ id: "w1", name: "Active Ramesh", is_active: true }] };
+      if (url.includes("/inventory/raw/")) {
+        return {
+          data: [
+            { id: "r1", name: "Unpriced Yarn", unit: "kg", quantity: 50, cost_price: 0 },
+            { id: "r2", name: "Priced Silk", unit: "kg", quantity: 30, cost_price: 250 },
+          ],
+        };
+      }
+      if (url.includes("/inventory/movements")) return { data: [] };
+      if (url.includes("/profit-preview/")) {
+        return {
+          data: {
+            revenue_collected: 5000,
+            cost_breakdown: { material_cost: 0, worker_cost: 0, transportation_cost: 0, misc_cost: 0 },
+            payment_fraction: 1,
+            suggested_profit: 5000,
+            lines: [
+              { name: "Unpriced Yarn (Saree)", quantity: 5, unit_cost: 0, line_cost: 0, cost_known: false },
+              { name: "Priced Silk (Dupatta)", quantity: 0, unit_cost: 250, line_cost: 0, cost_known: true },
+            ],
+          },
+        };
+      }
+      return {
+        data: {
+          id: "order-1",
+          invoice_number: "INV-2026-0004",
+          bill_type: "pakka",
+          workflow: "order_first",
+          order_status: "shipped",
+          buyer: { name: "Cost Test Buyer" },
+          products: [{ name: "Saree", quantity: 10, rate: 500 }],
+          grand_total: 5000,
+          created_at: new Date().toISOString(),
+        },
+      };
+    });
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({ data: { id: "assign-1" } });
+
+    render(
+      <MemoryRouter initialEntries={["/bills/order/order-1"]}>
+        <Routes>
+          <Route path="/bills/order/:id" element={<OrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const assignBtn = await screen.findByRole("button", { name: /Assign to Worker/i });
+    fireEvent.click(assignBtn);
+
+    expect(screen.getByText(/Unpriced Yarn \(50 kg in stock · Cost unknown\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Raw cost is unknown; profit preview will flag this material/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Raw Material Item \*/i), { target: { value: "r2" } });
+    const costInput = screen.getByLabelText(/Raw Cost \/ Unit/i) as HTMLInputElement;
+    expect(costInput.value).toBe("250");
+
+    fireEvent.change(screen.getByLabelText(/Target Output Qty \*/i), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: /Assign & Issue Raw/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/workers/w1/materials/",
+        expect.objectContaining({
+          raw_item_id: "r2",
+          price_per_unit: 250,
+          quantity: 5,
+        })
+      );
+    });
+
+    const profitBtn = screen.getByRole("button", { name: /^Confirm Profit$/i });
+    fireEvent.click(profitBtn);
+
+    await screen.findByText(/Includes unknown cost/i);
+    expect(screen.getByText("Cost unknown")).toBeInTheDocument();
+    const pricedLineRow = screen.getByText("Priced Silk (Dupatta)").closest("div");
+    expect(pricedLineRow).toHaveTextContent("₹0");
+  });
 });

@@ -989,7 +989,14 @@ export function ProfitConfirmationModal({ bill, onClose, onConfirmed }: ProfitCo
                 <span className="font-bold text-slate-900">₹{suggestion.revenue_collected.toLocaleString("en-IN")}</span>
               </div>
               <div className="flex justify-between text-slate-600 font-medium">
-                <span>Material cost</span>
+                <span className="flex items-center gap-1.5">
+                  <span>Material cost</span>
+                  {suggestion.lines.some((l) => !l.cost_known) && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                      Includes unknown cost
+                    </span>
+                  )}
+                </span>
                 <span className="font-semibold text-slate-800">-₹{suggestion.cost_breakdown.material_cost.toLocaleString("en-IN")}</span>
               </div>
               <div className="flex justify-between text-slate-600 font-medium">
@@ -1043,8 +1050,9 @@ export function ProfitConfirmationModal({ bill, onClose, onConfirmed }: ProfitCo
 
             {suggestion.lines.some((l) => !l.cost_known) && (
               <p className="mt-3 text-xs font-medium text-amber-600 leading-relaxed">
-                Some items on this bill aren't linked to inventory, so their material cost isn't known — they're
-                counted as full profit. Link them to inventory next time for a more accurate figure.
+                {bill.workflow === "order_first"
+                  ? "Some raw materials on this order have an unknown/₹0 unit cost, so their material cost is excluded from the estimate above. Set Cost Price on the raw inventory item or enter Raw Cost / Unit on the assignment for an accurate figure."
+                  : "Some items on this bill aren't linked to inventory, so their material cost isn't known — they're counted as full profit. Link them to inventory next time for a more accurate figure."}
               </p>
             )}
 

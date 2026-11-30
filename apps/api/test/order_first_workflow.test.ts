@@ -1072,4 +1072,69 @@ describe('Order-First Production Workflow (Raw -> In Progress -> Finished -> Shi
     expect(finalBill.lines[0].produced).toBe(10);
     expect(finalBill.order_status).toBe('ready_to_ship');
   });
+
+  it('FIX 4: Profit preview distinguishes unknown cost (cost_known: false) from configured cost & verified zero net usage', async () => {
+    const unknownRaw = await InventoryService.createItem(scope, 'raw', {
+      name: 'Fix4 Unpriced Yarn',
+      quantity: 50,
+      cost_price: 0,
+    });
+    const pricedRaw = await InventoryService.createItem(scope, 'raw', {
+      name: 'Fix4 Priced Silk',
+      quantity: 50,
+      cost_price: 120,
+    });
+
+    const bill = await BillsService.createBill(scope, 'kacha', {
+      products: [
+        { name: 'Fix4 Scarf A', quantity: 5, rate: 500 },
+        { name: 'Fix4 Scarf B', quantity: 5, rate: 600 },
+        { name: 'Fix4 Scarf C', quantity: 5, rate: 700 },
+      ],
+    });
+    const worker = await WorkersService.createWorker(scope, { name: 'Fix4 Worker' });
+
+    // A: Unknown cost (cost_price: 0, no price_per_unit) -> cost_known: false
+    await WorkersService.createMaterial(scope, worker.id, {
+      bill_id: bill.id,
+      raw_item_id: unknownRaw.id,
+      material_name: 'Fix4 Scarf A',
+      quantity: 5,
+      issue_quantity: 5,
+    });
+
+    // B: Explicit price_per_unit overrides 0 cost_price -> cost_known: true, material_cost = 5 * 80 = 400
+    await WorkersService.createMaterial(scope, worker.id, {
+      bill_id: bill.id,
+      raw_item_id: unknownRaw.id,
+      material_name: 'Fix4 Scarf B',
+      quantity: 5,
+      issue_quantity: 5,
+      price_per_unit: 80,
+    });
+
+    // C: Configured raw cost_price (120) with all raw returned (netRaw = 0) -> verified 0 cost, cost_known: true
+    const assignC = await WorkersService.createMaterial(scope, worker.id, {
+      bill_id: bill.id,
+      raw_item_id: pricedRaw.id,
+      material_name: 'Fix4 Scarf C',
+      quantity: 5,
+      issue_quantity: 5,
+    });
+    await WorkersService.completeAssignment(scope, assignC.id, { raw_returned_quantity: 5 });
+
+    const preview = await BillsService.getProfitPreview(scope, bill.id);
+    const lineA = preview.lines.find((l) => l.name.includes('Fix4 Scarf A'));
+    const lineB = preview.lines.find((l) => l.name.includes('Fix4 Scarf B'));
+    const lineC = preview.lines.find((l) => l.name.includes('Fix4 Scarf C'));
+
+    expect(lineA?.cost_known).toBe(false);
+    expect(lineA?.line_cost).toBe(0);
+    expect(lineB?.cost_known).toBe(true);
+    expect(lineB?.unit_cost).toBe(80);
+    expect(lineB?.line_cost).toBe(400);
+    expect(lineC?.cost_known).toBe(true);
+    expect(lineC?.line_cost).toBe(0);
+    expect(preview.cost_breakdown.material_cost).toBe(400);
+  });
 });
