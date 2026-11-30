@@ -943,12 +943,17 @@ export function ProfitConfirmationModal({ bill, onClose, onConfirmed }: ProfitCo
   }, [bill.id]);
 
   async function handleConfirm() {
+    const payload: { confirmed_amount?: number } = {};
+    if (useOverride && override !== "") {
+      const parsedOverride = Number(override);
+      if (!Number.isFinite(parsedOverride)) {
+        toast.error("Enter a valid profit amount");
+        return;
+      }
+      payload.confirmed_amount = parsedOverride;
+    }
     setConfirming(true);
     try {
-      const payload: { confirmed_profit?: number } = {};
-      if (useOverride && override !== "") {
-        payload.confirmed_profit = Number(override);
-      }
       const { data } = await api.post<Bill>(`/bills/${bill.id}/confirm-profit/`, payload);
       toast.success("Profit confirmed");
       onConfirmed(data);

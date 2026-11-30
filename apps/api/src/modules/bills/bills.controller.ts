@@ -7,6 +7,7 @@ import {
   type ShipmentInput,
 } from './bills.service.js';
 import type { TenantScope } from '../../types/tenant.js';
+import { ValidationError } from '../../utils/errors.js';
 
 export class BillsController {
   // Collections & filters
@@ -82,10 +83,15 @@ export class BillsController {
   static async confirmProfit(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
-    const body = req.body as { confirmed_amount?: number | string } | undefined;
-    const override = body?.confirmed_amount !== undefined
-      ? parseFloat(String(body.confirmed_amount))
-      : undefined;
+    const body = req.body as { confirmed_amount?: number | string | null } | undefined;
+    let override: number | undefined;
+    if (body?.confirmed_amount !== undefined && body.confirmed_amount !== null && body.confirmed_amount !== '') {
+      const parsed = Number(body.confirmed_amount);
+      if (!Number.isFinite(parsed)) {
+        throw new ValidationError('confirmed_amount must be a valid number.');
+      }
+      override = parsed;
+    }
     const bill = await BillsService.confirmProfit(scope, id, override);
     res.status(200).json(bill);
   }

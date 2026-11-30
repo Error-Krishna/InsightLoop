@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import OrderDetailPage from "../../src/features/bills/OrderDetailPage";
 import api from "../../src/lib/api";
@@ -151,5 +151,83 @@ describe("OrderDetailPage - Lifecycle States", () => {
       expect(screen.getByText("Worker: Active Ramesh")).toBeInTheDocument();
       expect(screen.getByText("5 pieces")).toBeInTheDocument();
     });
+  });
+
+  it("submits confirmed_amount override when custom profit is entered in ProfitConfirmationModal", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/profit-preview/")) {
+        return {
+          data: {
+            revenue_collected: 10000,
+            cost_breakdown: {
+              material_cost: 0,
+              worker_cost: 0,
+              transportation_cost: 0,
+              misc_cost: 0,
+            },
+            payment_fraction: 1,
+            suggested_profit: 10000,
+            lines: [],
+          },
+        };
+      }
+      if (url.includes("/assignments/") || url.includes("/workers/") || url.includes("/inventory/")) {
+        return { data: [] };
+      }
+      return {
+        data: {
+          id: "order-1",
+          invoice_number: "INV-2026-0003",
+          bill_type: "pakka",
+          workflow: "order_first",
+          order_status: "shipped",
+          buyer: { name: "Profit Buyer" },
+          products: [{ name: "Handloom Saree", quantity: 5, rate: 2000 }],
+          grand_total: 10000,
+          amount_received: 10000,
+          balance_due: 0,
+          profit_confirmed: false,
+          created_at: new Date().toISOString(),
+        },
+      };
+    });
+
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({
+      data: {
+        id: "order-1",
+        invoice_number: "INV-2026-0003",
+        bill_type: "pakka",
+        workflow: "order_first",
+        order_status: "closed",
+        profit_confirmed: true,
+        profit_confirmed_amount: 8000,
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/bills/order/order-1"]}>
+        <Routes>
+          <Route path="/bills/order/:id" element={<OrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const openModalBtn = await screen.findByRole("button", { name: /Confirm Profit/i });
+    fireEvent.click(openModalBtn);
+
+    await screen.findByText(/Suggested profit/i);
+
+    fireEvent.click(screen.getByLabelText(/Enter a different profit amount instead/i));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. 10000/i), { target: { value: "8000" } });
+
+    const confirmButtons = screen.getAllByRole("button", { name: /^Confirm Profit$/i });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/bills/order-1/confirm-profit/", {
+        confirmed_amount: 8000,
+      });
+    });
+    expect(toast.success).toHaveBeenCalledWith("Profit confirmed");
   });
 });

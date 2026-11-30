@@ -175,13 +175,41 @@ describe('Bills Lifecycle, State Machine & Profit Transitions Suite', () => {
     // Suggested profit = 1900 - 400 = 1500
     expect(previewRes.body.suggested_profit).toBe(1500);
 
-    // 8. Confirm profit
+    // 8. Confirm profit: suggested is 1500, verify custom override persists and survives reload,
+    // invalid confirmed_amount is rejected, and default suggested profit works without override
+    const badOverrideRes = await request(app)
+      .post(`/api/v1/bills/${billId}/confirm-profit`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ confirmed_amount: 'not-a-number' });
+    expect(badOverrideRes.status).toBe(400);
+
+    const overrideConfirmRes = await request(app)
+      .post(`/api/v1/bills/${billId}/confirm-profit`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ confirmed_amount: 1200 });
+    expect(overrideConfirmRes.status).toBe(200);
+    expect(overrideConfirmRes.body.profit_confirmed).toBe(true);
+    expect(overrideConfirmRes.body.profit_suggested_amount).toBe(1500);
+    expect(overrideConfirmRes.body.profit_confirmed_amount).toBe(1200);
+    expect(overrideConfirmRes.body.order_status).toBe('closed');
+
+    // Verify persistence on fresh GET
+    const reloadedBillRes = await request(app)
+      .get(`/api/v1/bills/${billId}`)
+      .set('Authorization', `Bearer ${user.token}`);
+    expect(reloadedBillRes.status).toBe(200);
+    expect(reloadedBillRes.body.profit_confirmed_amount).toBe(1200);
+
+    // Reopen and confirm without override -> falls back to suggested_profit (1500)
+    const reopenRes = await request(app)
+      .post(`/api/v1/bills/${billId}/reopen-profit`)
+      .set('Authorization', `Bearer ${user.token}`);
+    expect(reopenRes.status).toBe(200);
+
     const confirmProfitRes = await request(app)
       .post(`/api/v1/bills/${billId}/confirm-profit`)
       .set('Authorization', `Bearer ${user.token}`)
-      .send({
-        confirmed_amount: 1500,
-      });
+      .send({});
 
     expect(confirmProfitRes.status).toBe(200);
     expect(confirmProfitRes.body.profit_confirmed).toBe(true);
