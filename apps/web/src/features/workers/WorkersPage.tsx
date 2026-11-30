@@ -69,7 +69,16 @@ export interface PayRecordItem {
 }
 
 const emptyWorkerForm = { name: "", age: "", address: "", phone: "", joining_date: "", is_active: true };
-const emptyPaymentForm = { product_name: "", units_produced: "", rate_per_unit: "", amount_paid: "", date: "" };
+const emptyPaymentForm = {
+  mode: "standalone" as "standalone" | "piece_rate",
+  product_name: "",
+  units_produced: "",
+  rate_per_unit: "",
+  flat_amount: "",
+  paid_in_full: true,
+  amount_paid: "",
+  date: "",
+};
 
 export default function WorkersPage() {
   const [activeTab, setActiveTab] = useState<TabType>(tabs[0]);
@@ -365,14 +374,57 @@ export default function WorkersPage() {
             />
           ) : (
             <Card className="p-6">
-              <h2 className="text-xl font-bold tracking-tight text-slate-900">Pay Records</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-xl font-bold tracking-tight text-slate-900">Pay Records</h2>
+                <div className="flex rounded-xl border border-slate-200/70 bg-slate-100/80 p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentForm((c) => ({ ...c, mode: "standalone" }))}
+                    className={`rounded-lg px-3 py-1.5 transition ${
+                      paymentForm.mode === "standalone"
+                        ? "bg-white text-[#4F6BF5] shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Standalone Wage
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentForm((c) => ({ ...c, mode: "piece_rate" }))}
+                    className={`rounded-lg px-3 py-1.5 transition ${
+                      paymentForm.mode === "piece_rate"
+                        ? "bg-white text-[#4F6BF5] shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Piece-Rate (Units × Rate)
+                  </button>
+                </div>
+              </div>
               <form
                 onSubmit={async (event) => {
                   event.preventDefault();
                   try {
-                    await api.post(`/workers/${selectedWorkerId}/payments/`, paymentForm);
+                    const payload =
+                      paymentForm.mode === "standalone"
+                        ? {
+                            product_name: paymentForm.product_name.trim() || "Standalone wage",
+                            amount: Number(paymentForm.flat_amount) || 0,
+                            amount_paid: paymentForm.paid_in_full
+                              ? Number(paymentForm.flat_amount) || 0
+                              : Number(paymentForm.amount_paid) || 0,
+                            date: paymentForm.date || undefined,
+                          }
+                        : {
+                            product_name: paymentForm.product_name,
+                            units_produced: paymentForm.units_produced,
+                            rate_per_unit: paymentForm.rate_per_unit,
+                            amount_paid: paymentForm.amount_paid || 0,
+                            date: paymentForm.date || undefined,
+                          };
+                    await api.post(`/workers/${selectedWorkerId}/payments/`, payload);
                     toast.success("Payment record created");
-                    setPaymentForm(emptyPaymentForm);
+                    setPaymentForm((c) => ({ ...emptyPaymentForm, mode: c.mode }));
                     await loadWorkerDetails(selectedWorkerId);
                     await loadWorkers();
                   } catch (error: unknown) {
@@ -382,15 +434,53 @@ export default function WorkersPage() {
                 }}
                 className="mt-6 grid gap-4 md:grid-cols-2"
               >
-                <Field label="Product" value={paymentForm.product_name} onChange={(value) => setPaymentForm((current) => ({ ...current, product_name: value }))} />
-                <Field label="Units" type="number" value={paymentForm.units_produced} onChange={(value) => setPaymentForm((current) => ({ ...current, units_produced: value }))} />
-                <Field label="Rate / Unit" type="number" value={paymentForm.rate_per_unit} onChange={(value) => setPaymentForm((current) => ({ ...current, rate_per_unit: value }))} />
-                <Field label="Amount Paid" type="number" value={paymentForm.amount_paid} onChange={(value) => setPaymentForm((current) => ({ ...current, amount_paid: value }))} />
-                <Field label="Date" type="date" value={paymentForm.date} onChange={(value) => setPaymentForm((current) => ({ ...current, date: value }))} />
+                {paymentForm.mode === "standalone" ? (
+                  <>
+                    <Field
+                      label="Wage Amount (₹) *"
+                      type="number"
+                      value={paymentForm.flat_amount}
+                      onChange={(value) => setPaymentForm((current) => ({ ...current, flat_amount: value }))}
+                    />
+                    <Field
+                      label="Description / Notes (optional)"
+                      value={paymentForm.product_name}
+                      onChange={(value) => setPaymentForm((current) => ({ ...current, product_name: value }))}
+                    />
+                    <div className="flex flex-col justify-end gap-2">
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={paymentForm.paid_in_full}
+                          onChange={(e) => setPaymentForm((c) => ({ ...c, paid_in_full: e.target.checked }))}
+                          className="h-4 w-4 rounded text-[#4F6BF5] accent-[#4F6BF5]"
+                        />
+                        Paid in full now
+                      </label>
+                      {!paymentForm.paid_in_full && (
+                        <Field
+                          label="Amount Paid Now (₹)"
+                          type="number"
+                          value={paymentForm.amount_paid}
+                          onChange={(value) => setPaymentForm((current) => ({ ...current, amount_paid: value }))}
+                        />
+                      )}
+                    </div>
+                    <Field label="Date" type="date" value={paymentForm.date} onChange={(value) => setPaymentForm((current) => ({ ...current, date: value }))} />
+                  </>
+                ) : (
+                  <>
+                    <Field label="Product *" value={paymentForm.product_name} onChange={(value) => setPaymentForm((current) => ({ ...current, product_name: value }))} />
+                    <Field label="Units *" type="number" value={paymentForm.units_produced} onChange={(value) => setPaymentForm((current) => ({ ...current, units_produced: value }))} />
+                    <Field label="Rate / Unit *" type="number" value={paymentForm.rate_per_unit} onChange={(value) => setPaymentForm((current) => ({ ...current, rate_per_unit: value }))} />
+                    <Field label="Amount Paid" type="number" value={paymentForm.amount_paid} onChange={(value) => setPaymentForm((current) => ({ ...current, amount_paid: value }))} />
+                    <Field label="Date" type="date" value={paymentForm.date} onChange={(value) => setPaymentForm((current) => ({ ...current, date: value }))} />
+                  </>
+                )}
                 <button
                   type="submit"
                   disabled={!selectedWorker}
-                  className="rounded-xl bg-[#4F6BF5] px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-[#4F6BF5]/20 transition hover:bg-[#435CE6] disabled:opacity-50"
+                  className="md:col-span-2 rounded-xl bg-[#4F6BF5] px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-[#4F6BF5]/20 transition hover:bg-[#435CE6] disabled:opacity-50"
                 >
                   Save Payment
                 </button>

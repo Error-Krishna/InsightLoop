@@ -77,11 +77,111 @@ export interface PaymentInput {
   product_name?: string;
   units_produced?: number | string;
   rate_per_unit?: number | string;
+  amount?: number | string;
+  wage_amount?: number | string;
   amount_paid?: number | string;
+  notes?: string;
   date?: string | Date;
 }
 
 export class WorkersService {
+  private static async resolveRawUnitCost(scope: TenantScope, assignment: MaterialAssignmentDoc): Promise<number> {
+    const explicit = Number(assignment.price_per_unit) || 0;
+    if (explicit > 0) return explicit;
+    if (assignment.raw_item_id && ObjectId.isValid(assignment.raw_item_id)) {
+      const rawItem = await InventoryRepository.findItemById(scope, assignment.raw_item_id);
+      return Number(rawItem?.cost_price) || 0;
+    }
+    return 0;
+  }
+
+  private static estimateAssignmentUnitCost(rawUnitCost: number, assignment: MaterialAssignmentDoc): number {
+    const rawPerUnit = Number(assignment.raw_per_unit) || 1;
+    const targetQty = Number(assignment.quantity) || 0;
+    const wageAmount = Number(assignment.wage_amount) || 0;
+    const wagePerUnit = targetQty > 0 ? wageAmount / targetQty : 0;
+    return roundPy(Math.max(0, rawUnitCost * rawPerUnit + wagePerUnit), 2);
+  }
+
+  private static async syncFinishedBatchToInventory(
+    scope: TenantScope,
+    assignmentId: string,
+    assignment: MaterialAssignmentDoc,
+    batchId: string,
+    qty: number,
+    batchDateStr: string,
+    notes: string
+  ): Promise<void> {
+    const rawUnitCost = await this.resolveRawUnitCost(scope, assignment);
+    const batchUnitCost = this.estimateAssignmentUnitCost(rawUnitCost, assignment);
+
+    let finishedItem = null;
+    if (assignment.finished_item_id && ObjectId.isValid(assignment.finished_item_id)) {
+      finishedItem = await InventoryRepository.findItemById(scope, assignment.finished_item_id);
+    }
+    if (!finishedItem) {
+      finishedItem = await InventoryRepository.findItemByNameAndType(scope, assignment.material_name, 'finished');
+    }
+    if (!finishedItem) {
+      const bill = assignment.bill_id ? await WorkersRepository.findBillById(scope, assignment.bill_id) : null;
+      const line = (bill?.products as { name: string; unit?: string; rate?: number }[] | undefined)?.find(
+        (p) => (p.name || '').trim().toLowerCase() === assignment.material_name.trim().toLowerCase()
+      );
+      const sku = await InventoryRepository.getNextSku(scope);
+      finishedItem = await InventoryRepository.insertItem(scope, {
+        company_id: scope.companyId,
+        name: assignment.material_name,
+        type: 'finished',
+        unit: line?.unit || assignment.unit || 'pcs',
+        quantity: 0,
+        cost_price: batchUnitCost,
+        selling_price: Number(line?.rate) || 0,
+        sku,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+    }
+
+    const finishedItemId = finishedItem._id.toString();
+
+    const claimed = await WorkersRepository.claimBatchSync(scope, assignmentId, batchId, finishedItemId);
+    if (!claimed) return;
+
+    try {
+      const prevQty = Math.max(0, Number(finishedItem.quantity) || 0);
+      const prevCost = Number(finishedItem.cost_price) || 0;
+      const weightedCost =
+        prevQty + qty > 0
+          ? roundPy((prevQty * prevCost + qty * batchUnitCost) / (prevQty + qty), 2)
+          : batchUnitCost;
+
+      await InventoryRepository.adjustStockById(scope, finishedItemId, qty);
+      if (weightedCost !== prevCost) {
+        await InventoryRepository.updateItem(scope, finishedItemId, {
+          cost_price: weightedCost,
+          updated_at: new Date(),
+        });
+      }
+
+      await InventoryRepository.insertStockMovement(scope, {
+        company_id: scope.companyId,
+        date: batchDateStr,
+        type: 'production_in',
+        item_id: finishedItemId,
+        item_name: finishedItem.name,
+        quantity: qty,
+        bill_id: assignment.bill_id ?? null,
+        assignment_id: assignmentId,
+        worker_id: assignment.worker_id ?? assignment.worker?.toString() ?? null,
+        notes,
+        created_at: new Date(),
+      });
+    } catch (stockErr) {
+      await WorkersRepository.unclaimBatchSync(scope, assignmentId, batchId);
+      throw stockErr;
+    }
+  }
+
   private static serializeWorker(worker: WorkerDoc, assignments: MaterialAssignmentDoc[], payments: PayRecordDoc[]) {
     let pendingAmount = 0;
     for (const p of payments) {
@@ -724,59 +824,15 @@ export class WorkersService {
 
     // R5 & Step 5A: Increase Finished stock safely: claim batch first, then add stock, unclaim on failure
     try {
-      let finishedItem = null;
-      if (updatedAssignment.finished_item_id && ObjectId.isValid(updatedAssignment.finished_item_id)) {
-        finishedItem = await InventoryRepository.findItemById(scope, updatedAssignment.finished_item_id);
-      }
-      if (!finishedItem) {
-        finishedItem = await InventoryRepository.findItemByNameAndType(scope, updatedAssignment.material_name, 'finished');
-      }
-      if (!finishedItem) {
-        const bill = updatedAssignment.bill_id ? await WorkersRepository.findBillById(scope, updatedAssignment.bill_id) : null;
-        const line = (bill?.products as { name: string; unit?: string; rate?: number }[] | undefined)?.find(
-          (p) => (p.name || '').trim().toLowerCase() === updatedAssignment.material_name.trim().toLowerCase()
-        );
-        const sku = await InventoryRepository.getNextSku(scope);
-        finishedItem = await InventoryRepository.insertItem(scope, {
-          company_id: scope.companyId,
-          name: updatedAssignment.material_name,
-          type: 'finished',
-          unit: line?.unit || updatedAssignment.unit || 'pcs',
-          quantity: 0,
-          cost_price: 0,
-          selling_price: Number(line?.rate) || 0,
-          sku,
-          created_at: new Date(),
-          updated_at: new Date(),
-        });
-      }
-
-      const finishedItemId = finishedItem._id.toString();
-
-      // Step 5A: claim the batch with claimBatchSync (false to true) before adding stock
-      const claimed = await WorkersRepository.claimBatchSync(scope, assignmentId, batchId, finishedItemId);
-      if (claimed) {
-        try {
-          await InventoryRepository.adjustStockById(scope, finishedItemId, qty);
-
-          await InventoryRepository.insertStockMovement(scope, {
-            company_id: scope.companyId,
-            date: batchDateStr,
-            type: 'production_in',
-            item_id: finishedItemId,
-            item_name: finishedItem.name,
-            quantity: qty,
-            bill_id: updatedAssignment.bill_id ?? null,
-            assignment_id: assignmentId,
-            worker_id: updatedAssignment.worker_id ?? updatedAssignment.worker?.toString() ?? null,
-            notes: (data.notes ?? '').trim(),
-            created_at: new Date(),
-          });
-        } catch (stockErr) {
-          await WorkersRepository.unclaimBatchSync(scope, assignmentId, batchId);
-          throw stockErr;
-        }
-      }
+      await this.syncFinishedBatchToInventory(
+        scope,
+        assignmentId,
+        updatedAssignment,
+        batchId,
+        qty,
+        batchDateStr,
+        (data.notes ?? '').trim()
+      );
     } catch (err) {
       logger.warn(
         { err, assignmentId, batchId },
@@ -834,59 +890,16 @@ export class WorkersService {
       const batches = claimed.batches ?? [];
       for (const b of batches) {
         if (!b.synced_to_inventory && Number(b.quantity) > 0 && b.batch_id) {
-          const claimedBatch = await WorkersRepository.claimBatchSync(scope, assignmentId, b.batch_id, claimed.finished_item_id);
-          if (!claimedBatch) continue;
-
-          try {
-            const bQty = Number(b.quantity);
-            let finishedItem = null;
-            if (claimed.finished_item_id && ObjectId.isValid(claimed.finished_item_id)) {
-              finishedItem = await InventoryRepository.findItemById(scope, claimed.finished_item_id);
-            }
-            if (!finishedItem) {
-              finishedItem = await InventoryRepository.findItemByNameAndType(scope, claimed.material_name, 'finished');
-            }
-            if (!finishedItem) {
-              const bill = claimed.bill_id ? await WorkersRepository.findBillById(scope, claimed.bill_id) : null;
-              const line = (bill?.products as { name: string; unit?: string; rate?: number }[] | undefined)?.find(
-                (p) => (p.name || '').trim().toLowerCase() === claimed.material_name.trim().toLowerCase()
-              );
-              const sku = await InventoryRepository.getNextSku(scope);
-              finishedItem = await InventoryRepository.insertItem(scope, {
-                company_id: scope.companyId,
-                name: claimed.material_name,
-                type: 'finished',
-                unit: line?.unit || claimed.unit || 'pcs',
-                quantity: 0,
-                cost_price: 0,
-                selling_price: Number(line?.rate) || 0,
-                sku,
-                created_at: new Date(),
-                updated_at: new Date(),
-              });
-            }
-
-            const finishedItemId = finishedItem._id.toString();
-            await InventoryRepository.adjustStockById(scope, finishedItemId, bQty);
-
-            const batchDateStr = b.date ? formatDjangoIso(b.date) : new Date().toISOString();
-            await InventoryRepository.insertStockMovement(scope, {
-              company_id: scope.companyId,
-              date: batchDateStr,
-              type: 'production_in',
-              item_id: finishedItemId,
-              item_name: finishedItem.name,
-              quantity: bQty,
-              bill_id: claimed.bill_id ?? null,
-              assignment_id: assignmentId,
-              worker_id: claimed.worker_id ?? claimed.worker?.toString() ?? null,
-              notes: b.notes ?? '',
-              created_at: new Date(),
-            });
-          } catch (batchSyncErr) {
-            await WorkersRepository.unclaimBatchSync(scope, assignmentId, b.batch_id);
-            throw batchSyncErr;
-          }
+          const batchDateStr = (b.date ? formatDjangoIso(b.date) : null) ?? new Date().toISOString();
+          await this.syncFinishedBatchToInventory(
+            scope,
+            assignmentId,
+            claimed,
+            b.batch_id,
+            Number(b.quantity),
+            batchDateStr,
+            b.notes ?? ''
+          );
         }
       }
 
@@ -950,6 +963,41 @@ export class WorkersService {
         synced_to_inventory: true,
         updated_at: completedAt,
       });
+
+      // Refine finished good unit cost using actual net raw consumed and produced quantity
+      if (producedQty > 0) {
+        const rawUnitCost = await this.resolveRawUnitCost(scope, claimed);
+        const estimatedUnitCost = this.estimateAssignmentUnitCost(rawUnitCost, claimed);
+        const netRaw = claimed.raw_item_id ? Math.max(0, issuedQty - totalReturned) : 0;
+        const wageAmount = Number(claimed.wage_amount) || 0;
+        const actualUnitCost = roundPy(Math.max(0, (netRaw * rawUnitCost + wageAmount) / producedQty), 2);
+        if (actualUnitCost !== estimatedUnitCost) {
+          let finishedItem = null;
+          if (claimed.finished_item_id && ObjectId.isValid(claimed.finished_item_id)) {
+            finishedItem = await InventoryRepository.findItemById(scope, claimed.finished_item_id);
+          }
+          if (!finishedItem) {
+            finishedItem = await InventoryRepository.findItemByNameAndType(scope, claimed.material_name, 'finished');
+          }
+          const currentQty = Number(finishedItem?.quantity) || 0;
+          if (finishedItem && currentQty > 0) {
+            const currentCost = Number(finishedItem.cost_price) || 0;
+            const unitsInStock = Math.min(producedQty, currentQty);
+            const adjustedCost = roundPy(
+              Math.max(
+                0,
+                (currentQty * currentCost - unitsInStock * estimatedUnitCost + unitsInStock * actualUnitCost) /
+                  currentQty
+              ),
+              2
+            );
+            await InventoryRepository.updateItem(scope, finishedItem._id, {
+              cost_price: adjustedCost,
+              updated_at: completedAt,
+            });
+          }
+        }
+      }
 
       // Step 6: Link to bill if linked
       if (claimed.bill_id && ObjectId.isValid(claimed.bill_id)) {
@@ -1070,10 +1118,24 @@ export class WorkersService {
     const worker = await WorkersRepository.findWorkerById(scope, workerId);
     if (!worker) throw new NotFoundError('Worker not found.');
 
-    const units = parseInt(String(data.units_produced ?? 0), 10) || 0;
-    const rate = parseFloat(String(data.rate_per_unit ?? 0)) || 0;
-    if (units <= 0) throw new ValidationError('Units produced must be a positive number.');
-    if (rate <= 0) throw new ValidationError('Rate per unit must be a positive number.');
+    const hasFlatAmount =
+      (data.amount !== undefined || data.wage_amount !== undefined) &&
+      data.units_produced === undefined &&
+      data.rate_per_unit === undefined;
+
+    let units: number;
+    let rate: number;
+    if (hasFlatAmount) {
+      const flatAmount = parseFloat(String(data.amount ?? data.wage_amount ?? 0)) || 0;
+      if (flatAmount <= 0) throw new ValidationError('Wage amount must be a positive number.');
+      units = 1;
+      rate = roundPy(flatAmount, 2);
+    } else {
+      units = parseInt(String(data.units_produced ?? 0), 10) || 0;
+      rate = parseFloat(String(data.rate_per_unit ?? 0)) || 0;
+      if (units <= 0) throw new ValidationError('Units produced must be a positive number.');
+      if (rate <= 0) throw new ValidationError('Rate per unit must be a positive number.');
+    }
 
     const totalOwed = roundPy(units * rate, 2);
     const amountPaid = parseFloat(String(data.amount_paid ?? 0)) || 0;
@@ -1082,9 +1144,11 @@ export class WorkersService {
       throw new ValidationError(`Amount paid (₹${amountPaid}) cannot exceed the total owed (₹${totalOwed}).`);
     }
 
+    const productName = (data.product_name ?? data.notes ?? '').trim() || (hasFlatAmount ? 'Standalone wage' : '');
+
     const created = await WorkersRepository.insertPayment(scope, {
       worker: worker._id,
-      product_name: (data.product_name ?? '').trim(),
+      product_name: productName,
       units_produced: units,
       rate_per_unit: rate,
       amount_paid: amountPaid,

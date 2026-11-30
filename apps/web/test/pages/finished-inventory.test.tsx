@@ -112,6 +112,7 @@ describe("FinishedInventoryPage - Lifecycle States", () => {
     const [url, payload] = putSpy.mock.calls[0];
     expect(url).toBe("/inventory/finished/fin-1/");
     expect(payload).not.toHaveProperty("quantity");
+    expect(payload).not.toHaveProperty("cost_price");
     expect(payload).toMatchObject({
       selling_price: 1750,
       reorder_level: 20,
@@ -119,5 +120,37 @@ describe("FinishedInventoryPage - Lifecycle States", () => {
       warehouse_id: "wh-1",
     });
     expect(toast.success).toHaveBeenCalledWith("Inventory item updated");
+  });
+
+  it("displays selling price and calculated unit cost on finished goods cards with cost_price read-only in edit", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/warehouses")) return { data: [] };
+      return {
+        data: [
+          {
+            id: "fin-2",
+            name: "Embroidered Suit",
+            sku: "SKU-00002",
+            type: "finished",
+            quantity: 10,
+            unit: "pcs",
+            selling_price: 1000,
+            cost_price: 500,
+            reorder_level: 2,
+            status: "In Stock",
+          },
+        ],
+      };
+    });
+
+    render(<FinishedInventoryPage />);
+
+    expect(await screen.findByText("Selling Price")).toBeInTheDocument();
+    expect(screen.getByText("Unit Cost (Calc)")).toBeInTheDocument();
+    expect(screen.getByText(/₹1,000 \/ pcs/)).toBeInTheDocument();
+    expect(screen.getByText(/₹500 \/ pcs/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText(/Cost Price/i)).toBeDisabled();
   });
 });

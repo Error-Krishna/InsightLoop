@@ -307,12 +307,12 @@ describe('Order-First Production Workflow (Raw -> In Progress -> Finished -> Shi
     expect(batchRes1.balance_quantity).toBe(12);
     expect(batchRes1.batches[0].synced_to_inventory).toBe(true);
 
-    // Finished item was auto-created in finished inventory with rate 350 and cost 0
+    // Finished item was auto-created in finished inventory with rate 350 and calculated unit cost (2 * 50 + 400 / 20 = 120)
     const finishedItem = await InventoryRepository.findItemByNameAndType(scope, 'Steel Toolbox', 'finished');
     expect(finishedItem).toBeDefined();
     expect(finishedItem?.quantity).toBe(8);
     expect(finishedItem?.selling_price).toBe(350);
-    expect(finishedItem?.cost_price).toBe(0);
+    expect(finishedItem?.cost_price).toBe(120);
 
     // Ledger production_in logged
     const prodMovements = await db.collection('stock_movements').find({
@@ -1136,5 +1136,53 @@ describe('Order-First Production Workflow (Raw -> In Progress -> Finished -> Shi
     expect(lineC?.cost_known).toBe(true);
     expect(lineC?.line_cost).toBe(0);
     expect(preview.cost_breakdown.material_cost).toBe(400);
+  });
+
+  it('auto-calculates finished good unit cost_price from raw material + worker wage across short completion', async () => {
+    const raw = await InventoryService.createItem(scope, 'raw', {
+      name: 'Silk Yarn Calc',
+      unit: 'kg',
+      quantity: 50,
+      cost_price: 300,
+    });
+    const bill = await BillsService.createBill(scope, 'kacha', {
+      buyer_name: 'Cost Calc Buyer',
+      products: [{ name: 'Embroidered Suit Calc', quantity: 10, rate: 1000, unit: 'pcs' }],
+    });
+    const kailash = await WorkersService.createWorker(scope, { name: 'Kailash Calc' });
+    const ramesh = await WorkersService.createWorker(scope, { name: 'Ramesh Calc' });
+
+    const a1 = await WorkersService.createMaterial(scope, kailash.id, {
+      bill_id: bill.id,
+      raw_item_id: raw.id,
+      material_name: 'Embroidered Suit Calc',
+      quantity: 10,
+      raw_per_unit: 1,
+      wage_amount: 1200,
+    });
+    await WorkersService.addBatch(scope, a1.id, { quantity: 6 });
+    let fin = await InventoryRepository.findItemByNameAndType(scope, 'Embroidered Suit Calc', 'finished');
+    // Estimated unit cost on batch: 1*300 + 1200/10 = 420
+    expect(fin?.cost_price).toBe(420);
+
+    await WorkersService.completeAssignment(scope, a1.id, { raw_returned_quantity: 4 });
+    fin = await InventoryRepository.findItemByNameAndType(scope, 'Embroidered Suit Calc', 'finished');
+    // Refined unit cost on completion: (6*300 + 1200) / 6 = 500
+    expect(fin?.cost_price).toBe(500);
+
+    const a2 = await WorkersService.createMaterial(scope, ramesh.id, {
+      bill_id: bill.id,
+      raw_item_id: raw.id,
+      material_name: 'Embroidered Suit Calc',
+      quantity: 4,
+      raw_per_unit: 1,
+      wage_amount: 800,
+    });
+    await WorkersService.addBatch(scope, a2.id, { quantity: 4 });
+    await WorkersService.completeAssignment(scope, a2.id, { raw_returned_quantity: 0 });
+
+    fin = await InventoryRepository.findItemByNameAndType(scope, 'Embroidered Suit Calc', 'finished');
+    expect(fin?.quantity).toBe(10);
+    expect(fin?.cost_price).toBe(500);
   });
 });

@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import WorkersPage from "../../src/features/workers/WorkersPage";
 import api from "../../src/lib/api";
 import { toast } from "sonner";
@@ -66,5 +66,36 @@ describe("WorkersPage - Lifecycle States", () => {
       expect(screen.getByText("Deepak Sharma (Master Craftsman)")).toBeInTheDocument();
       expect(screen.getByText("+91 98765 43210")).toBeInTheDocument();
     });
+  });
+
+  it("allows submitting a standalone flat wage without product, units, or rate", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/materials")) return { data: [] };
+      if (url.includes("/payments")) return { data: [] };
+      return {
+        data: [{ id: "w-1", name: "Helper Raju", phone: "9876543210", is_active: true }],
+      };
+    });
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({ data: { id: "pay-1" } });
+
+    render(<WorkersPage />);
+
+    await screen.findByText("Helper Raju");
+    fireEvent.click(screen.getByRole("button", { name: "Pay Records" }));
+
+    fireEvent.change(screen.getByLabelText(/Wage Amount/i), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Payment" }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/workers/w-1/payments/",
+        expect.objectContaining({
+          product_name: "Standalone wage",
+          amount: 500,
+          amount_paid: 500,
+        })
+      );
+    });
+    expect(toast.success).toHaveBeenCalledWith("Payment record created");
   });
 });

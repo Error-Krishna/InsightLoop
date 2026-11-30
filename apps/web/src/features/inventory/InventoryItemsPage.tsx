@@ -105,12 +105,11 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
     try {
       if (editingId) {
         if (itemType === "finished") {
-          // Finished stock quantities are immutable via UI; omit quantity so metadata edits succeed
+          // Finished stock quantity and production cost are managed by worker batches; omit both on metadata edits
           await api.put(`/inventory/finished/${editingId}/`, {
             name: form.name,
             unit: form.unit,
             selling_price: form.selling_price,
-            cost_price: form.cost_price,
             reorder_level: form.reorder_level,
             warehouse_id: form.warehouse_id || null,
             image_url: form.image_url || null,
@@ -209,11 +208,16 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
           <form onSubmit={handleSubmit} className="mt-6 grid gap-4 md:grid-cols-3">
             {formFields.map(([key, label, type]) => {
               const isQuantityDisabled = itemType === "finished" && key === "quantity";
+              const isCalculatedCostDisabled = itemType === "finished" && key === "cost_price";
+              const isDisabled = isQuantityDisabled || isCalculatedCostDisabled;
               return (
                 <label key={key} className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
                   {label}
                   {isQuantityDisabled && (
                     <span className="ml-1 text-[10px] font-normal normal-case text-slate-400">(managed via production)</span>
+                  )}
+                  {isCalculatedCostDisabled && (
+                    <span className="ml-1 text-[10px] font-normal normal-case text-slate-400">(auto-calculated from raw + wages)</span>
                   )}
                   {itemType === "raw" && key === "cost_price" && Number(form.cost_price) <= 0 && (
                     <span className="ml-1 text-[10px] font-normal normal-case text-amber-600">(0 = cost unknown)</span>
@@ -221,7 +225,7 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
                   <input
                     type={type}
                     value={form[key]}
-                    disabled={isQuantityDisabled}
+                    disabled={isDisabled}
                     onChange={(event) =>
                       setForm((current) => ({
                         ...current,
@@ -331,7 +335,24 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
                       </p>
                     )}
                   </div>
-                  {itemType === "raw" && (
+                  {itemType === "finished" ? (
+                    <div className="col-span-2 grid grid-cols-2 gap-3">
+                      <div className="rounded-xl bg-[#f8fafc] p-2.5">
+                        <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Selling Price</p>
+                        <p className="mt-0.5 font-bold text-slate-900 text-sm">
+                          ₹{Number(item.selling_price || 0).toLocaleString("en-IN")} / {item.unit || "pcs"}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[#f8fafc] p-2.5">
+                        <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Unit Cost (Calc)</p>
+                        <p className="mt-0.5 font-bold text-slate-900 text-sm">
+                          {Number(item.cost_price || 0) > 0
+                            ? `₹${Number(item.cost_price).toLocaleString("en-IN")} / ${item.unit || "pcs"}`
+                            : "—"}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
                     <div className="col-span-2 rounded-xl bg-[#f8fafc] p-2.5 flex items-center justify-between">
                       <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Cost / Unit</span>
                       {Number(item.cost_price || 0) > 0 ? (

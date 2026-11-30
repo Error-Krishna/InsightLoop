@@ -130,4 +130,35 @@ describe('Workers Payments & Lifecycle Deep Suite', () => {
 
     expect(nonExistentRes.status).toBe(404);
   });
+
+  it('creates standalone flat-wage payments without requiring units_produced or rate_per_unit', async () => {
+    const user = await createTestUser();
+    const workerRes = await request(app)
+      .post('/api/v1/workers')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'Helper Raju', phone: '9876543211', active: true });
+    expect(workerRes.status).toBe(201);
+    const workerId = workerRes.body.id;
+
+    // Standalone flat wage (paid in full)
+    const standalonePaid = await request(app)
+      .post(`/api/v1/workers/${workerId}/payments`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ amount: 500, amount_paid: 500 });
+
+    expect(standalonePaid.status).toBe(201);
+    expect(standalonePaid.body.product_name).toBe('Standalone wage');
+    expect(standalonePaid.body.units_produced).toBe(1);
+    expect(standalonePaid.body.rate_per_unit).toBe(500);
+    expect(standalonePaid.body.total_amount).toBe(500);
+    expect(standalonePaid.body.amount_paid).toBe(500);
+    expect(standalonePaid.body.paid).toBe(true);
+
+    // Rejects non-positive flat amount
+    const badStandalone = await request(app)
+      .post(`/api/v1/workers/${workerId}/payments`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ amount: 0 });
+    expect(badStandalone.status).toBe(400);
+  });
 });
