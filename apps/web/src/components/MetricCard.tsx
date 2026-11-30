@@ -5,7 +5,7 @@ import Card from "./Card";
 export interface MetricCardProps {
   title: string;
   value: string | number;
-  trend?: number | string;
+  trend?: number | string | null;
   data?: { value: number; [key: string]: unknown }[];
   color?: string;
   icon?: React.ReactNode;
@@ -19,7 +19,9 @@ export default function MetricCard({
   color = "#4f6bf5",
   icon,
 }: MetricCardProps) {
-  const positive = Number(trend || 0) >= 0;
+  const hasTrend =
+    trend !== undefined && trend !== null && trend !== "" && Number.isFinite(Number(trend));
+  const positive = hasTrend ? Number(trend) >= 0 : true;
 
   return (
     <Card className="p-5 transition-shadow hover:shadow-[0_6px_20px_rgba(15,23,42,0.05)]">
@@ -39,15 +41,21 @@ export default function MetricCard({
       <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900 md:text-3xl">{value}</p>
 
       <div className="mt-4 flex items-end justify-between gap-2">
-        <span
-          className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
-            positive
-              ? "bg-emerald-50 text-emerald-600 border border-emerald-100/60"
-              : "bg-rose-50 text-rose-600 border border-rose-100/60"
-          }`}
-        >
-          {positive ? "▲" : "▼"} {Math.abs(Number(trend || 0)).toFixed(1)}%
-        </span>
+        {hasTrend ? (
+          <span
+            className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+              positive
+                ? "bg-emerald-50 text-emerald-600 border border-emerald-100/60"
+                : "bg-rose-50 text-rose-600 border border-rose-100/60"
+            }`}
+          >
+            {positive ? "▲" : "▼"} {Math.abs(Number(trend)).toFixed(1)}%
+          </span>
+        ) : (
+          <span className="inline-flex items-center rounded-full border border-slate-200/70 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-400">
+            No prior data
+          </span>
+        )}
 
         <div className="h-10 w-24 shrink-0">
           <ResponsiveContainer width="100%" height="100%">

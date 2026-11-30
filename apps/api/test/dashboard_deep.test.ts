@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { app } from '../src/app.js';
+import { env } from '../src/config/env.js';
+import { getMonthBoundaries } from '../src/utils/timezone.js';
 import { createTestUser, getDatabase, clearDatabase } from './testHelper.js';
 
 describe('Dashboard Deep Analytics & Aggregation Suite', () => {
@@ -220,5 +222,82 @@ describe('Dashboard Deep Analytics & Aggregation Suite', () => {
     expect(sumAfterRes.body.worker_payments).toBe(2500);
     // 5000 (bill profit) + 800 (uploaded profit) - 500 (unlinked worker wage) = 5300
     expect(sumAfterRes.body.total_profit).toBe(5300);
+  });
+
+  it('FIX 7: counts only current calendar month bills in dashboard overview and calculates MoM change', async () => {
+    const user = await createTestUser({ email: 'dash_monthly_bills@example.com' });
+    const billsCol = getDatabase().collection('bills');
+    const { currentMonthStart, prevMonthStart } = getMonthBoundaries(new Date(), env.APP_TIME_ZONE);
+
+    // 1 bill in current month, no previous month bills -> billsChange is null
+    const currentBillRes = await request(app)
+      .post('/api/v1/bills/kacha')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        buyer: { name: 'Current Month Buyer' },
+        products: [{ name: 'Item', quantity: 1, rate: 500, unit: 'pcs' }],
+      })
+      .expect(201);
+
+    // Insert 1 bill strictly in previous month and 1 bill 2+ months ago
+    await billsCol.insertMany([
+      {
+        company_id: user.companyId,
+        bill_type: 'kacha',
+        bill_number: 'KCH-PREV-1',
+        invoice_number: 'INV-PREV-1',
+        created_at: new Date(prevMonthStart.getTime() + 12 * 3600 * 1000),
+      },
+      {
+        company_id: user.companyId,
+        bill_type: 'kacha',
+        bill_number: 'KCH-OLD-1',
+        invoice_number: 'INV-OLD-1',
+        created_at: new Date(prevMonthStart.getTime() - 10 * 86400 * 1000),
+      },
+    ]);
+
+    // Check overview with 1 current month & 1 prev month bill (old bill excluded from both)
+    const overview1 = await request(app)
+      .get('/api/v1/dashboard/overview')
+      .set('Authorization', `Bearer ${user.token}`)
+      .expect(200);
+    expect(overview1.body.billsCount).toBe(1);
+    expect(overview1.body.billsChange).toBe(0);
+
+    // Add 2 more bills in current month -> 3 current vs 1 prev (+200.0%)
+    await billsCol.insertMany([
+      {
+        company_id: user.companyId,
+        bill_type: 'kacha',
+        bill_number: 'KCH-CUR-2',
+        invoice_number: 'INV-CUR-2',
+        created_at: new Date(currentMonthStart.getTime() + 3600 * 1000),
+      },
+      {
+        company_id: user.companyId,
+        bill_type: 'kacha',
+        bill_number: 'KCH-CUR-3',
+        invoice_number: 'INV-CUR-3',
+        created_at: new Date(),
+      },
+    ]);
+
+    const overview2 = await request(app)
+      .get('/api/v1/dashboard/overview')
+      .set('Authorization', `Bearer ${user.token}`)
+      .expect(200);
+    expect(overview2.body.billsCount).toBe(3);
+    expect(overview2.body.billsChange).toBe(200);
+
+    // Remove previous month bill -> prevMonthBillsCount = 0 -> billsChange is null
+    await billsCol.deleteMany({ company_id: user.companyId, bill_number: 'KCH-PREV-1' });
+    const overview3 = await request(app)
+      .get('/api/v1/dashboard/overview')
+      .set('Authorization', `Bearer ${user.token}`)
+      .expect(200);
+    expect(overview3.body.billsCount).toBe(3);
+    expect(overview3.body.billsChange).toBeNull();
+    expect(currentBillRes.body.id).toBeTruthy();
   });
 });

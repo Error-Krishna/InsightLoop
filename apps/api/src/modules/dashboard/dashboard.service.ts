@@ -566,20 +566,29 @@ export class DashboardService {
 
   static async getDashboardData(scope: TenantScope) {
     const { startDt, endDt } = this.buildDateRange(6);
+    const { currentMonthStart, prevMonthStart, prevMonthEnd } = getMonthBoundaries(
+      new Date(),
+      env.APP_TIME_ZONE
+    );
     const billSeriesPromise = this.getBillMonthlySeries(scope, startDt, endDt);
 
-    const [summary, billSeries, workers, topWorkers, billsCount] = await Promise.all([
+    const [summary, billSeries, workers, topWorkers, billsCount, prevMonthBillsCount] = await Promise.all([
       this.getSummaryData(scope),
       billSeriesPromise,
       this.getWorkerPayments(scope),
       this.getTopWorkers(scope),
-      DashboardRepository.countBills(scope),
+      DashboardRepository.countBills(scope, { created_at: { $gte: currentMonthStart } }),
+      DashboardRepository.countBills(scope, {
+        created_at: { $gte: prevMonthStart, $lte: prevMonthEnd },
+      }),
     ]);
 
     const [revExp, profitTrends] = await Promise.all([
       this.getRevExpData(scope, 6, billSeries),
       this.getProfitTrends(scope, 6, 'monthly', billSeries),
     ]);
+
+    const billsChange = prevMonthBillsCount > 0 ? calcChange(prevMonthBillsCount, billsCount) : null;
 
     return {
       summary,
@@ -588,6 +597,7 @@ export class DashboardService {
       workers,
       topWorkers,
       billsCount,
+      billsChange,
     };
   }
 

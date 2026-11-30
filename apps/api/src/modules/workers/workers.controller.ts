@@ -9,6 +9,7 @@ import {
   type WorkerInput,
 } from './workers.service.js';
 import type { TenantScope } from '../../types/tenant.js';
+import { wsEvents } from '../../ws/gateway.js';
 
 export class WorkersController {
   // Workers collection
@@ -21,6 +22,7 @@ export class WorkersController {
   static async createWorker(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const worker = await WorkersService.createWorker(scope, req.body as WorkerInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(worker);
   }
 
@@ -43,6 +45,7 @@ export class WorkersController {
     const scope: TenantScope = { companyId: req.companyId! };
     const assignmentId = req.params.assignment_id as string;
     const result = await WorkersService.completeAssignment(scope, assignmentId, req.body as CompleteAssignmentInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(result);
   }
 
@@ -58,6 +61,7 @@ export class WorkersController {
     const scope: TenantScope = { companyId: req.companyId! };
     const paymentId = req.params.payment_id as string;
     const result = await WorkersService.markPaymentPaid(scope, paymentId);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(result);
   }
 
@@ -66,6 +70,7 @@ export class WorkersController {
     const paymentId = req.params.payment_id as string;
     const amount = parseFloat(String((req.body as { amount?: number | string }).amount ?? 0)) || 0;
     const result = await WorkersService.recordPartialPayment(scope, paymentId, amount);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(result);
   }
 
@@ -95,6 +100,7 @@ export class WorkersController {
     const scope: TenantScope = { companyId: req.companyId! };
     const workerId = req.params.worker_id as string;
     const result = await WorkersService.createPayment(scope, workerId, req.body as PaymentInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(result);
   }
 
@@ -110,6 +116,7 @@ export class WorkersController {
     const scope: TenantScope = { companyId: req.companyId! };
     const workerId = req.params.worker_id as string;
     const worker = await WorkersService.updateWorker(scope, workerId, req.body as WorkerInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(worker);
   }
 
@@ -117,6 +124,7 @@ export class WorkersController {
     const scope: TenantScope = { companyId: req.companyId! };
     const workerId = req.params.worker_id as string;
     await WorkersService.deleteWorker(scope, workerId);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(204).send();
   }
 }

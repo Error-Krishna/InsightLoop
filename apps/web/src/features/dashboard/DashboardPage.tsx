@@ -61,6 +61,7 @@ interface DashboardState {
   workers: WorkerPaymentItem[];
   topWorkers: TopWorkerItem[];
   billsCount: number;
+  billsChange: number | null;
 }
 
 const EMPTY_DATA: DashboardState = {
@@ -70,6 +71,7 @@ const EMPTY_DATA: DashboardState = {
   workers: [],
   topWorkers: [],
   billsCount: 0,
+  billsChange: null,
 };
 
 function EmptyState({ message }: { message: string }) {
@@ -115,13 +117,13 @@ export default function DashboardPage() {
 
     async function bootstrap() {
       try {
-        const [summary, revExp, profitTrends, workers, topWorkers, bills] = await Promise.all([
+        const [summary, revExp, profitTrends, workers, topWorkers, overview] = await Promise.all([
           api.get("/dashboard/summary/"),
           api.get("/dashboard/rev-exp/"),
           api.get("/dashboard/profit-trends/"),
           api.get("/dashboard/workers/"),
           api.get("/dashboard/top-workers/"),
-          api.get("/bills/"),
+          api.get("/dashboard/overview/"),
         ]);
         setData({
           summary: summary.data,
@@ -129,7 +131,11 @@ export default function DashboardPage() {
           profitTrends: profitTrends.data,
           workers: workers.data.workers || [],
           topWorkers: topWorkers.data.workers || [],
-          billsCount: (bills.data || []).length,
+          billsCount: Number(overview.data?.billsCount ?? 0),
+          billsChange:
+            overview.data?.billsChange !== undefined && overview.data?.billsChange !== null
+              ? Number(overview.data.billsChange)
+              : null,
         });
       } catch {
         toast.error("Failed to load dashboard data");
@@ -155,6 +161,7 @@ export default function DashboardPage() {
             workers: Array.isArray(payload.workers) ? payload.workers : prev.workers,
             topWorkers: Array.isArray(payload.topWorkers) ? payload.topWorkers : prev.topWorkers,
             billsCount: payload.billsCount ?? prev.billsCount,
+            billsChange: payload.billsChange !== undefined ? payload.billsChange : prev.billsChange,
           }));
         } catch {
           // ignore malformed frames
@@ -230,7 +237,7 @@ export default function DashboardPage() {
         <MetricCard
           title="Bills This Month"
           value={Number(data.billsCount || 0).toLocaleString()}
-          trend={12.4}
+          trend={data.billsChange}
           data={revenueSeries.map((r) => ({ value: r.revenue || 0 }))}
           color="#F59E0B"
           icon={<ReceiptText className="h-4 w-4 text-amber-500" />}
