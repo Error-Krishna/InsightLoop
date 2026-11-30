@@ -135,6 +135,7 @@ export class WorkersService {
         unit: line?.unit || assignment.unit || 'pcs',
         quantity: 0,
         cost_price: batchUnitCost,
+        cost_auto_calculated: true,
         selling_price: Number(line?.rate) || 0,
         sku,
         created_at: new Date(),
@@ -150,15 +151,17 @@ export class WorkersService {
     try {
       const prevQty = Math.max(0, Number(finishedItem.quantity) || 0);
       const prevCost = Number(finishedItem.cost_price) || 0;
+      const canAutoUpdateCost = Boolean(finishedItem.cost_auto_calculated) || prevCost === 0;
       const weightedCost =
         prevQty + qty > 0
           ? roundPy((prevQty * prevCost + qty * batchUnitCost) / (prevQty + qty), 2)
           : batchUnitCost;
 
       await InventoryRepository.adjustStockById(scope, finishedItemId, qty);
-      if (weightedCost !== prevCost) {
+      if (canAutoUpdateCost && weightedCost !== prevCost) {
         await InventoryRepository.updateItem(scope, finishedItemId, {
           cost_price: weightedCost,
+          cost_auto_calculated: true,
           updated_at: new Date(),
         });
       }
@@ -980,8 +983,10 @@ export class WorkersService {
             finishedItem = await InventoryRepository.findItemByNameAndType(scope, claimed.material_name, 'finished');
           }
           const currentQty = Number(finishedItem?.quantity) || 0;
-          if (finishedItem && currentQty > 0) {
-            const currentCost = Number(finishedItem.cost_price) || 0;
+          const currentCost = Number(finishedItem?.cost_price) || 0;
+          const canAutoUpdateCost =
+            Boolean(finishedItem?.cost_auto_calculated) || currentCost === 0;
+          if (finishedItem && currentQty > 0 && canAutoUpdateCost) {
             const unitsInStock = Math.min(producedQty, currentQty);
             const adjustedCost = roundPy(
               Math.max(
@@ -993,6 +998,7 @@ export class WorkersService {
             );
             await InventoryRepository.updateItem(scope, finishedItem._id, {
               cost_price: adjustedCost,
+              cost_auto_calculated: true,
               updated_at: completedAt,
             });
           }

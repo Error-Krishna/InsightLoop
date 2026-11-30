@@ -1,7 +1,9 @@
 {
   "status": 400,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
-    "detail": "This assignment is already marked complete."
+    "code": "APP_ERROR",
+    "detail": "This assignment is already marked complete.",
+    "requestId": "<UUID>"
   }
 }

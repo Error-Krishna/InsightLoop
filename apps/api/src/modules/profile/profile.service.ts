@@ -8,6 +8,8 @@ export interface UpdateProfileInput {
   location?: string;
   username?: string;
   company_name?: string;
+  company_email?: string;
+  company_phone?: string;
   address?: string;
   gst_number?: string;
   bank_name?: string;
@@ -78,6 +80,8 @@ export class ProfileService {
 
     const companyUpdate: Record<string, unknown> = {};
     if (data.company_name !== undefined) companyUpdate.name = data.company_name;
+    if (data.company_email !== undefined) companyUpdate.email = data.company_email;
+    if (data.company_phone !== undefined) companyUpdate.phone = data.company_phone;
     if (data.address !== undefined) companyUpdate.address = data.address;
     if (data.gst_number !== undefined) companyUpdate.gst_number = data.gst_number;
     if (data.bank_name !== undefined) companyUpdate.bank_name = data.bank_name;

@@ -34,21 +34,24 @@ if (!content.includes('MISSING: None') && !content.includes('## Missing or Unver
   process.exit(1);
 }
 
-// 1. Gather all actual python files in insightloop/
-const findPyCmd = 'find insightloop -name "*.py" -not -path "*/.*" -not -path "*/__pycache__*"';
-const actualPyFiles = execSync(findPyCmd, { encoding: 'utf8' })
-  .trim()
-  .split('\n')
-  .map((s) => s.trim())
-  .filter(Boolean);
+// 1. Gather all actual python files in insightloop/ (if legacy dir still exists)
+let actualPyFiles = [];
+let actualTemplateFiles = [];
+if (fs.existsSync(path.resolve('insightloop'))) {
+  const findPyCmd = 'find insightloop -name "*.py" -not -path "*/.*" -not -path "*/__pycache__*"';
+  actualPyFiles = execSync(findPyCmd, { encoding: 'utf8' })
+    .trim()
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
-// 2. Gather non-Python assets
-const findTemplatesCmd = 'find insightloop -name "*.html" -not -path "*/.*"';
-const actualTemplateFiles = execSync(findTemplatesCmd, { encoding: 'utf8' })
-  .trim()
-  .split('\n')
-  .map((s) => s.trim())
-  .filter(Boolean);
+  const findTemplatesCmd = 'find insightloop -name "*.html" -not -path "*/.*"';
+  actualTemplateFiles = execSync(findTemplatesCmd, { encoding: 'utf8' })
+    .trim()
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 console.log(`Found ${actualPyFiles.length} Python files and ${actualTemplateFiles.length} HTML templates in insightloop/.`);
 

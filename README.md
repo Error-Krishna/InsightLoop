@@ -1,24 +1,46 @@
 # InsightLoop
 
-InsightLoop is a modern, high-performance SaaS platform built for small-to-medium manufacturers. It provides real-time operational visibility across inventory, worker material assignments and wages, automated invoicing (with custom PDFKit PDF generation and WhatsApp bill sharing), dashboard analytics with live WebSocket updates, AI assistant query parsing, and CSV data ingestion.
+InsightLoop is a modern, high-performance SaaS platform built for make-to-order manufacturers and artisans. It provides real-time operational visibility across inventory, worker material assignments and wages, automated invoicing (with custom PDFKit PDF generation and WhatsApp bill sharing), live dashboard analytics with WebSocket updates, AI assistant query parsing, and CSV data ingestion.
 
 The project is structured as a TypeScript Turborepo monorepo:
-- **`apps/api`**: Node.js & Express API (native MongoDB v6 driver, Zod validation, Pino logging, WebSockets, Nodemailer, PDFKit).
-- **`apps/web`**: React 19 Single Page Application (Vite 6, Tailwind CSS, Recharts, Lucide React, Sonner).
-- **`packages/shared`**: Shared TypeScript business logic and math calculations (grand total, wage balances, transportation costs, profit margins).
-- **`docs/`**: Operational runbooks and migration history.
+- **`apps/api`**: Node.js 22 LTS & Express 4.21 API (native MongoDB v6 driver, Zod validation, Pino logging, WebSockets, Nodemailer, PDFKit).
+- **`apps/web`**: React 19 Single Page Application (Vite 6, Tailwind CSS, Recharts, Lucide React, Sonner, TanStack Query).
+- **`packages/shared`**: Shared TypeScript business logic, Zod validation schemas, and financial math calculations (Banker's rounding, grand totals, wage balances, profit margins).
+- **`docs/`**: Production engineering manuals, architectural audits, deployment runbooks, and operational guides.
 
 ---
 
-## 1. Quick Start (Local Development)
+## 1. Live Deployment & Architecture
+
+| Tier | Host / Provider | Production URL | Notes |
+| :--- | :--- | :--- | :--- |
+| **Frontend Web App** | Vercel Edge CDN | [`https://insightloop.vercel.app`](https://insightloop.vercel.app) | React 19 SPA, HTTPS, automated branch deployments |
+| **Backend REST API** | Render Web Service | [`https://insightloop.onrender.com`](https://insightloop.onrender.com) | Node.js 22 runtime, Health check at `/health` |
+| **Primary Database** | MongoDB Atlas | Replica Set (`ap-south-1`) | MongoDB 7.0+, TLS 1.3, automated continuous daily backups |
+| **State & Cache** | Redis / Memory | Port `6379` | Token blacklist, sliding-window rate limiting |
+
+```mermaid
+graph TD
+    Client([Manufacturer / Artisan Web Client]) -->|HTTPS / WSS| Vercel[Vercel CDN - React 19 SPA]
+    Vercel -->|REST API Requests| Render[Render Web Service - Node.js 22 API]
+    Vercel -->|Live Dashboard/Chat WSS| Render
+    Render -->|Tenant-Scoped Queries| Atlas[(MongoDB Atlas 7.0+ Replica Set)]
+    Render -->|Token Revocation & Rate Limit| Redis[(Redis 7.x / Memory Fallback)]
+    Render -->|Invoice PDFs| GridFS[(GridFS Storage)]
+    Render -->|WhatsApp Billing Links| MetaWS[Meta Cloud WhatsApp API / wa.me]
+```
+
+---
+
+## 2. Quick Start (Local Development)
 
 ### Prerequisites
-- **Node.js**: v22.x or later (`.nvmrc` specifies `22`)
+- **Node.js**: v22.x LTS (`.nvmrc` specifies `22`)
 - **pnpm**: v11.x (managed via Corepack: `corepack enable`)
 - **MongoDB**: MongoDB 7.0+ instance running locally on `127.0.0.1:27017` (or via Docker Compose)
 - **Redis**: Redis 7.x (optional; defaults to in-memory store if omitted)
 
-### Setup & Installation
+### Setup & Local Execution
 ```bash
 # 1. Enable pnpm via Corepack
 corepack enable
@@ -30,10 +52,10 @@ pnpm install --frozen-lockfile
 # 3. Start local MongoDB & Redis via Docker Compose
 docker compose up -d
 
-# 4. Seed development database
+# 4. Seed development database with deterministic test fixtures
 pnpm tsx scripts/seed.ts mongodb://localhost:27017/InsightLoop_dev
 
-# 5. Build all packages
+# 5. Build all packages in the Turborepo monorepo
 pnpm build
 
 # 6. Start development servers (API on http://localhost:4000, Web on http://localhost:5173)
@@ -42,16 +64,13 @@ pnpm dev
 
 ---
 
-## 2. Running Tests & Quality Gates
+## 3. Automated Testing & Verification Gates
 
-InsightLoop maintains a comprehensive automated testing pipeline:
+InsightLoop maintains a comprehensive multi-tiered verification pipeline:
 
 ```bash
 # Run all workspace test suites (API unit/integration + Web component tests)
 pnpm test
-
-# Run API test suite with code coverage
-pnpm --filter @insightloop/api run test:coverage
 
 # Run TypeScript typechecking across all workspace packages
 pnpm typecheck
@@ -59,67 +78,94 @@ pnpm typecheck
 # Run ESLint across all workspace packages
 pnpm lint
 
-# Run offline regression safety nets (Schema, Negative Fixtures, Snapshots, PDF parity)
-pnpm --filter @insightloop/api test test/schema_parity.test.ts
-pnpm --filter @insightloop/api test test/negative_fixtures.test.ts
-pnpm --filter @insightloop/api test test/snapshot_parity.test.ts
-pnpm --filter @insightloop/api test test/pdf_parity.test.ts
-
-# Run contract parity suite (assert mode)
+# Run contract parity suite against recorded snapshots
 pnpm test:contracts
+
+# Run multi-tenant security isolation audit
+pnpm test:tenancy
+
+# Run chaos engineering & hostile input resilience probes
+pnpm test:chaos
+
+# Run end-to-end Make-to-Order lifecycle flow
+node scripts/e2e_order_flow.mjs
 
 # Run architectural wiring & silent-error gates
 node scripts/check_wiring.mjs
 node scripts/check_silent_errors.mjs
-node scripts/check_citations.mjs
+node scripts/check_dependencies_and_dead_code.mjs
+node scripts/check_render_env_parity.mjs
+node scripts/check_routed_page_tests.mjs
 ```
 
 ---
 
-## 3. Production Deployment
+## 4. Engineering Documentation Index
 
-### Architecture & Live Hosting
-- **Backend API**: Deployed as a web service on **Render** ([https://insightloop.onrender.com](https://insightloop.onrender.com)) backed by **MongoDB Atlas**.
-- **Frontend SPA**: Deployed as an edge-cached static application on **Vercel** ([https://insightloop.vercel.app](https://insightloop.vercel.app)).
+The complete documentation suite is organized by functional domain under [`docs/`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/):
 
-### Render Blueprint Deployment
-The backend API is defined in `render-blueprint.yaml`. To deploy:
-1. Connect this repo to Render Blueprint.
-2. Select branch `main`.
-3. Provide the required environment variables.
+### Audits & Production Certification
+- **Production Readiness Report**: [`docs/audit/PRODUCTION_READINESS_REPORT.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/audit/PRODUCTION_READINESS_REPORT.md)
+- **Initial Architecture Audit**: [`docs/audit/INITIAL_ARCHITECTURE_AUDIT.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/audit/INITIAL_ARCHITECTURE_AUDIT.md)
+- **Functional Audit**: [`docs/audit/FUNCTIONAL_AUDIT.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/audit/FUNCTIONAL_AUDIT.md)
+- **Security Audit**: [`docs/audit/SECURITY_AUDIT.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/audit/SECURITY_AUDIT.md)
+- **Security Checklist**: [`docs/security/SECURITY_CHECKLIST.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/security/SECURITY_CHECKLIST.md)
 
-### Production Environment Variables
+### Database & Data Integrity
+- **Database Architecture**: [`docs/database/DATABASE_ARCHITECTURE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/DATABASE_ARCHITECTURE.md)
+- **Migration Guide**: [`docs/database/MIGRATION_GUIDE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/MIGRATION_GUIDE.md)
+- **Backup & Recovery**: [`docs/database/BACKUP_AND_RECOVERY.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/BACKUP_AND_RECOVERY.md)
 
-| Variable | Required | Description |
-| :--- | :--- | :--- |
-| `NODE_ENV` | **YES** | Set to `production`. |
-| `PORT` | **YES** | Injected by Render (defaults to `4000`). |
-| `MONGODB_URI` | **YES** | Production MongoDB Atlas connection URI. |
-| `MONGODB_DB_NAME` | **YES** | Database name (e.g. `InsightLoop`). |
-| `JWT_SECRET` | **YES** | Min 32-character HMAC secret for JWT signing and verification. |
-| `CORS_ORIGIN` | **YES** | Allowed CORS origins (e.g. `https://insightloop.vercel.app`). |
-| `FRONTEND_ORIGIN` | **YES** | Public frontend URL. Automatically added to CORS and `/` redirect. |
-| `GOOGLE_CLIENT_ID`| **YES** | Google OAuth2 Client ID for Google Sign-In. |
-| `METRICS_TOKEN` | **YES** | Shared secret token required to query `/health/detailed` and `/metrics`. |
-| `APP_TIME_ZONE` | Optional | Server timezone reference (defaults to `UTC`). |
-| `STORAGE_DRIVER` | Optional | Storage provider: `gridfs` (default) or `s3`. |
-| `EMAIL_HOST` | Optional | SMTP host for contact messages (`smtp.gmail.com`). |
-| `EMAIL_PORT` | Optional | SMTP port (`587`). |
-| `EMAIL_USE_TLS` | Optional | SMTP STARTTLS toggle (`true`). |
-| `EMAIL_HOST_USER` | Optional | SMTP username / Gmail account. |
-| `EMAIL_HOST_PASSWORD` | Optional | SMTP app password. |
-| `WHATSAPP_ENABLED` | Optional | Auto-computed: `true` if Meta credentials provided. |
-| `WHATSAPP_PROVIDER` | Optional | `meta` (default) or `openwa`. |
+### System Design & Scalability
+- **System Architecture**: [`docs/architecture/SYSTEM_ARCHITECTURE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/architecture/SYSTEM_ARCHITECTURE.md)
+- **Scalability & Reliability**: [`docs/architecture/SCALABILITY_AND_RELIABILITY.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/architecture/SCALABILITY_AND_RELIABILITY.md)
+- **Data Flow Specifications**: [`docs/architecture/DATA_FLOW.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/architecture/DATA_FLOW.md)
+
+### Automated Testing
+- **Testing Strategy**: [`docs/testing/TESTING_STRATEGY.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/testing/TESTING_STRATEGY.md)
+- **Test Execution Guide**: [`docs/testing/TEST_EXECUTION_GUIDE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/testing/TEST_EXECUTION_GUIDE.md)
+
+### Production Deployment
+- **Production Deployment Guide**: [`docs/deployment/PRODUCTION_DEPLOYMENT.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/deployment/PRODUCTION_DEPLOYMENT.md)
+- **Environment Configuration**: [`docs/deployment/ENVIRONMENT_CONFIGURATION.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/deployment/ENVIRONMENT_CONFIGURATION.md)
+- **Rollback Procedure**: [`docs/deployment/ROLLBACK_PROCEDURE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/deployment/ROLLBACK_PROCEDURE.md)
+
+### Product Operations & Customer Onboarding
+- **First Customer Onboarding**: [`docs/product/FIRST_CUSTOMER_ONBOARDING.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/product/FIRST_CUSTOMER_ONBOARDING.md)
+- **User Guide**: [`docs/product/USER_GUIDE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/product/USER_GUIDE.md)
+- **Troubleshooting Manual**: [`docs/product/TROUBLESHOOTING.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/product/TROUBLESHOOTING.md)
+
+### Operations & Incident Response
+- **Monitoring & Logging**: [`docs/operations/MONITORING_AND_LOGGING.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/operations/MONITORING_AND_LOGGING.md)
+- **Incident Response Plan**: [`docs/operations/INCIDENT_RESPONSE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/operations/INCIDENT_RESPONSE.md)
+- **Maintenance Guide**: [`docs/operations/MAINTENANCE_GUIDE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/operations/MAINTENANCE_GUIDE.md)
 
 ---
 
-## 4. Runbooks & Documentation
+## 5. Production Environment Variables
 
-Operational runbooks and architecture documentation are located in [`docs/runbooks/`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/):
-- **Deployment Checklist**: [`docs/runbooks/deploy_checklist.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/deploy_checklist.md)
-- **Environment Specification**: [`docs/runbooks/env_mapping.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/env_mapping.md)
-- **How It Runs Now**: [`docs/runbooks/how_it_runs_now.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/how_it_runs_now.md)
-- **Rollback Runbook**: [`docs/runbooks/rollback.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/rollback.md)
-- **Observability**: [`docs/runbooks/observability.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/observability.md)
-- **Secret Rotation**: [`docs/runbooks/secret_rotation.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/secret_rotation.md)
-- **Migration History**: [`docs/MIGRATION_HISTORY.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/MIGRATION_HISTORY.md)
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `NODE_ENV` | **YES** | Target environment (`production`). |
+| `PORT` | **YES** | HTTP listen port (injected by Render, defaults to `4000`). |
+| `MONGODB_URI` | **YES** | MongoDB connection URI (`mongodb+srv://...`). |
+| `MONGODB_DB_NAME` | **YES** | Production database name (`InsightLoop`). |
+| `JWT_SECRET` | **YES** | Minimum 32-character secret key for JWT HMAC signing. |
+| `CORS_ORIGIN` | **YES** | Allowed CORS origins (`https://insightloop.vercel.app`). |
+| `FRONTEND_ORIGIN` | **YES** | Public frontend base URL for redirects and links. |
+| `GOOGLE_CLIENT_ID`| **YES** | Google OAuth2 Client ID for Google Single Sign-On. |
+| `METRICS_TOKEN` | **YES** | Bearer token required for `/health/detailed` and `/metrics`. |
+| `STORAGE_DRIVER` | Optional | File storage engine: `gridfs` (default) or `s3`. |
+| `REDIS_URL` | Optional | External Redis connection URI for cross-pod state. |
+| `WHATSAPP_PHONE_NUMBER_ID` | Optional | Meta Cloud WhatsApp phone number ID. |
+| `WHATSAPP_ACCESS_TOKEN` | Optional | Meta Cloud WhatsApp bearer access token. |
+| `EMAIL_HOST` | Optional | SMTP mail host (e.g. `smtp.gmail.com`). |
+| `EMAIL_PORT` | Optional | SMTP mail port (`587`). |
+| `EMAIL_HOST_USER` | Optional | SMTP username / sender email. |
+| `EMAIL_HOST_PASSWORD` | Optional | SMTP application password. |
+
+---
+
+## 6. License
+
+Proprietary — All rights reserved. InsightLoop Engineering.

@@ -91,7 +91,15 @@ export default function DashboardLayout() {
   const title = resolvePageTitle(location.pathname);
   const breadcrumbs = useMemo(() => location.pathname.split("/").filter(Boolean), [location.pathname]);
 
-  const initials = (user?.name || "IU").slice(0, 2).toUpperCase();
+  const initials = user?.name
+    ? user.name
+        .trim()
+        .split(/\s+/)
+        .map((n) => n[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase()
+    : "IU";
 
   function handleLogout() {
     clearSession();

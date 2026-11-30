@@ -18,6 +18,8 @@ export const ProfileUpdateSchema = z.object({
   location: z.string().optional(),
   username: z.string().optional(),
   company_name: z.string().optional(),
+  company_email: z.string().optional(),
+  company_phone: z.string().optional(),
   address: z.string().optional(),
   gst_number: z.string().optional(),
   bank_name: z.string().optional(),

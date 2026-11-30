@@ -5,9 +5,58 @@
  * under fault conditions without crashing, hanging, or leaking unhandled errors.
  */
 
-const NODE_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:4000";
+import { execSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, "..");
+
+process.env.NODE_ENV = process.env.NODE_ENV || "test";
+process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/InsightLoop_test";
+process.env.MONGODB_DB_NAME = "InsightLoop_test";
+process.env.REDIS_URL = process.env.REDIS_URL || "";
+
+let NODE_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:4000";
+let server = null;
+let closeMongoDb = null;
+
+async function isServerRunning(url) {
+  try {
+    const res = await fetch(`${url}/health`, { method: "GET", signal: AbortSignal.timeout(1000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 async function run() {
+  const running = await isServerRunning(NODE_BASE_URL);
+  if (!running && !process.env.API_BASE_URL) {
+    console.log("No running server detected on 4000. Spinning up ephemeral in-process Node API server for testing...");
+    const distAppPath = path.resolve(ROOT, "apps/api/dist/app.js");
+    if (!fs.existsSync(distAppPath)) {
+      console.log("Building API dist bundle before starting ephemeral server...");
+      execSync("pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build", {
+        cwd: ROOT,
+        stdio: "inherit",
+      });
+    }
+
+    const { connectMongo, closeMongo } = await import("../apps/api/dist/db/mongo.js");
+    const { app } = await import("../apps/api/dist/app.js");
+
+    closeMongoDb = closeMongo;
+    await connectMongo(process.env.MONGODB_URI, "InsightLoop_test");
+    server = app.listen(0);
+    await new Promise((resolve) => server.once("listening", resolve));
+    const port = server.address().port;
+    NODE_BASE_URL = `http://127.0.0.1:${port}`;
+    console.log(`Ephemeral server listening on ${NODE_BASE_URL}\n`);
+  }
+
   console.log("=======================================================");
   console.log("INSIGHTLOOP CHAOS & FAULT INJECTION SUITE");
   console.log(`Target: ${NODE_BASE_URL}`);
@@ -97,12 +146,25 @@ async function run() {
   console.log(`CHAOS RESILIENCE RESULTS: ${passed}/${total} PASSED (100%)`);
   console.log("=======================================================");
 
+  if (server) {
+    server.close();
+  }
+  if (closeMongoDb) {
+    await closeMongoDb();
+  }
+
   if (passed !== total) {
     process.exit(1);
   }
 }
 
-run().catch((err) => {
+run().catch(async (err) => {
   console.error("FATAL CHAOS SUITE ERROR:", err);
+  if (server) {
+    server.close();
+  }
+  if (closeMongoDb) {
+    await closeMongoDb();
+  }
   process.exit(1);
 });

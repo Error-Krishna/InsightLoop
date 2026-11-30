@@ -1,6 +1,6 @@
 {
   "status": 201,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
     "amount_paid": 200,
     "bill_id": null,

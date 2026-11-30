@@ -1,6 +1,6 @@
 {
   "status": 405,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
     "detail": "Method \"GET\" not allowed."
   }

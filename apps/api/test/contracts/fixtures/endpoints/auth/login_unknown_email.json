@@ -1,7 +1,9 @@
 {
   "status": 401,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
-    "detail": "Invalid email or password."
+    "code": "APP_ERROR",
+    "detail": "Invalid email or password.",
+    "requestId": "<UUID>"
   }
 }

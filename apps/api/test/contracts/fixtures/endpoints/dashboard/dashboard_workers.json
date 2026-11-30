@@ -1,13 +1,13 @@
 {
   "status": 200,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
     "workers": [
       {
         "amount": 500,
         "amount_paid": 0,
         "balance_due": 500,
-        "month": "October 2026",
+        "month": "November 2026",
         "name": "Ramesh Carpenter",
         "status": "Pending"
       },

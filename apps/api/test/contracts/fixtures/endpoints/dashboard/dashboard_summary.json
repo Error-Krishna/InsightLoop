@@ -1,6 +1,6 @@
 {
   "status": 200,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
     "active_workers": 2,
     "breakdown": {
@@ -13,8 +13,8 @@
         "revenue": 725000
       }
     },
-    "profit_change": 103,
-    "revenue_change": 102.8,
+    "profit_change": 308.7,
+    "revenue_change": 310.1,
     "total_profit": 304500,
     "total_revenue": 760400,
     "worker_payments": 500,
