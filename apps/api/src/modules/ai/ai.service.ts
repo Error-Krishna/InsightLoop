@@ -22,7 +22,7 @@ export class AiService {
     const startDate = new Date(endDate.getTime() - 30 * 24 * 60 * 60 * 1000);
 
     if (insightType === 'revenue_trends') {
-      const pipeline = [
+      const bizPipeline = [
         {
           $match: {
             date: { $gte: startDate, $lte: endDate },
@@ -37,15 +37,65 @@ export class AiService {
         { $sort: { _id: 1 as const } },
       ];
 
-      const results = await AiRepository.aggregateBusinessData<{ _id: string; total_revenue: number }>(scope, pipeline);
-      return results.map((r) => ({
-        date: String(r._id),
-        revenue: Number(r.total_revenue) || 0,
-      }));
+      const billPipeline = [
+        {
+          $match: {
+            profit_confirmed: true,
+            $or: [
+              { profit_confirmed_at: { $gte: startDate, $lte: endDate } },
+              { profit_confirmed_at: { $exists: false }, created_at: { $gte: startDate, $lte: endDate } },
+            ],
+          },
+        },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: '%Y-%m-%d',
+                date: { $ifNull: ['$profit_confirmed_at', '$created_at'] },
+              },
+            },
+            total_revenue: {
+              $sum: {
+                $cond: [
+                  { $gt: [{ $size: { $ifNull: ['$payments', []] } }, 0] },
+                  {
+                    $reduce: {
+                      input: { $ifNull: ['$payments', []] },
+                      initialValue: 0,
+                      in: { $add: ['$$value', { $ifNull: ['$$this.amount', 0] }] },
+                    },
+                  },
+                  { $ifNull: ['$grand_total', 0] },
+                ],
+              },
+            },
+          },
+        },
+        { $sort: { _id: 1 as const } },
+      ];
+
+      const [bizResults, billResults] = await Promise.all([
+        AiRepository.aggregateBusinessData<{ _id: string; total_revenue: number }>(scope, bizPipeline),
+        AiRepository.aggregateBills<{ _id: string; total_revenue: number }>(scope, billPipeline),
+      ]);
+
+      const merged = new Map<string, number>();
+      for (const r of [...bizResults, ...billResults]) {
+        if (!r._id) continue;
+        merged.set(r._id, (merged.get(r._id) ?? 0) + (Number(r.total_revenue) || 0));
+      }
+
+      return Array.from(merged.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, revenue]) => ({
+          date,
+          revenue: Math.round(revenue * 100) / 100,
+        }));
     }
 
     if (insightType === 'profit_analysis') {
-      const pipeline = [
+      const bizPipeline = [
         {
           $match: {
             date: { $gte: startDate, $lte: endDate },
@@ -67,11 +117,47 @@ export class AiService {
         { $sort: { _id: 1 as const } },
       ];
 
-      const results = await AiRepository.aggregateBusinessData<{ _id: string; total_profit: number }>(scope, pipeline);
-      return results.map((r) => ({
-        date: String(r._id),
-        profit: Number(r.total_profit) || 0,
-      }));
+      const billPipeline = [
+        {
+          $match: {
+            profit_confirmed: true,
+            $or: [
+              { profit_confirmed_at: { $gte: startDate, $lte: endDate } },
+              { profit_confirmed_at: { $exists: false }, created_at: { $gte: startDate, $lte: endDate } },
+            ],
+          },
+        },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: '%Y-%m-%d',
+                date: { $ifNull: ['$profit_confirmed_at', '$created_at'] },
+              },
+            },
+            total_profit: { $sum: { $ifNull: ['$profit_confirmed_amount', 0] } },
+          },
+        },
+        { $sort: { _id: 1 as const } },
+      ];
+
+      const [bizResults, billResults] = await Promise.all([
+        AiRepository.aggregateBusinessData<{ _id: string; total_profit: number }>(scope, bizPipeline),
+        AiRepository.aggregateBills<{ _id: string; total_profit: number }>(scope, billPipeline),
+      ]);
+
+      const merged = new Map<string, number>();
+      for (const r of [...bizResults, ...billResults]) {
+        if (!r._id) continue;
+        merged.set(r._id, (merged.get(r._id) ?? 0) + (Number(r.total_profit) || 0));
+      }
+
+      return Array.from(merged.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, profit]) => ({
+          date,
+          profit: Math.round(profit * 100) / 100,
+        }));
     }
 
     if (insightType === 'worker_performance') {
@@ -88,10 +174,14 @@ export class AiService {
         worker?: { toString(): string } | null;
         units_produced?: number;
         rate_per_unit?: number;
+        source_assignment_id?: string | null;
       }
       interface MatItem {
         worker?: { toString(): string } | null;
+        status?: string;
         quantity?: number;
+        produced_quantity?: number;
+        delivered_quantity?: number;
         price_per_unit?: number;
       }
 
@@ -122,9 +212,22 @@ export class AiService {
       for (const worker of workers) {
         const widStr = (worker._id as ObjectId).toString();
         const payments = paymentsByWorker.get(widStr) ?? [];
-        const materials = materialsByWorker.get(widStr) ?? [];
+        const materials = (materialsByWorker.get(widStr) ?? []).filter((m) => m.status !== 'cancelled');
 
-        const totalUnits = payments.reduce((sum, p) => sum + (Number(p.units_produced) || 0), 0);
+        const assignmentProducedUnits = materials.reduce(
+          (sum, m) => sum + (Number(m.produced_quantity ?? m.delivered_quantity) || 0),
+          0
+        );
+        const hasLinkedAssignmentPay = payments.some((p) => Boolean(p.source_assignment_id));
+        const standalonePaymentUnits = payments
+          .filter((p) => !p.source_assignment_id)
+          .reduce((sum, p) => sum + (Number(p.units_produced) || 0), 0);
+
+        const totalUnits =
+          assignmentProducedUnits > 0 || hasLinkedAssignmentPay
+            ? assignmentProducedUnits + standalonePaymentUnits
+            : payments.reduce((sum, p) => sum + (Number(p.units_produced) || 0), 0);
+
         const avgPayRate =
           payments.length > 0
             ? payments.reduce((sum, p) => sum + (Number(p.rate_per_unit) || 0), 0) / payments.length
@@ -144,7 +247,7 @@ export class AiService {
         performanceData.push({
           name: (worker.name as string | undefined) ?? 'Unknown',
           total_units: totalUnits,
-          avg_pay_rate: avgPayRate,
+          avg_pay_rate: Math.round(avgPayRate * 100) / 100,
           efficiency: Math.round(efficiency * 100) / 100,
         });
       }

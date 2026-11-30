@@ -18,6 +18,7 @@ interface ChatMessage {
   content: string;
   type?: string;
   action?: string;
+  fileUrl?: string;
   timestamp?: string;
 }
 
@@ -29,6 +30,42 @@ interface AssistantPayload {
   file_url?: string;
 }
 
+function resolveMediaUrl(fileUrl: string): string {
+  if (/^https?:\/\//i.test(fileUrl)) return fileUrl;
+  const rawBase = import.meta.env.VITE_API_BASE_URL || "";
+  if (/^https?:\/\//i.test(rawBase)) {
+    try {
+      return `${new URL(rawBase).origin}${fileUrl.startsWith("/") ? "" : "/"}${fileUrl}`;
+    } catch {
+      // fall through to relative URL
+    }
+  }
+  return fileUrl;
+}
+
+async function triggerCsvDownload(resolvedUrl: string): Promise<void> {
+  const filename = resolvedUrl.split("/").pop()?.split("?")[0] || "insightloop-export.csv";
+  try {
+    const response = await fetch(resolvedUrl);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("text/html")) {
+      throw new Error("Received HTML instead of CSV export");
+    }
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  } catch {
+    toast.error("Failed to download CSV export");
+  }
+}
+
 function formatAssistantMessage(payload: AssistantPayload): string {
   if (payload.action !== "display" || !payload.content) {
     return payload.content || payload.message || "Done.";
@@ -36,17 +73,42 @@ function formatAssistantMessage(payload: AssistantPayload): string {
 
   try {
     const parsed = JSON.parse(payload.content);
-    const typeLabel = parsed.type?.replaceAll("_", " ") || "analysis";
+    const insightType = String(parsed.type || "");
+    const typeLabel = insightType.replaceAll("_", " ") || "analysis";
     const data = parsed.data;
 
     if (data?.labels && data?.profit) {
-      return `Here is your ${typeLabel}: ${data.labels.map((label: string, index: number) => `${label}: ${Number(data.profit[index] || 0).toLocaleString("en-IN")}`).join(", ")}`;
+      return `Here is your ${typeLabel}: ${data.labels.map((label: string, index: number) => `${label}: ₹${Number(data.profit[index] || 0).toLocaleString("en-IN")}`).join(", ")}`;
     }
     if (data?.labels && data?.revenue) {
       return `Here is your ${typeLabel}: ${data.labels.map((label: string, index: number) => `${label}: revenue ₹${Number(data.revenue[index] || 0).toLocaleString("en-IN")}, expenses ₹${Number(data.expenses?.[index] || 0).toLocaleString("en-IN")}`).join(" | ")}`;
     }
     if (Array.isArray(data)) {
-      return `${typeLabel}: ${data.slice(0, 5).map((item) => JSON.stringify(item)).join(" | ")}`;
+      if (data.length === 0) {
+        return `No ${typeLabel} data found for the last 30 days.`;
+      }
+      if (insightType === "revenue_trends") {
+        return `Revenue trends (last 30 days): ${data.map((r: { date?: string; revenue?: number }) => `${r.date}: ₹${Number(r.revenue || 0).toLocaleString("en-IN")}`).join(" | ")}`;
+      }
+      if (insightType === "profit_analysis") {
+        return `Profit analysis (last 30 days): ${data.map((p: { date?: string; profit?: number }) => `${p.date}: ₹${Number(p.profit || 0).toLocaleString("en-IN")}`).join(" | ")}`;
+      }
+      if (insightType === "worker_performance") {
+        return `Worker productivity: ${data
+          .map(
+            (w: { name?: string; total_units?: number; avg_pay_rate?: number; efficiency?: number }) =>
+              `${w.name || "Worker"} — ${Number(w.total_units || 0)} units · ₹${Number(w.avg_pay_rate || 0).toLocaleString("en-IN")} avg pay rate · ${Number(w.efficiency || 0).toFixed(1)}% efficiency`
+          )
+          .join(" | ")}`;
+      }
+      return `${typeLabel}: ${data
+        .slice(0, 5)
+        .map((item: Record<string, unknown>) =>
+          Object.entries(item)
+            .map(([k, v]) => `${k.replaceAll("_", " ")}: ${String(v)}`)
+            .join(", ")
+        )
+        .join(" | ")}`;
     }
   } catch {
     // Fall back to the raw message below.
@@ -93,6 +155,16 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           </div>
         )}
         <p className="font-medium">{message.content}</p>
+        {message.fileUrl && (
+          <button
+            type="button"
+            onClick={() => void triggerCsvDownload(message.fileUrl!)}
+            className="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100/70"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download CSV
+          </button>
+        )}
         {message.timestamp && (
           <p className={`mt-1 text-right text-[10px] font-medium ${isUser ? "text-indigo-200" : "text-slate-400"}`}>
             {message.timestamp}
@@ -138,7 +210,11 @@ export default function ChatPage() {
     socket.onmessage = (event) => {
       try {
         const payload: AssistantPayload & { type?: string } = JSON.parse(event.data);
+        if (payload.type === "session_status") return; // auth ack – ignore
         const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+        const resolvedFileUrl =
+          payload.action === "download" && payload.file_url ? resolveMediaUrl(payload.file_url) : undefined;
 
         setMessages((prev) => [
           ...prev,
@@ -147,6 +223,7 @@ export default function ChatPage() {
             content: formatAssistantMessage(payload),
             type: payload.type,
             action: payload.action,
+            fileUrl: resolvedFileUrl,
             timestamp: ts,
           },
         ]);
@@ -154,8 +231,8 @@ export default function ChatPage() {
         if (payload.action === "navigate" && payload.url) {
           setTimeout(() => { void navigate(payload.url!); }, 800);
         }
-        if (payload.action === "download" && payload.file_url) {
-          window.open(payload.file_url, "_blank");
+        if (resolvedFileUrl) {
+          void triggerCsvDownload(resolvedFileUrl);
         }
       } catch {
         // ignore malformed frames

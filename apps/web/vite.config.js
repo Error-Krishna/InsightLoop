@@ -13,6 +13,10 @@ export default defineConfig({
         target: targetBackend,
         changeOrigin: true,
       },
+      "/media": {
+        target: targetBackend,
+        changeOrigin: true,
+      },
       "/ws": {
         target: targetBackend.replace(/^http/, "ws"),
         ws: true,
@@ -23,6 +27,10 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api/v1": {
+        target: targetBackend,
+        changeOrigin: true,
+      },
+      "/media": {
         target: targetBackend,
         changeOrigin: true,
       },
