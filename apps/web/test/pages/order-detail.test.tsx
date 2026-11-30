@@ -314,4 +314,36 @@ describe("OrderDetailPage - Lifecycle States", () => {
     const pricedLineRow = screen.getByText("Priced Silk (Dupatta)").closest("div");
     expect(pricedLineRow).toHaveTextContent("₹0");
   });
+
+  it("FIX 8: renders human-readable Partially Shipped status label", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/assignments/")) return { data: [] };
+      if (url.includes("/workers/")) return { data: [] };
+      if (url.includes("/inventory/raw/")) return { data: [] };
+      if (url.includes("/inventory/movements")) return { data: [] };
+      return {
+        data: {
+          id: "order-partial",
+          invoice_number: "INV-2026-0099",
+          bill_type: "pakka",
+          workflow: "order_first",
+          order_status: "partially_shipped",
+          buyer: { name: "Partial Ship Buyer" },
+          products: [{ name: "Linen Shirt", quantity: 10, rate: 500 }],
+          grand_total: 5000,
+          created_at: new Date().toISOString(),
+        },
+      };
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/bills/order/order-partial"]}>
+        <Routes>
+          <Route path="/bills/order/:id" element={<OrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Partially Shipped")).toBeInTheDocument();
+  });
 });

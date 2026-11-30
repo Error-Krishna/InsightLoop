@@ -496,6 +496,7 @@ export function OrderStatusBadge({ status }: { status?: string }) {
     confirmed: "border border-indigo-150 bg-indigo-50 text-[#4F6BF5]",
     in_production: "border border-amber-150 bg-amber-50 text-amber-700",
     ready_to_ship: "border border-purple-150 bg-purple-50 text-purple-700",
+    partially_shipped: "border border-cyan-150 bg-cyan-50 text-cyan-700",
     shipped: "border border-teal-150 bg-teal-50 text-teal-700",
     closed: "border border-emerald-150 bg-emerald-50 text-emerald-700",
   };
@@ -504,6 +505,7 @@ export function OrderStatusBadge({ status }: { status?: string }) {
     confirmed: "Confirmed",
     in_production: "In production",
     ready_to_ship: "Ready to ship",
+    partially_shipped: "Partially Shipped",
     shipped: "Shipped",
     closed: "Closed",
   };
@@ -567,6 +569,10 @@ function EditBillModal({ bill, billType, onClose, onSaved }: EditBillModalProps)
       toast.error("Buyer name is required");
       return;
     }
+    if (isPakka && !form.gst_number.trim()) {
+      toast.error("GST number is required for a pakka bill");
+      return;
+    }
     if (form.products.every((p) => !p.name.trim())) {
       toast.error("Add at least one product");
       return;
@@ -600,7 +606,7 @@ function EditBillModal({ bill, billType, onClose, onSaved }: EditBillModalProps)
           <ModalInput label="Buyer Phone" value={form.buyer_phone} onChange={(v) => setForm((c) => ({ ...c, buyer_phone: v }))} />
           {isPakka && (
             <>
-              <ModalInput label="GST Number" value={form.gst_number} onChange={(v) => setForm((c) => ({ ...c, gst_number: v }))} />
+              <ModalInput label="GST Number *" value={form.gst_number} onChange={(v) => setForm((c) => ({ ...c, gst_number: v }))} />
               <div>
                 <label className="mb-1 block text-sm font-medium text-slate-700">
                   <span>GST Rate</span>

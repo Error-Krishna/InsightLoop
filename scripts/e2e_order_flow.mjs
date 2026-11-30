@@ -182,6 +182,8 @@ async function main() {
         body: JSON.stringify({
           buyer_name: 'Heritage Textiles Ltd',
           buyer_phone: '9123456789',
+          gst_number: '07AAAAA0000A1Z5',
+          gst_percentage: 12,
           products: [
             { name: 'Silk Scarf A', quantity: 10, rate: 800, unit: 'pcs' },
             { name: 'Silk Shawl B', quantity: 5, rate: 1500, unit: 'pcs' },

@@ -104,6 +104,10 @@ export default function BillBuilder({ billType }: BillBuilderProps) {
       toast.error("Buyer name is required");
       return;
     }
+    if (isPakka && !form.gst_number.trim()) {
+      toast.error("GST number is required for a pakka bill");
+      return;
+    }
     const validProducts = form.products.filter((p) => p.name.trim());
     if (validProducts.length === 0) {
       toast.error("Add at least one product");
@@ -203,7 +207,7 @@ export default function BillBuilder({ billType }: BillBuilderProps) {
             {isPakka && (
               <>
                 <FieldInput
-                  label="GST Number"
+                  label="GST Number *"
                   value={form.gst_number}
                   onChange={(v) => setForm((c) => ({ ...c, gst_number: v }))}
                   placeholder="22AAAAA0000A1Z5"

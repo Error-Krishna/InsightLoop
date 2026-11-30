@@ -147,6 +147,7 @@ describe('B5: Bills Stock Handling, Concurrency & Reconciliation', () => {
           },
         ],
         buyer_name: `Buyer ${i}`,
+        gst_number: '27AAAAA0000A1Z5',
       })
         .then(() => ({ success: true }))
         .catch((err) => ({ success: false, error: (err as Error).message }))

@@ -373,10 +373,36 @@ export class BillsService {
     }
   }
 
+  private static validatePakkaGst(
+    action: 'create' | 'update',
+    gstNumber: unknown,
+    gstPercentage: unknown,
+    requirePercentageDefined: boolean
+  ): void {
+    const trimmedGst = typeof gstNumber === 'string' ? gstNumber.trim() : '';
+    const missing: string[] = [];
+    if (!trimmedGst) missing.push('GST number');
+    const isEmptyPct = gstPercentage === null || gstPercentage === '';
+    if (isEmptyPct || (requirePercentageDefined && gstPercentage === undefined)) {
+      missing.push('GST percentage');
+    }
+    if (missing.length > 0) {
+      throw new ValidationError(
+        `Cannot ${action} pakka bill: missing required field(s): ${missing.join(', ')}.`
+      );
+    }
+  }
+
   static async createBill(scope: TenantScope, billType: string, data: BillInput) {
     const rawProducts = data.products ?? [];
     if (!Array.isArray(rawProducts) || rawProducts.length === 0) {
       throw new ValidationError('At least one product is required.');
+    }
+
+    const buyerInput = data.buyer ?? {};
+    const gstNumberRaw = data.gst_number ?? buyerInput.gst_number ?? null;
+    if (billType === 'pakka') {
+      this.validatePakkaGst('create', gstNumberRaw, data.gst_percentage, false);
     }
 
     const isLegacy = (data as { workflow?: string }).workflow === 'legacy';
@@ -390,11 +416,10 @@ export class BillsService {
     const totals = calculateBillTotals(rawProducts, discount, gstPercentage);
     const now = new Date();
 
-    const buyerInput = data.buyer ?? {};
     const buyer = {
       name: data.buyer_name ?? buyerInput.name ?? '',
       address: data.buyer_address ?? buyerInput.address ?? '',
-      gst_number: data.gst_number ?? buyerInput.gst_number ?? null,
+      gst_number: typeof gstNumberRaw === 'string' ? gstNumberRaw.trim() || null : null,
       phone: data.buyer_phone ?? buyerInput.phone ?? '',
     };
 
@@ -471,14 +496,7 @@ export class BillsService {
           : (data.gst_number !== undefined ? data.gst_number : existing.buyer?.gst_number);
       const incomingGstPercentage =
         data.gst_percentage !== undefined ? data.gst_percentage : existing.gst_percentage;
-      const missing: string[] = [];
-      if (!incomingGstNumber) missing.push('GST number');
-      if (incomingGstPercentage === undefined || incomingGstPercentage === null || incomingGstPercentage === '') {
-        missing.push('GST percentage');
-      }
-      if (missing.length > 0) {
-        throw new ValidationError(`Cannot update pakka bill: missing required field(s): ${missing.join(', ')}.`);
-      }
+      this.validatePakkaGst('update', incomingGstNumber, incomingGstPercentage, true);
     }
 
     const rawProducts = data.products ?? existing.products ?? [];

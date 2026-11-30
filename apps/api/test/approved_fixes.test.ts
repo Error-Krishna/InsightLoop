@@ -19,7 +19,7 @@ describe('Approved Fix List Verification & Negative Proof Suite', () => {
         .set('Authorization', `Bearer ${user.token}`)
         .send({
           bill_type: 'pakka',
-          buyer: { name: `Buyer ${i}` },
+          buyer: { name: `Buyer ${i}`, gst_number: '27AAAAA0000A1Z5' },
           products: [{ name: 'Item', quantity: 1, rate: 100 }],
         })
     );
