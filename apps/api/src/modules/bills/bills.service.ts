@@ -7,6 +7,8 @@ import {
   calculateBillDerived,
   calculateBillTotals,
   calculateSuggestedProfit,
+  getAssignmentCommittedQuantity,
+  getAssignmentProducedQuantity,
   roundPy,
 } from '@insightloop/shared';
 import { formatDjangoIso } from '../../utils/timezone.js';
@@ -88,14 +90,8 @@ export class BillsService {
       let produced = 0;
       for (const a of nonCancelledAssignments) {
         if ((a.material_name ?? '').trim().toLowerCase() === pNameNorm) {
-          targeted += Number(a.quantity) || 0;
-          let delivered = 0;
-          if (a.produced_quantity !== undefined && a.produced_quantity !== null) {
-            delivered = Number(a.produced_quantity) || 0;
-          } else if (Array.isArray(a.batches)) {
-            for (const b of a.batches) delivered += Number(b.quantity) || 0;
-          }
-          produced += delivered;
+          targeted += getAssignmentCommittedQuantity(a);
+          produced += getAssignmentProducedQuantity(a);
         }
       }
 
@@ -516,9 +512,11 @@ export class BillsService {
       for (const oldLine of existing.products ?? []) {
         const oldNorm = oldLine.name.trim().toLowerCase();
         let targeted = 0;
+        let hasActiveLineAssignment = false;
         for (const a of activeAssignments) {
           if ((a.material_name ?? '').trim().toLowerCase() === oldNorm) {
-            targeted += Number(a.quantity) || 0;
+            hasActiveLineAssignment = true;
+            targeted += getAssignmentCommittedQuantity(a);
           }
         }
         let shipped = 0;
@@ -532,17 +530,15 @@ export class BillsService {
 
         const requiredMin = Math.max(targeted, shipped);
         const newLine = newProductMap.get(oldNorm);
-        if (requiredMin > 0) {
-          if (!newLine) {
-            throw new ValidationError(
-              `Cannot remove or rename product "${oldLine.name}": active worker assignments or shipments exist for this product.`
-            );
-          }
-          if (newLine.quantity < requiredMin) {
-            throw new ValidationError(
-              `Cannot lower quantity for product "${oldLine.name}" below ${requiredMin} (already targeted/shipped).`
-            );
-          }
+        if ((requiredMin > 0 || hasActiveLineAssignment) && !newLine) {
+          throw new ValidationError(
+            `Cannot remove or rename product "${oldLine.name}": active worker assignments or shipments exist for this product.`
+          );
+        }
+        if (requiredMin > 0 && newLine && newLine.quantity < requiredMin) {
+          throw new ValidationError(
+            `Cannot lower quantity for product "${oldLine.name}" below ${requiredMin} (already targeted/shipped).`
+          );
         }
       }
 

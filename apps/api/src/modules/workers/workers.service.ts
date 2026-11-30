@@ -8,9 +8,30 @@ import {
 import { InventoryRepository } from '../inventory/inventory.repository.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
-import { roundPy } from '@insightloop/shared';
+import { getAssignmentCommittedQuantity, roundPy } from '@insightloop/shared';
 import { formatDjangoIso } from '../../utils/timezone.js';
 import type { TenantScope } from '../../types/tenant.js';
+
+const billLineMutexMap = new Map<string, Promise<void>>();
+
+async function withBillLineLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = billLineMutexMap.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  billLineMutexMap.set(key, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (billLineMutexMap.get(key) === chained) {
+      billLineMutexMap.delete(key);
+    }
+  }
+}
 
 export interface WorkerInput {
   name?: string;
@@ -417,21 +438,8 @@ export class WorkersService {
     }
 
 
-    const activeAssignments = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
     const normLine = materialName.toLowerCase();
-    let alreadyTargeted = 0;
-    for (const a of activeAssignments) {
-      if ((a.material_name || '').trim().toLowerCase() === normLine) {
-        alreadyTargeted += Number(a.quantity) || 0;
-      }
-    }
     const orderedQty = Number(matchedLine.quantity) || 0;
-    const remainingToAssign = Math.max(0, orderedQty - alreadyTargeted);
-    if (qty > remainingToAssign) {
-      throw new ValidationError(
-        `Quantity (${qty}) exceeds remaining unassigned quantity (${remainingToAssign}) for product "${matchedLine.name}".`
-      );
-    }
 
     // R3: raw_item_id required, inventory item of type raw
     if (!data.raw_item_id || !ObjectId.isValid(data.raw_item_id)) {
@@ -466,87 +474,104 @@ export class WorkersService {
     const issueDateStr = assignmentDate.toISOString();
     const issueId = new ObjectId().toString();
 
-    let movementId: ObjectId | null = null;
-    if (issueQty > 0) {
-      const success = await InventoryRepository.adjustStockConditional(scope, data.raw_item_id, -issueQty, issueQty);
-      if (!success) {
-        const available = Number(rawItem.quantity) || 0;
-        const reqStr = Number.isInteger(issueQty) ? `${issueQty}.0` : String(issueQty);
-        const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
-        throw new ValidationError(
-          `Insufficient raw stock: ${rawItem.name}: requested ${reqStr} ${rawItem.unit || 'pcs'}, only ${availStr} ${rawItem.unit || 'pcs'} in stock`
-        );
-      }
-
-      const movement = await InventoryRepository.insertStockMovement(scope, {
-        company_id: scope.companyId,
-        date: issueDateStr,
-        type: 'raw_issue',
-        item_id: data.raw_item_id,
-        item_name: rawItem.name,
-        quantity: issueQty,
-        bill_id: data.bill_id,
-        assignment_id: assignmentId.toString(),
-        worker_id: worker._id.toString(),
-        notes,
-        created_at: new Date(),
-      });
-      movementId = movement._id;
-    }
-
-    try {
-      const created = await WorkersRepository.insertAssignment(scope, {
-        _id: assignmentId,
-        worker: worker._id,
-        bill_id: data.bill_id,
-        material_name: matchedLine.name,
-        quantity: qty,
-        price_per_unit: pricePerUnit,
-        unit: matchedLine.unit || 'pcs',
-        raw_item_id: data.raw_item_id,
-        raw_item_name: rawItem.name,
-        raw_unit: rawItem.unit || 'pcs',
-        raw_per_unit: rawPerUnit,
-        raw_issues: issueQty > 0 ? [{ issue_id: issueId, quantity: issueQty, date: issueDateStr, notes }] : [],
-        raw_issued_quantity: issueQty,
-        raw_returned_quantity: 0,
-        produced_quantity: 0,
-        finished_item_id: null,
-        batches: [],
-        status: 'open',
-        wage_amount: wageAmount,
-        assignment_date: assignmentDate,
-        notes,
-        created_at: new Date(),
-        updated_at: new Date(),
-      });
-
-      // Fix 8: Concurrency on order cap: sum of targets must not exceed ordered quantity
-      const activeForLine = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
-      const matching = activeForLine.filter(
-        (a) => (a.material_name || '').trim().toLowerCase() === normLine
-      );
-      const sumTargets = matching.reduce((sum, a) => sum + (Number(a.quantity) || 0), 0);
-      if (sumTargets > orderedQty) {
-        await WorkersRepository.deleteAssignmentById(scope, created._id);
-        throw new ValidationError(
-          `Concurrent assignment creation exceeded ordered quantity for product "${matchedLine.name}". Ordered: ${orderedQty}, attempted total: ${sumTargets}.`
-        );
-      }
-
-      if (bill.workflow === 'order_first') {
-        await WorkersRepository.linkBillWorkerAssignment(scope, data.bill_id, created._id.toString());
-      }
-      return this.serializeAssignment(created, worker);
-    } catch (err) {
-      if (issueQty > 0) {
-        await InventoryRepository.adjustStockById(scope, data.raw_item_id, issueQty);
-        if (movementId) {
-          await InventoryRepository.deleteStockMovementById(scope, movementId);
+    return withBillLineLock(`${scope.companyId}:${data.bill_id}:${normLine}`, async () => {
+      const activeAssignments = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
+      let alreadyCommitted = 0;
+      for (const a of activeAssignments) {
+        if ((a.material_name || '').trim().toLowerCase() === normLine) {
+          alreadyCommitted += getAssignmentCommittedQuantity(a);
         }
       }
-      throw err;
-    }
+      const remainingToAssign = Math.max(0, orderedQty - alreadyCommitted);
+      if (qty > remainingToAssign) {
+        throw new ValidationError(
+          `Quantity (${qty}) exceeds remaining unassigned quantity (${remainingToAssign}) for product "${matchedLine.name}".`
+        );
+      }
+
+      let movementId: ObjectId | null = null;
+      if (issueQty > 0) {
+        const success = await InventoryRepository.adjustStockConditional(scope, data.raw_item_id, -issueQty, issueQty);
+        if (!success) {
+          const freshRaw = await InventoryRepository.findItemById(scope, data.raw_item_id);
+          const available = Number(freshRaw?.quantity ?? rawItem.quantity) || 0;
+          const reqStr = Number.isInteger(issueQty) ? `${issueQty}.0` : String(issueQty);
+          const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
+          throw new ValidationError(
+            `Insufficient raw stock: ${rawItem.name}: requested ${reqStr} ${rawItem.unit || 'pcs'}, only ${availStr} ${rawItem.unit || 'pcs'} in stock`
+          );
+        }
+
+        const movement = await InventoryRepository.insertStockMovement(scope, {
+          company_id: scope.companyId,
+          date: issueDateStr,
+          type: 'raw_issue',
+          item_id: data.raw_item_id,
+          item_name: rawItem.name,
+          quantity: issueQty,
+          bill_id: data.bill_id,
+          assignment_id: assignmentId.toString(),
+          worker_id: worker._id.toString(),
+          notes,
+          created_at: new Date(),
+        });
+        movementId = movement._id;
+      }
+
+      try {
+        const created = await WorkersRepository.insertAssignment(scope, {
+          _id: assignmentId,
+          worker: worker._id,
+          bill_id: data.bill_id,
+          material_name: matchedLine.name,
+          quantity: qty,
+          price_per_unit: pricePerUnit,
+          unit: matchedLine.unit || 'pcs',
+          raw_item_id: data.raw_item_id,
+          raw_item_name: rawItem.name,
+          raw_unit: rawItem.unit || 'pcs',
+          raw_per_unit: rawPerUnit,
+          raw_issues: issueQty > 0 ? [{ issue_id: issueId, quantity: issueQty, date: issueDateStr, notes }] : [],
+          raw_issued_quantity: issueQty,
+          raw_returned_quantity: 0,
+          produced_quantity: 0,
+          finished_item_id: null,
+          batches: [],
+          status: 'open',
+          wage_amount: wageAmount,
+          assignment_date: assignmentDate,
+          notes,
+          created_at: new Date(),
+          updated_at: new Date(),
+        });
+
+        // Multi-process concurrency safeguard on order cap: committed capacity must not exceed ordered quantity
+        const activeForLine = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
+        const matching = activeForLine.filter(
+          (a) => (a.material_name || '').trim().toLowerCase() === normLine
+        );
+        const sumCommitted = matching.reduce((sum, a) => sum + getAssignmentCommittedQuantity(a), 0);
+        if (sumCommitted > orderedQty) {
+          await WorkersRepository.deleteAssignmentById(scope, created._id);
+          throw new ValidationError(
+            `Concurrent assignment creation exceeded ordered quantity for product "${matchedLine.name}". Ordered: ${orderedQty}, attempted total: ${sumCommitted}.`
+          );
+        }
+
+        if (bill.workflow === 'order_first') {
+          await WorkersRepository.linkBillWorkerAssignment(scope, data.bill_id, created._id.toString());
+        }
+        return this.serializeAssignment(created, worker);
+      } catch (err) {
+        if (issueQty > 0) {
+          await InventoryRepository.adjustStockById(scope, data.raw_item_id, issueQty);
+          if (movementId) {
+            await InventoryRepository.deleteStockMovementById(scope, movementId);
+          }
+        }
+        throw err;
+      }
+    });
   }
 
   static async issueRawMaterial(scope: TenantScope, assignmentId: string, data: RawIssueInput) {

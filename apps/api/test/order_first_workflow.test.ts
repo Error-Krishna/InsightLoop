@@ -954,4 +954,122 @@ describe('Order-First Production Workflow (Raw -> In Progress -> Finished -> Shi
     expect(updated).toBeDefined();
     expect(updated.discount).toBe(10);
   });
+
+  it('FIX 3: Short-completed assignment releases unproduced capacity while preserving produced units and concurrency safety', async () => {
+    const raw = await InventoryService.createItem(scope, 'raw', {
+      name: 'Fix3 Cotton Roll',
+      quantity: 100,
+      unit: 'm',
+      cost_price: 50,
+    });
+    const bill = await BillsService.createBill(scope, 'kacha', {
+      products: [{ name: 'Fix3 Kurtis', quantity: 10, rate: 500, unit: 'pcs' }],
+    });
+    const workerA = await WorkersService.createWorker(scope, { name: 'Fix3 Worker A' });
+    const workerB = await WorkersService.createWorker(scope, { name: 'Fix3 Worker B' });
+    const workerC = await WorkersService.createWorker(scope, { name: 'Fix3 Worker C' });
+
+    // 1. Assign 10 to Worker A, produce 6, still open -> remaining capacity is 0
+    const assignA = await WorkersService.createMaterial(scope, workerA.id, {
+      bill_id: bill.id,
+      raw_item_id: raw.id,
+      material_name: 'Fix3 Kurtis',
+      quantity: 10,
+      issue_quantity: 10,
+    });
+    await WorkersService.addBatch(scope, assignA.id, { quantity: 6 });
+
+    await expect(
+      WorkersService.createMaterial(scope, workerB.id, {
+        bill_id: bill.id,
+        raw_item_id: raw.id,
+        material_name: 'Fix3 Kurtis',
+        quantity: 1,
+        issue_quantity: 1,
+      })
+    ).rejects.toThrow('Quantity (1) exceeds remaining unassigned quantity (0) for product "Fix3 Kurtis".');
+
+    // 2. Mark Worker A completed short (6 produced of 10 target) -> 4 units released
+    await WorkersService.completeAssignment(scope, assignA.id, { raw_returned_quantity: 4 });
+
+    const billAfterShortComplete = await BillsService.getBill(scope, bill.id);
+    expect(billAfterShortComplete.lines[0].targeted).toBe(6);
+    expect(billAfterShortComplete.lines[0].produced).toBe(6);
+
+    // 3. Cannot over-assign 5 when only 4 remain
+    await expect(
+      WorkersService.createMaterial(scope, workerB.id, {
+        bill_id: bill.id,
+        raw_item_id: raw.id,
+        material_name: 'Fix3 Kurtis',
+        quantity: 5,
+        issue_quantity: 5,
+      })
+    ).rejects.toThrow('Quantity (5) exceeds remaining unassigned quantity (4) for product "Fix3 Kurtis".');
+
+    // 4. Assign 2 active + cancel 1 active -> remaining is 2, then 2 concurrent requests for 2: exactly 1 wins
+    const assignB = await WorkersService.createMaterial(scope, workerB.id, {
+      bill_id: bill.id,
+      raw_item_id: raw.id,
+      material_name: 'Fix3 Kurtis',
+      quantity: 2,
+      issue_quantity: 2,
+    });
+    const assignCancel = await WorkersService.createMaterial(scope, workerC.id, {
+      bill_id: bill.id,
+      raw_item_id: raw.id,
+      material_name: 'Fix3 Kurtis',
+      quantity: 2,
+      issue_quantity: 2,
+    });
+    await WorkersService.cancelAssignment(scope, assignCancel.id);
+
+    const rawBeforeConcurrent = (await InventoryRepository.findItemById(scope, raw.id))?.quantity;
+
+    const concurrentResults = await Promise.allSettled([
+      WorkersService.createMaterial(scope, workerB.id, {
+        bill_id: bill.id,
+        raw_item_id: raw.id,
+        material_name: 'Fix3 Kurtis',
+        quantity: 2,
+        issue_quantity: 2,
+      }),
+      WorkersService.createMaterial(scope, workerC.id, {
+        bill_id: bill.id,
+        raw_item_id: raw.id,
+        material_name: 'Fix3 Kurtis',
+        quantity: 2,
+        issue_quantity: 2,
+      }),
+    ]);
+
+    const fulfilled = concurrentResults.filter((r) => r.status === 'fulfilled');
+    const rejected = concurrentResults.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+
+    const rawAfterConcurrent = (await InventoryRepository.findItemById(scope, raw.id))?.quantity;
+    expect(rawAfterConcurrent).toBe((rawBeforeConcurrent ?? 0) - 2);
+
+    // 5. Complete remaining active assignments -> total production = 10, fully completed leaves 0 capacity
+    const winningAssignId = (fulfilled[0] as PromiseFulfilledResult<{ id: string }>).value.id;
+    await WorkersService.addBatch(scope, assignB.id, { quantity: 2 });
+    await WorkersService.completeAssignment(scope, assignB.id);
+    await WorkersService.addBatch(scope, winningAssignId, { quantity: 2 });
+    await WorkersService.completeAssignment(scope, winningAssignId);
+
+    await expect(
+      WorkersService.createMaterial(scope, workerB.id, {
+        bill_id: bill.id,
+        raw_item_id: raw.id,
+        material_name: 'Fix3 Kurtis',
+        quantity: 1,
+        issue_quantity: 1,
+      })
+    ).rejects.toThrow('Quantity (1) exceeds remaining unassigned quantity (0) for product "Fix3 Kurtis".');
+
+    const finalBill = await BillsService.getBill(scope, bill.id);
+    expect(finalBill.lines[0].produced).toBe(10);
+    expect(finalBill.order_status).toBe('ready_to_ship');
+  });
 });

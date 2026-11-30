@@ -309,3 +309,40 @@ export function calcPercentageChange(current: number, previous: number): number 
   }
   return roundPy(((current - previous) / Math.abs(previous)) * 100, 1);
 }
+
+/**
+ * Returns total produced units recorded across batches / produced_quantity for an assignment.
+ */
+export function getAssignmentProducedQuantity(assignment: {
+  produced_quantity?: number | null;
+  batches?: { quantity?: number | null }[] | null;
+}): number {
+  let batchSum = 0;
+  if (Array.isArray(assignment.batches)) {
+    for (const b of assignment.batches) {
+      batchSum += Number(b.quantity) || 0;
+    }
+  }
+  return Math.max(Number(assignment.produced_quantity) || 0, batchSum);
+}
+
+/**
+ * Computes order capacity committed by an assignment:
+ * - cancelled: 0 (releases all capacity)
+ * - completed: actual produced units (releases any unproduced target capacity)
+ * - active (open / in-progress): full assigned target quantity
+ */
+export function getAssignmentCommittedQuantity(assignment: {
+  status?: string | null;
+  quantity?: number | null;
+  produced_quantity?: number | null;
+  batches?: { quantity?: number | null }[] | null;
+}): number {
+  if (assignment.status === 'cancelled') {
+    return 0;
+  }
+  if (assignment.status === 'completed') {
+    return getAssignmentProducedQuantity(assignment);
+  }
+  return Number(assignment.quantity) || 0;
+}
