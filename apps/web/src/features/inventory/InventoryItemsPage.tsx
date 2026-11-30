@@ -105,22 +105,38 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
     try {
       if (editingId) {
         if (itemType === "finished") {
-          await api.put(`/inventory/finished/${editingId}/`, form);
+          // Finished stock quantities are immutable via UI; omit quantity so metadata edits succeed
+          await api.put(`/inventory/finished/${editingId}/`, {
+            name: form.name,
+            unit: form.unit,
+            selling_price: form.selling_price,
+            cost_price: form.cost_price,
+            reorder_level: form.reorder_level,
+            warehouse_id: form.warehouse_id || null,
+            image_url: form.image_url || null,
+          });
         } else {
-          await api.put(`/inventory/raw/${editingId}/`, form);
+          await api.put(`/inventory/raw/${editingId}/`, {
+            ...form,
+            warehouse_id: form.warehouse_id || null,
+          });
         }
         toast.success("Inventory item updated");
       } else {
         if (itemType === "raw") {
-          await api.post("/inventory/raw/", form);
+          await api.post("/inventory/raw/", {
+            ...form,
+            warehouse_id: form.warehouse_id || null,
+          });
           toast.success("Inventory item created");
         }
       }
       setForm(emptyForm);
       setEditingId(null);
       await load();
-    } catch {
-      toast.error("Unable to save inventory item");
+    } catch (error: unknown) {
+      const detail = (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      toast.error(detail ?? "Unable to save inventory item");
     }
   }
 
