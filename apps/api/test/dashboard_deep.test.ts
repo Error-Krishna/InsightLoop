@@ -88,4 +88,137 @@ describe('Dashboard Deep Analytics & Aggregation Suite', () => {
     expect(topRes.body.workers[0].name).toBe('Deepak Joshi');
     expect(topRes.body.workers[0].total_payout).toBe(2000);
   });
+
+  it('FIX 5: does not double-deduct order-linked worker wages in dashboard profit when pay record is paid', async () => {
+    const user = await createTestUser();
+    const scope = { companyId: user.companyId };
+    const { DashboardService } = await import('../src/modules/dashboard/dashboard.service.js');
+
+    // 1. Setup raw material (cost 300/unit * 10 = 3,000), worker, and ₹10,000 order
+    const rawRes = await request(app)
+      .post('/api/v1/inventory/raw')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'Fixture Cloth', unit: 'm', quantity: 50, cost_price: 300 });
+    expect(rawRes.status).toBe(201);
+
+    const workerRes = await request(app)
+      .post('/api/v1/workers')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'Wage Test Artisan', phone: '9876543210' });
+    expect(workerRes.status).toBe(201);
+    const workerId = workerRes.body.id as string;
+
+    const billRes = await request(app)
+      .post('/api/v1/bills/kacha')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        buyer: { name: 'Wage Test Buyer' },
+        products: [{ name: 'Embroidered Suit', quantity: 10, rate: 1000, unit: 'pcs' }],
+      });
+    expect(billRes.status).toBe(201);
+    const billId = billRes.body.id as string;
+
+    // 2. Assign 10 units with 10 raw units (₹3,000 material) and ₹2,000 wage
+    const assignRes = await request(app)
+      .post(`/api/v1/workers/${workerId}/materials`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        bill_id: billId,
+        raw_item_id: rawRes.body.id,
+        material_name: 'Embroidered Suit',
+        quantity: 10,
+        raw_per_unit: 1,
+        wage_amount: 2000,
+      });
+    expect(assignRes.status).toBe(201);
+    const assignId = assignRes.body.id as string;
+
+    // 3. Produce all 10, complete assignment (creates ₹2,000 pay record), ship all, pay bill ₹10,000, confirm profit (₹5,000)
+    await request(app)
+      .post(`/api/v1/workers/materials/${assignId}/batches`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ quantity: 10 })
+      .expect(201);
+
+    await request(app)
+      .put(`/api/v1/workers/materials/${assignId}/complete`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ raw_returned_quantity: 0 })
+      .expect(200);
+
+    await request(app)
+      .post(`/api/v1/bills/${billId}/shipments`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ ship_all: true })
+      .expect(201);
+
+    await request(app)
+      .post(`/api/v1/bills/${billId}/record-payment`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ amount: 10000 })
+      .expect(201);
+
+    const confirmRes = await request(app)
+      .post(`/api/v1/bills/${billId}/confirm-profit`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({});
+    expect(confirmRes.status).toBe(200);
+    expect(confirmRes.body.profit_confirmed_amount).toBe(5000);
+
+    // 4. Pay the auto-created ₹2,000 worker pay record
+    const payListRes = await request(app)
+      .get(`/api/v1/workers/${workerId}/payments`)
+      .set('Authorization', `Bearer ${user.token}`);
+    expect(payListRes.status).toBe(200);
+    expect(payListRes.body).toHaveLength(1);
+    const payId = payListRes.body[0].id as string;
+
+    await request(app)
+      .put(`/api/v1/workers/payments/${payId}/mark-paid`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .expect(200);
+
+    // 5. Verify dashboard summary & live financial summary do NOT deduct ₹2,000 a second time
+    const sumRes = await request(app)
+      .get('/api/v1/dashboard/summary')
+      .set('Authorization', `Bearer ${user.token}`);
+    expect(sumRes.status).toBe(200);
+    expect(sumRes.body.total_revenue).toBe(10000);
+    expect(sumRes.body.worker_payments).toBe(2000);
+    expect(sumRes.body.total_profit).toBe(5000);
+    expect(sumRes.body.breakdown.bills).toEqual({ revenue: 10000, profit: 5000 });
+
+    const liveSummary = await DashboardService.getLiveFinancialSummary(scope);
+    expect(liveSummary.total_revenue).toBe(10000);
+    expect(liveSummary.worker_payments).toBe(2000);
+    expect(liveSummary.total_profit).toBe(5000);
+
+    // 6. Add standalone unlinked payment (₹500) + uploaded sales (revenue ₹1,000, cost ₹200 -> profit ₹800)
+    await request(app)
+      .post(`/api/v1/workers/${workerId}/payments`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ product_name: 'General Helper Work', units_produced: 1, rate_per_unit: 500, amount_paid: 500 })
+      .expect(201);
+
+    await request(app)
+      .post('/api/v1/upload/manual')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        date: new Date().toISOString().slice(0, 10),
+        product: 'Uploaded Scarf',
+        quantity: 2,
+        production_cost: 100,
+        selling_price: 500,
+      })
+      .expect(201);
+
+    const sumAfterRes = await request(app)
+      .get('/api/v1/dashboard/summary')
+      .set('Authorization', `Bearer ${user.token}`);
+    expect(sumAfterRes.status).toBe(200);
+    expect(sumAfterRes.body.total_revenue).toBe(11000);
+    expect(sumAfterRes.body.worker_payments).toBe(2500);
+    // 5000 (bill profit) + 800 (uploaded profit) - 500 (unlinked worker wage) = 5300
+    expect(sumAfterRes.body.total_profit).toBe(5300);
+  });
 });

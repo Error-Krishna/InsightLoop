@@ -121,15 +121,67 @@ export class DashboardService {
     return Math.round((Number(result.total_paid) || 0) * 100) / 100;
   }
 
+  /**
+   * Sums worker cash payouts that are NOT already linked to a bill/order assignment,
+   * because bill-linked worker wages are already deducted inside bill profit_confirmed_amount.
+   */
+  static async getUnlinkedWorkerPaymentsPaid(scope: TenantScope, startDt?: Date, endDt?: Date) {
+    const billsWithAssignments = await DashboardRepository.findBills(
+      scope,
+      { worker_assignment_ids: { $exists: true, $ne: [] } },
+      { worker_assignment_ids: 1 }
+    );
+    const linkedAssignmentIds = new Set<string>();
+    for (const b of billsWithAssignments) {
+      const ids = (b as { worker_assignment_ids?: unknown[] }).worker_assignment_ids;
+      if (Array.isArray(ids)) {
+        for (const aid of ids) {
+          if (typeof aid === 'string' && aid) {
+            linkedAssignmentIds.add(aid);
+          }
+        }
+      }
+    }
+
+    const match: Record<string, unknown> = {
+      $or: [{ bill_id: null }, { bill_id: '' }, { bill_id: { $exists: false } }],
+    };
+    if (linkedAssignmentIds.size > 0) {
+      match.source_assignment_id = { $nin: Array.from(linkedAssignmentIds) };
+    }
+
+    if (startDt || endDt) {
+      const dateRange: Record<string, unknown> = {};
+      if (startDt) dateRange.$gte = startDt;
+      if (endDt) dateRange.$lte = endDt;
+      match.date = dateRange;
+    }
+
+    const pipeline = [
+      { $match: match },
+      {
+        $group: {
+          _id: null,
+          total_paid: { $sum: '$amount_paid' },
+        },
+      },
+    ];
+
+    const results = await DashboardRepository.aggregatePayRecords(scope, pipeline);
+    const result = results[0] || {};
+    return Math.round((Number(result.total_paid) || 0) * 100) / 100;
+  }
+
   static async getLiveFinancialSummary(scope: TenantScope) {
-    const [bills, uploaded, workerPaid] = await Promise.all([
+    const [bills, uploaded, workerPaid, unlinkedWorkerPaid] = await Promise.all([
       this.getBillFinancials(scope),
       this.getUploadedDataFinancials(scope),
       this.getWorkerPaymentsPaid(scope),
+      this.getUnlinkedWorkerPaymentsPaid(scope),
     ]);
 
     const totalRevenue = Math.round((bills.revenue + uploaded.revenue) * 100) / 100;
-    const totalProfit = Math.round((bills.profit + uploaded.profit - workerPaid) * 100) / 100;
+    const totalProfit = Math.round((bills.profit + uploaded.profit - unlinkedWorkerPaid) * 100) / 100;
 
     return {
       total_revenue: totalRevenue,
@@ -152,18 +204,20 @@ export class DashboardService {
       bills,
       uploaded,
       workerPaid,
+      unlinkedWorkerPaid,
       prevBills,
       prevUploaded,
-      prevWorkerPaid,
+      prevUnlinkedWorkerPaid,
       activeWorkers,
       prevWorkers,
     ] = await Promise.all([
       this.getBillFinancials(scope),
       this.getUploadedDataFinancials(scope),
       this.getWorkerPaymentsPaid(scope),
+      this.getUnlinkedWorkerPaymentsPaid(scope),
       this.getBillFinancials(scope, prevMonthStart, prevMonthEnd),
       this.getUploadedDataFinancials(scope, prevMonthStart, prevMonthEnd),
-      this.getWorkerPaymentsPaid(scope, prevMonthStart, prevMonthEnd),
+      this.getUnlinkedWorkerPaymentsPaid(scope, prevMonthStart, prevMonthEnd),
       DashboardRepository.countWorkers(scope, { is_active: true }),
       DashboardRepository.countWorkers(scope, {
         is_active: true,
@@ -172,10 +226,10 @@ export class DashboardService {
     ]);
 
     const liveTotalRevenue = Math.round((bills.revenue + uploaded.revenue) * 100) / 100;
-    const liveTotalProfit = Math.round((bills.profit + uploaded.profit - workerPaid) * 100) / 100;
+    const liveTotalProfit = Math.round((bills.profit + uploaded.profit - unlinkedWorkerPaid) * 100) / 100;
 
     const prevRevenue = Math.round((prevBills.revenue + prevUploaded.revenue) * 100) / 100;
-    const prevProfit = Math.round((prevBills.profit + prevUploaded.profit - prevWorkerPaid) * 100) / 100;
+    const prevProfit = Math.round((prevBills.profit + prevUploaded.profit - prevUnlinkedWorkerPaid) * 100) / 100;
 
     return {
       total_revenue: liveTotalRevenue,
