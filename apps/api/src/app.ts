@@ -23,6 +23,7 @@ import { insightsRouter } from './modules/insights/insights.routes.js';
 import { uploadRouter } from './modules/upload/upload.routes.js';
 import { aiRouter } from './modules/ai/ai.routes.js';
 import { contactRouter } from './modules/contact/contact.routes.js';
+import { whatsappRouter, whatsappWebhookRouter } from './modules/whatsapp/whatsapp.routes.js';
 import { StorageService, getMimeType } from './modules/upload/storage.service.js';
 
 import { requireMetricsAuth } from './middleware/metricsAuth.js';
@@ -69,7 +70,13 @@ app.use(
 app.use(requestIdMiddleware);
 app.use(requestTimingMiddleware);
 app.use(compression());
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      (req as Request).rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // Root endpoint: root_redirect (redirects to FRONTEND_ORIGIN, or returns JSON)
@@ -101,6 +108,8 @@ app.use('/api/v1/dashboard', dashboardRouter);
 app.use('/api/v1/insights', insightsRouter);
 app.use('/api/v1/upload', uploadRouter);
 app.use('/api/v1/ai', aiRouter);
+app.use('/api/v1/whatsapp', whatsappRouter);
+app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRouter);
 app.use('/api/v1/contact', contactRouter);
 app.use('/contact', contactRouter);
 

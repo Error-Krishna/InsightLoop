@@ -53,6 +53,7 @@ const routeToTestMap = {
   ChatPage: 'chat.test.tsx',
   ProfilePage: 'profile.test.tsx',
   SettingsPage: 'settings.test.tsx',
+  WhatsAppSettingsPage: 'whatsapp-settings.test.tsx',
 };
 
 // Find all lazy imported components or element={<Component />}

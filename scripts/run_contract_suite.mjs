@@ -189,6 +189,102 @@ async function request(method, endpoint, options = {}) {
   };
 }
 
+const SEED_ANCHOR_NOW_MS = new Date('2026-10-14T21:00:00.000Z').getTime();
+
+function getZonedYearMonth(date, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+  }).formatToParts(date);
+  return {
+    year: Number(parts.find((p) => p.type === 'year').value),
+    month: Number(parts.find((p) => p.type === 'month').value),
+  };
+}
+
+function calcSeededPctChange(prevVal, currVal) {
+  if (prevVal === 0) {
+    return currVal > 0 ? 100 : 0;
+  }
+  return Math.round(((currVal - prevVal) / prevVal) * 1000) / 10;
+}
+
+/**
+ * Resolves calendar-dependent expected fields when the deterministic seed anchor
+ * (2026-10-14T21:00:00.000Z) is compared against wall-clock endpoints.
+ */
+function resolveExpectedFixtureBody(testName, fixtureBody) {
+  const expected = structuredClone(fixtureBody);
+  const appTimeZone = process.env.APP_TIME_ZONE || 'UTC';
+  const now = new Date();
+
+  if (testName === 'dashboard_workers' && Array.isArray(expected?.workers) && expected.workers[0]) {
+    expected.workers[0].month = new Intl.DateTimeFormat('en-US', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: appTimeZone,
+    }).format(now);
+    return expected;
+  }
+
+  if (testName === 'dashboard_summary' && expected && typeof expected === 'object') {
+    const { year, month } = getZonedYearMonth(now, appTimeZone);
+    const prevYear = month === 1 ? year - 1 : year;
+    const prevMonth = month === 1 ? 12 : month - 1;
+    const prevKey = `${prevYear}-${prevMonth}`;
+
+    const monthlyTotals = new Map();
+    const addMonthly = (date, revenue, profit) => {
+      const ym = getZonedYearMonth(date, appTimeZone);
+      const key = `${ym.year}-${ym.month}`;
+      const entry = monthlyTotals.get(key) || { revenue: 0, profit: 0 };
+      entry.revenue += revenue;
+      entry.profit += profit;
+      monthlyTotals.set(key, entry);
+    };
+
+    for (let i = 1; i <= 29; i += 1) {
+      addMonthly(new Date(SEED_ANCHOR_NOW_MS - i * 2 * 24 * 60 * 60 * 1000), 25000, 10000);
+    }
+    addMonthly(new Date(SEED_ANCHOR_NOW_MS - 1 * 24 * 60 * 60 * 1000), 35400, 15000);
+    // Worker payment recorded by workers_payments_create in contract suite (date: '2026-10-14')
+    addMonthly(new Date('2026-10-14T00:00:00.000Z'), 0, -500);
+
+    const prev = monthlyTotals.get(prevKey) || { revenue: 0, profit: 0 };
+    expected.revenue_change = calcSeededPctChange(prev.revenue, expected.total_revenue);
+    expected.profit_change = calcSeededPctChange(prev.profit, expected.total_profit);
+    return expected;
+  }
+
+  if (testName === 'insights_analyze' && expected && typeof expected === 'object') {
+    const endDate = new Date(now);
+    endDate.setHours(23, 59, 59, 999);
+    const startDate = new Date(endDate);
+    startDate.setDate(startDate.getDate() - 90);
+    startDate.setHours(0, 0, 0, 0);
+
+    let windowSales = 0;
+    for (let i = 1; i <= 29; i += 1) {
+      const docMs = SEED_ANCHOR_NOW_MS - i * 2 * 24 * 60 * 60 * 1000;
+      if (docMs >= startDate.getTime() && docMs <= endDate.getTime()) {
+        windowSales += 5 * 5000;
+      }
+    }
+
+    if (windowSales <= 0) {
+      return { count: 0, insights: [] };
+    }
+    if (Array.isArray(expected.insights) && expected.insights[0]) {
+      expected.insights[0].data_points = [windowSales];
+      expected.insights[0].description = `Finished Desk is the top performer with $${windowSales.toFixed(2)} in sales`;
+    }
+    return expected;
+  }
+
+  return expected;
+}
+
 async function runTest(testName, moduleName, fn, stats) {
   const fixtureFile = path.join(FIXTURES_DIR, moduleName, `${testName}.json`);
   try {
@@ -212,7 +308,8 @@ async function runTest(testName, moduleName, fn, stats) {
       if (result.status !== fixture.status) {
         throw new Error(`Status code mismatch: expected ${fixture.status}, got ${result.status}`);
       }
-      deepCompare(normalized.body, fixture.body);
+      const expectedBody = resolveExpectedFixtureBody(testName, fixture.body);
+      deepCompare(normalized.body, expectedBody);
       console.log(`  [PASS] ${moduleName}/${testName}`);
       stats.passed++;
     }

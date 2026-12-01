@@ -300,4 +300,112 @@ describe('Dashboard Deep Analytics & Aggregation Suite', () => {
     expect(overview3.body.billsChange).toBeNull();
     expect(currentBillRes.body.id).toBeTruthy();
   });
+
+  it('covers dashboard CSV exports (complete_analytics with financial_summaries, business_trends, worker_management, salary_payments) and date-scoped worker payouts', async () => {
+    const user = await createTestUser({ email: 'dash_exports_cov@example.com' });
+    const scope = { companyId: user.companyId };
+    const db = getDatabase();
+    const { DashboardService } = await import('../src/modules/dashboard/dashboard.service.js');
+    const { ObjectId } = await import('mongodb');
+
+    const now = new Date();
+    const workerId = new ObjectId();
+    await db.collection('workers').insertOne({
+      _id: workerId,
+      company_id: user.companyId,
+      name: 'Export Artisan',
+      phone: '9876500000',
+      is_active: true,
+      created_at: now,
+    });
+
+    await db.collection('material_assignments').insertOne({
+      company_id: user.companyId,
+      worker: workerId,
+      material_name: 'Cotton Bag',
+      quantity: 10,
+      price_per_unit: 50,
+      produced_quantity: 5,
+      status: 'open',
+      created_at: now,
+    });
+
+    await db.collection('pay_records').insertMany([
+      {
+        company_id: user.companyId,
+        worker: workerId,
+        product_name: 'Cotton Bag',
+        units_produced: 5,
+        rate_per_unit: 20,
+        amount_paid: 100,
+        paid: true,
+        source_assignment_id: 'assign-1',
+        date: now,
+      },
+      {
+        company_id: user.companyId,
+        worker_id: workerId.toString(),
+        product_name: 'Helper Shift',
+        units_produced: 1,
+        rate_per_unit: 200,
+        amount_paid: 200,
+        paid: false,
+        date: now,
+      },
+    ]);
+
+    await db.collection('bills').insertOne({
+      company_id: user.companyId,
+      bill_type: 'pakka',
+      invoice_number: 'INV-EXP-1',
+      profit_confirmed: true,
+      profit_confirmed_amount: 500,
+      profit_confirmed_at: now,
+      products: [{ name: 'Cotton Bag', quantity: 2, rate: 500 }],
+      payments: [{ amount: 1000, date: now.toISOString() }],
+      created_at: now,
+    });
+
+    await db.collection('business_data').insertOne({
+      company_id: user.companyId,
+      date: now,
+      product: 'Uploaded Item',
+      category: 'Bags',
+      quantity: 3,
+      production_cost: 100,
+      selling_price: 250,
+    });
+
+    await db.collection('financial_summaries').insertOne({
+      company_id: user.companyId,
+      timestamp: now,
+      total_revenue: 1750,
+      total_profit: 950,
+      worker_payments: 300,
+      active_workers: 1,
+    });
+
+    await db.collection('insights').insertOne({
+      company_id: user.companyId,
+      title: 'Long Insight',
+      description: 'A'.repeat(120),
+      created_at: now,
+    });
+
+    const paidRange = await DashboardService.getWorkerPaymentsPaid(
+      scope,
+      new Date(now.getTime() - 86400 * 1000),
+      new Date(now.getTime() + 86400 * 1000)
+    );
+    expect(paidRange).toBe(300);
+
+    const url1 = await DashboardService.generateExportFile(scope, 'business_trends');
+    const url2 = await DashboardService.generateExportFile(scope, 'worker_management');
+    const url3 = await DashboardService.generateExportFile(scope, 'salary_payments');
+    const url4 = await DashboardService.generateExportFile(scope, 'complete_analytics');
+    expect(url1).toContain('/media/exports/');
+    expect(url2).toContain('/media/exports/');
+    expect(url3).toContain('/media/exports/');
+    expect(url4).toContain('/media/exports/');
+  });
 });

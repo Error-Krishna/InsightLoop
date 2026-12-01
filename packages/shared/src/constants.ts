@@ -23,3 +23,52 @@ export const WS_CLOSE_CODES = {
 } as const;
 
 export const DEFAULT_PAGE_SIZE = 50;
+
+export const WHATSAPP_PROVIDERS = ['meta', 'openwa'] as const;
+export type WhatsAppProvider = typeof WHATSAPP_PROVIDERS[number];
+
+export const WHATSAPP_ONBOARDING_MODES = ['cloud_api', 'coexistence', 'manual_pilot'] as const;
+export type WhatsAppOnboardingMode = typeof WHATSAPP_ONBOARDING_MODES[number];
+
+export const WHATSAPP_CONNECTION_STATES = [
+  'NOT_CONNECTED',
+  'PENDING_SETUP',
+  'CONNECTED',
+  'DEGRADED',
+  'REAUTH_REQUIRED',
+  'DISCONNECTING',
+  'DISCONNECTED',
+] as const;
+export type WhatsAppConnectionState = typeof WHATSAPP_CONNECTION_STATES[number];
+
+export const WHATSAPP_MESSAGE_DIRECTIONS = ['inbound', 'outbound', 'owner_echo'] as const;
+export type WhatsAppMessageDirection = typeof WHATSAPP_MESSAGE_DIRECTIONS[number];
+
+export const WHATSAPP_MESSAGE_TYPES = [
+  'text',
+  'document',
+  'image',
+  'audio',
+  'video',
+  'template',
+  'unknown',
+] as const;
+export type WhatsAppMessageType = typeof WHATSAPP_MESSAGE_TYPES[number];
+
+export const WHATSAPP_PROVIDER_STATUSES = [
+  'queued',
+  'sent',
+  'delivered',
+  'read',
+  'failed',
+  'received',
+] as const;
+export type WhatsAppProviderStatus = typeof WHATSAPP_PROVIDER_STATUSES[number];
+
+export const WHATSAPP_PROCESSING_STATUSES = [
+  'pending',
+  'processed',
+  'quarantined_unknown_tenant',
+  'failed',
+] as const;
+export type WhatsAppProcessingStatus = typeof WHATSAPP_PROCESSING_STATUSES[number];

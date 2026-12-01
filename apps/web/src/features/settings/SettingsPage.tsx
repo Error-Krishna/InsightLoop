@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
@@ -121,6 +122,19 @@ export default function SettingsPage() {
               </p>
             </div>
           </div>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between rounded-2xl border border-emerald-200/70 bg-emerald-50/50 p-4">
+          <div>
+            <p className="text-xs font-semibold text-emerald-900">WhatsApp Business Cloud API</p>
+            <p className="mt-0.5 text-xs text-emerald-700">Configure Meta credentials, test number, and webhook status.</p>
+          </div>
+          <Link
+            to="/settings/integrations/whatsapp"
+            className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700"
+          >
+            Configure
+          </Link>
         </div>
       </Card>
 

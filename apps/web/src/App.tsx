@@ -25,6 +25,7 @@ const LandingPage = lazy(() => import("./features/landing/LandingPage"));
 const ChatPage = lazy(() => import("./features/ai/ChatPage"));
 const ProfilePage = lazy(() => import("./features/profile/ProfilePage"));
 const SettingsPage = lazy(() => import("./features/settings/SettingsPage"));
+const WhatsAppSettingsPage = lazy(() => import("./features/whatsapp/WhatsAppSettingsPage"));
 const UploadPage = lazy(() => import("./features/upload/UploadPage"));
 const WorkersPage = lazy(() => import("./features/workers/WorkersPage"));
 
@@ -61,6 +62,7 @@ export default function App() {
               <Route path="/ai-assistant" element={<ChatPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/settings/integrations/whatsapp" element={<WhatsAppSettingsPage />} />
             </Route>
           </Route>
 
