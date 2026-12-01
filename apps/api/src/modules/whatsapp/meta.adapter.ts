@@ -8,7 +8,7 @@ import type {
   NormalizedWebhookStatus,
   ParsedWebhookEntry,
   ProviderSendResult,
-} from './whatsapp.types.js';
+} from '../../types/whatsapp.js';
 
 export class MetaApiError extends ValidationError {
   override name = 'MetaApiError';

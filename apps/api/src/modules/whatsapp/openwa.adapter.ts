@@ -1,6 +1,6 @@
 import { normalizePhoneNumber } from '@insightloop/shared';
 import { ValidationError } from '../../utils/errors.js';
-import type { OpenWACredentials, ProviderSendResult } from './whatsapp.types.js';
+import type { OpenWACredentials, ProviderSendResult } from '../../types/whatsapp.js';
 
 export class OpenWAAdapterError extends ValidationError {
   override name = 'OpenWASendError';
