@@ -1,6 +1,6 @@
 {
   "status": 200,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
     "access": "<JWT_TOKEN>"
   }

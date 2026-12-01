@@ -1,8 +1,9 @@
 {
   "status": 401,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
     "code": "token_not_valid",
-    "detail": "Token is invalid or expired"
+    "detail": "Token is invalid or expired",
+    "requestId": "<UUID>"
   }
 }

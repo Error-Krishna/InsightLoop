@@ -64,6 +64,36 @@ describe("RawInventoryPage - Lifecycle States", () => {
     await waitFor(() => {
       expect(screen.getByText("Pure Mulberry Raw Silk")).toBeInTheDocument();
       expect(screen.getByText("SKU-00003")).toBeInTheDocument();
+      expect(screen.getByText(/₹600 \/ kg/)).toBeInTheDocument();
+    });
+  });
+
+  it("displays cost unknown indicator when raw material cost_price is zero", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/warehouses")) return { data: [] };
+      return {
+        data: [
+          {
+            id: "raw-2",
+            name: "Unpriced Thread",
+            sku: "SKU-00004",
+            type: "raw",
+            quantity: 50,
+            unit: "spool",
+            cost_price: 0,
+            reorder_level: 10,
+            status: "In Stock",
+            created_at: new Date().toISOString(),
+          },
+        ],
+      };
+    });
+
+    render(<RawInventoryPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Unpriced Thread")).toBeInTheDocument();
+      expect(screen.getByText(/Cost unknown \(₹0\)/i)).toBeInTheDocument();
     });
   });
 });

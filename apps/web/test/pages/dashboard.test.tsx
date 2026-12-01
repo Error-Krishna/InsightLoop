@@ -37,6 +37,9 @@ describe("DashboardPage - Lifecycle States", () => {
       if (url.includes("/top-workers")) {
         return { data: { workers: [] } };
       }
+      if (url.includes("/overview")) {
+        return { data: { billsCount: 0, billsChange: null } };
+      }
       return { data: {} };
     });
 
@@ -45,6 +48,9 @@ describe("DashboardPage - Lifecycle States", () => {
     await waitFor(() => {
       expect(screen.getAllByText("₹0").length).toBeGreaterThan(0);
       expect(screen.getByText("No worker payment records found.")).toBeInTheDocument();
+      expect(screen.getByText("Bills This Month")).toBeInTheDocument();
+      expect(screen.getAllByText("No prior data").length).toBeGreaterThan(0);
+      expect(screen.queryByText(/12\.4%/)).not.toBeInTheDocument();
     });
   });
 
@@ -83,6 +89,9 @@ describe("DashboardPage - Lifecycle States", () => {
       if (url.includes("/top-workers")) {
         return { data: { workers: [{ name: "Sunita Devi", total_payout: 45000, units_produced: 150 }] } };
       }
+      if (url.includes("/overview")) {
+        return { data: { billsCount: 4, billsChange: 33.3 } };
+      }
       return { data: {} };
     });
 
@@ -91,6 +100,9 @@ describe("DashboardPage - Lifecycle States", () => {
     await waitFor(() => {
       expect(screen.getAllByText("Sunita Devi").length).toBeGreaterThan(0);
       expect(screen.getByText("₹7,60,400")).toBeInTheDocument();
+      expect(screen.getByText("4")).toBeInTheDocument();
+      expect(screen.getByText(/33\.3%/)).toBeInTheDocument();
+      expect(screen.queryByText(/12\.4%/)).not.toBeInTheDocument();
     });
   });
 });

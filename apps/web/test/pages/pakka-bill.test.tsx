@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import PakkaBillPage from "../../src/features/bills/PakkaBillPage";
 import api from "../../src/lib/api";
@@ -81,5 +81,26 @@ describe("PakkaBillPage - Lifecycle States", () => {
       expect(screen.getByText("INV-2026-0001")).toBeInTheDocument();
       expect(screen.getByText("Shree Ganesh Textiles")).toBeInTheDocument();
     });
+  });
+
+  it("FIX 9: blocks pakka bill submission when GST number is missing", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({ data: [] });
+    const postSpy = vi.spyOn(api, "post");
+
+    render(
+      <MemoryRouter>
+        <PakkaBillPage />
+      </MemoryRouter>
+    );
+
+    await screen.findByText(/No bills yet/i);
+    fireEvent.change(screen.getByPlaceholderText("Ramesh Traders"), { target: { value: "GST Check Buyer" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Save Bill/i }));
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("GST number is required for a pakka bill");
+    });
+    expect(postSpy).not.toHaveBeenCalled();
   });
 });

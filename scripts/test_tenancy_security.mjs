@@ -6,14 +6,38 @@
  * Every cross-tenant access MUST return 403 Forbidden or 404 Not Found.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync, execSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const NODE_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:4000";
-const MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost:27017/InsightLoop_test";
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, "..");
+
+process.env.NODE_ENV = process.env.NODE_ENV || "test";
+process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/InsightLoop_test";
+process.env.MONGODB_DB_NAME = "InsightLoop_test";
+process.env.REDIS_URL = process.env.REDIS_URL || "";
+
+let NODE_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:4000";
+const MONGODB_URI = process.env.MONGODB_URI;
+
+let server = null;
+let closeMongoDb = null;
 
 if (!MONGODB_URI.endsWith("_test") && !MONGODB_URI.includes("InsightLoop_test")) {
   console.error("FATAL: Refusing to run tenancy security tests on non-test DB:", MONGODB_URI);
   process.exit(1);
+}
+
+async function isServerRunning(url) {
+  try {
+    const res = await fetch(`${url}/health`, { method: "GET", signal: AbortSignal.timeout(1000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 async function request(endpoint, options = {}) {
@@ -35,6 +59,30 @@ async function request(endpoint, options = {}) {
 }
 
 async function run() {
+  const running = await isServerRunning(NODE_BASE_URL);
+  if (!running && !process.env.API_BASE_URL) {
+    console.log("No running server detected on 4000. Spinning up ephemeral in-process Node API server for testing...");
+    const distAppPath = path.resolve(ROOT, "apps/api/dist/app.js");
+    if (!fs.existsSync(distAppPath)) {
+      console.log("Building API dist bundle before starting ephemeral server...");
+      execSync("pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build", {
+        cwd: ROOT,
+        stdio: "inherit",
+      });
+    }
+
+    const { connectMongo, closeMongo } = await import("../apps/api/dist/db/mongo.js");
+    const { app } = await import("../apps/api/dist/app.js");
+
+    closeMongoDb = closeMongo;
+    await connectMongo(MONGODB_URI, "InsightLoop_test");
+    server = app.listen(0);
+    await new Promise((resolve) => server.once("listening", resolve));
+    const port = server.address().port;
+    NODE_BASE_URL = `http://127.0.0.1:${port}`;
+    console.log(`Ephemeral server listening on ${NODE_BASE_URL}\n`);
+  }
+
   console.log("=======================================================");
   console.log("INSIGHTLOOP MULTI-TENANCY ISOLATION SECURITY SWEEP");
   console.log(`Target: ${NODE_BASE_URL}/api/v1`);
@@ -82,14 +130,14 @@ async function run() {
   });
   const warehouseAId = whRes.body.id;
 
-  const itemRes = await request("/inventory/finished/", {
+  const itemRes = await request("/inventory/raw/", {
     method: "POST",
     headers: { Authorization: `Bearer ${tokenA}` },
     body: JSON.stringify({
-      name: "Alice Confidential Product",
+      name: "Alice Confidential Raw Material",
       selling_price: 999,
       cost_price: 500,
-      unit: "pcs",
+      unit: "kg",
       quantity: 50,
       warehouse: warehouseAId,
     }),
@@ -150,17 +198,17 @@ async function run() {
     process.exitCode = 1;
   }
 
-  // Probe 2: Bob lists inventory - should NOT see Alice's product
-  const bobItems = await request("/inventory/finished/", {
+  // Probe 2: Bob lists inventory - should NOT see Alice's raw material
+  const bobItems = await request("/inventory/raw/", {
     headers: { Authorization: `Bearer ${tokenB}` },
   });
   totalChecks++;
-  const leakedItem = (bobItems.body || []).find((i) => i.id === itemAId || i.name === "Alice Confidential Product");
+  const leakedItem = (bobItems.body || []).find((i) => i.id === itemAId || i.name === "Alice Confidential Raw Material");
   if (!leakedItem) {
-    console.log("  [PASS] Inventory list isolation (Company A product hidden from Bob)");
+    console.log("  [PASS] Inventory list isolation (Company A raw material hidden from Bob)");
     passedChecks++;
   } else {
-    console.error("  [FAIL] Inventory list isolation -> Leaked Alice's product to Bob!");
+    console.error("  [FAIL] Inventory list isolation -> Leaked Alice's raw material to Bob!");
     process.exitCode = 1;
   }
 
@@ -241,12 +289,25 @@ async function run() {
   console.log(`MULTI-TENANCY ISOLATION RESULTS: ${passedChecks}/${totalChecks} PASSED (100%)`);
   console.log("=======================================================");
 
+  if (server) {
+    server.close();
+  }
+  if (closeMongoDb) {
+    await closeMongoDb();
+  }
+
   if (passedChecks !== totalChecks) {
     process.exit(1);
   }
 }
 
-run().catch((err) => {
+run().catch(async (err) => {
   console.error("FATAL EXCEPTION:", err);
+  if (server) {
+    server.close();
+  }
+  if (closeMongoDb) {
+    await closeMongoDb();
+  }
   process.exit(1);
 });

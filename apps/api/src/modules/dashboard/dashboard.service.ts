@@ -121,15 +121,67 @@ export class DashboardService {
     return Math.round((Number(result.total_paid) || 0) * 100) / 100;
   }
 
+  /**
+   * Sums worker cash payouts that are NOT already linked to a bill/order assignment,
+   * because bill-linked worker wages are already deducted inside bill profit_confirmed_amount.
+   */
+  static async getUnlinkedWorkerPaymentsPaid(scope: TenantScope, startDt?: Date, endDt?: Date) {
+    const billsWithAssignments = await DashboardRepository.findBills(
+      scope,
+      { worker_assignment_ids: { $exists: true, $ne: [] } },
+      { worker_assignment_ids: 1 }
+    );
+    const linkedAssignmentIds = new Set<string>();
+    for (const b of billsWithAssignments) {
+      const ids = (b as { worker_assignment_ids?: unknown[] }).worker_assignment_ids;
+      if (Array.isArray(ids)) {
+        for (const aid of ids) {
+          if (typeof aid === 'string' && aid) {
+            linkedAssignmentIds.add(aid);
+          }
+        }
+      }
+    }
+
+    const match: Record<string, unknown> = {
+      $or: [{ bill_id: null }, { bill_id: '' }, { bill_id: { $exists: false } }],
+    };
+    if (linkedAssignmentIds.size > 0) {
+      match.source_assignment_id = { $nin: Array.from(linkedAssignmentIds) };
+    }
+
+    if (startDt || endDt) {
+      const dateRange: Record<string, unknown> = {};
+      if (startDt) dateRange.$gte = startDt;
+      if (endDt) dateRange.$lte = endDt;
+      match.date = dateRange;
+    }
+
+    const pipeline = [
+      { $match: match },
+      {
+        $group: {
+          _id: null,
+          total_paid: { $sum: '$amount_paid' },
+        },
+      },
+    ];
+
+    const results = await DashboardRepository.aggregatePayRecords(scope, pipeline);
+    const result = results[0] || {};
+    return Math.round((Number(result.total_paid) || 0) * 100) / 100;
+  }
+
   static async getLiveFinancialSummary(scope: TenantScope) {
-    const [bills, uploaded, workerPaid] = await Promise.all([
+    const [bills, uploaded, workerPaid, unlinkedWorkerPaid] = await Promise.all([
       this.getBillFinancials(scope),
       this.getUploadedDataFinancials(scope),
       this.getWorkerPaymentsPaid(scope),
+      this.getUnlinkedWorkerPaymentsPaid(scope),
     ]);
 
     const totalRevenue = Math.round((bills.revenue + uploaded.revenue) * 100) / 100;
-    const totalProfit = Math.round((bills.profit + uploaded.profit - workerPaid) * 100) / 100;
+    const totalProfit = Math.round((bills.profit + uploaded.profit - unlinkedWorkerPaid) * 100) / 100;
 
     return {
       total_revenue: totalRevenue,
@@ -152,18 +204,20 @@ export class DashboardService {
       bills,
       uploaded,
       workerPaid,
+      unlinkedWorkerPaid,
       prevBills,
       prevUploaded,
-      prevWorkerPaid,
+      prevUnlinkedWorkerPaid,
       activeWorkers,
       prevWorkers,
     ] = await Promise.all([
       this.getBillFinancials(scope),
       this.getUploadedDataFinancials(scope),
       this.getWorkerPaymentsPaid(scope),
+      this.getUnlinkedWorkerPaymentsPaid(scope),
       this.getBillFinancials(scope, prevMonthStart, prevMonthEnd),
       this.getUploadedDataFinancials(scope, prevMonthStart, prevMonthEnd),
-      this.getWorkerPaymentsPaid(scope, prevMonthStart, prevMonthEnd),
+      this.getUnlinkedWorkerPaymentsPaid(scope, prevMonthStart, prevMonthEnd),
       DashboardRepository.countWorkers(scope, { is_active: true }),
       DashboardRepository.countWorkers(scope, {
         is_active: true,
@@ -172,10 +226,10 @@ export class DashboardService {
     ]);
 
     const liveTotalRevenue = Math.round((bills.revenue + uploaded.revenue) * 100) / 100;
-    const liveTotalProfit = Math.round((bills.profit + uploaded.profit - workerPaid) * 100) / 100;
+    const liveTotalProfit = Math.round((bills.profit + uploaded.profit - unlinkedWorkerPaid) * 100) / 100;
 
     const prevRevenue = Math.round((prevBills.revenue + prevUploaded.revenue) * 100) / 100;
-    const prevProfit = Math.round((prevBills.profit + prevUploaded.profit - prevWorkerPaid) * 100) / 100;
+    const prevProfit = Math.round((prevBills.profit + prevUploaded.profit - prevUnlinkedWorkerPaid) * 100) / 100;
 
     return {
       total_revenue: liveTotalRevenue,
@@ -512,20 +566,29 @@ export class DashboardService {
 
   static async getDashboardData(scope: TenantScope) {
     const { startDt, endDt } = this.buildDateRange(6);
+    const { currentMonthStart, prevMonthStart, prevMonthEnd } = getMonthBoundaries(
+      new Date(),
+      env.APP_TIME_ZONE
+    );
     const billSeriesPromise = this.getBillMonthlySeries(scope, startDt, endDt);
 
-    const [summary, billSeries, workers, topWorkers, billsCount] = await Promise.all([
+    const [summary, billSeries, workers, topWorkers, billsCount, prevMonthBillsCount] = await Promise.all([
       this.getSummaryData(scope),
       billSeriesPromise,
       this.getWorkerPayments(scope),
       this.getTopWorkers(scope),
-      DashboardRepository.countBills(scope),
+      DashboardRepository.countBills(scope, { created_at: { $gte: currentMonthStart } }),
+      DashboardRepository.countBills(scope, {
+        created_at: { $gte: prevMonthStart, $lte: prevMonthEnd },
+      }),
     ]);
 
     const [revExp, profitTrends] = await Promise.all([
       this.getRevExpData(scope, 6, billSeries),
       this.getProfitTrends(scope, 6, 'monthly', billSeries),
     ]);
+
+    const billsChange = prevMonthBillsCount > 0 ? calcChange(prevMonthBillsCount, billsCount) : null;
 
     return {
       summary,
@@ -534,6 +597,7 @@ export class DashboardService {
       workers,
       topWorkers,
       billsCount,
+      billsChange,
     };
   }
 
@@ -567,7 +631,10 @@ export class DashboardService {
     const lines: string[] = [];
 
     if (reportType === 'business_trends') {
-      const dataList = await DashboardRepository.findBusinessData(scope);
+      const [dataList, confirmedBills] = await Promise.all([
+        DashboardRepository.findBusinessData(scope),
+        DashboardRepository.findBills(scope, { profit_confirmed: true }),
+      ]);
       lines.push(toCsvRow(['Date', 'Product', 'Category', 'Quantity Sold', 'Production Cost', 'Selling Price', 'Revenue', 'Profit']));
       for (const d of dataList) {
         const qty = Number(d.quantity) || 0;
@@ -585,6 +652,35 @@ export class DashboardService {
           rev,
           profit,
         ]));
+      }
+      for (const bill of confirmedBills) {
+        const bDate = formatDate(bill.profit_confirmed_at ?? bill.created_at);
+        const products = Array.isArray(bill.products)
+          ? (bill.products as { name?: string; quantity?: number; rate?: number }[])
+          : [];
+        const totalLineRev = products.reduce(
+          (sum, p) => sum + (Number(p.quantity) || 0) * (Number(p.rate) || 0),
+          0
+        );
+        const billProfit = Number(bill.profit_confirmed_amount) || 0;
+        for (const p of products) {
+          const qty = Number(p.quantity) || 0;
+          const sellPrice = Number(p.rate) || 0;
+          const rev = qty * sellPrice;
+          const share = totalLineRev > 0 ? rev / totalLineRev : 0;
+          const profit = Math.round(billProfit * share * 100) / 100;
+          const prodCost = qty > 0 ? Math.round(((rev - profit) / qty) * 100) / 100 : 0;
+          lines.push(toCsvRow([
+            bDate,
+            p.name ?? '',
+            `Bill (${bill.invoice_number ?? bill.bill_type ?? 'order'})`,
+            qty,
+            prodCost,
+            sellPrice,
+            rev,
+            profit,
+          ]));
+        }
       }
     } else if (reportType === 'worker_management') {
       const [workers, allAssignments, allPayRecords] = await Promise.all([
@@ -614,11 +710,22 @@ export class DashboardService {
       lines.push(toCsvRow(['Worker Name', 'Contact', 'Status', 'Total Materials Assigned', 'Total Value', 'Total Units Produced', 'Total Pay Due']));
       for (const w of workers) {
         const widStr = w._id !== undefined && w._id !== null ? String(w._id) : '';
-        const materials = assignmentsByWorker.get(widStr) ?? [];
+        const materials = (assignmentsByWorker.get(widStr) ?? []).filter((m) => m.status !== 'cancelled');
         const payRecords = payRecordsByWorker.get(widStr) ?? [];
         const totalMaterials = materials.reduce((sum, m) => sum + (Number(m.quantity) || 0), 0);
         const totalValue = materials.reduce((sum, m) => sum + (Number(m.quantity) || 0) * (Number(m.price_per_unit) || 0), 0);
-        const totalUnits = payRecords.reduce((sum, p) => sum + (Number(p.units_produced) || 0), 0);
+        const assignmentUnits = materials.reduce(
+          (sum, m) => sum + (Number(m.produced_quantity ?? m.delivered_quantity) || 0),
+          0
+        );
+        const hasLinkedAssignmentPay = payRecords.some((p) => Boolean(p.source_assignment_id));
+        const standaloneUnits = payRecords
+          .filter((p) => !p.source_assignment_id)
+          .reduce((sum, p) => sum + (Number(p.units_produced) || 0), 0);
+        const totalUnits =
+          assignmentUnits > 0 || hasLinkedAssignmentPay
+            ? assignmentUnits + standaloneUnits
+            : payRecords.reduce((sum, p) => sum + (Number(p.units_produced) || 0), 0);
         const totalPay = payRecords.reduce((sum, p) => sum + (Number(p.units_produced) || 0) * (Number(p.rate_per_unit) || 0), 0);
         lines.push(toCsvRow([
           w.name ?? 'Unknown',
@@ -667,19 +774,30 @@ export class DashboardService {
         ]));
       }
     } else if (reportType === 'complete_analytics') {
-      const [financials, insights] = await Promise.all([
+      const [financials, liveSummary, insights] = await Promise.all([
         DashboardRepository.findFinancialSummaries(scope),
+        this.getSummaryData(scope),
         DashboardRepository.findInsights(scope),
       ]);
       lines.push('Financial Summary');
       lines.push(toCsvRow(['Timestamp', 'Total Revenue', 'Total Profit', 'Worker Payments', 'Active Workers']));
-      for (const fin of financials) {
+      if (financials.length > 0) {
+        for (const fin of financials) {
+          lines.push(toCsvRow([
+            formatDate(fin.timestamp),
+            Number(fin.total_revenue) || 0,
+            Number(fin.total_profit) || 0,
+            Number(fin.worker_payments) || 0,
+            Number(fin.active_workers) || 0,
+          ]));
+        }
+      } else {
         lines.push(toCsvRow([
-          formatDate(fin.timestamp),
-          Number(fin.total_revenue) || 0,
-          Number(fin.total_profit) || 0,
-          Number(fin.worker_payments) || 0,
-          Number(fin.active_workers) || 0,
+          formatDate(new Date()),
+          liveSummary.total_revenue,
+          liveSummary.total_profit,
+          liveSummary.worker_payments,
+          liveSummary.active_workers,
         ]));
       }
       lines.push('');

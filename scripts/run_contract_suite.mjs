@@ -14,7 +14,24 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-const BASE_URL = process.env.API_BASE_URL || 'http://127.0.0.1:4000';
+process.env.NODE_ENV = process.env.NODE_ENV || 'test';
+process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/InsightLoop_test';
+process.env.MONGODB_DB_NAME = 'InsightLoop_test';
+process.env.REDIS_URL = process.env.REDIS_URL || '';
+
+let BASE_URL = process.env.API_BASE_URL || 'http://127.0.0.1:4000';
+let server = null;
+let closeMongoDb = null;
+
+async function isServerRunning(url) {
+  try {
+    const res = await fetch(`${url}/health`, { method: 'GET', signal: AbortSignal.timeout(1000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 const MODE = process.argv.includes('--assert') ? 'assert' : 'record';
 const FIXTURES_DIR = path.resolve(ROOT, 'apps/api/test/contracts/fixtures/endpoints');
 
@@ -209,6 +226,30 @@ async function runTest(testName, moduleName, fn, stats) {
 }
 
 async function main() {
+  const running = await isServerRunning(BASE_URL);
+  if (!running && !process.env.API_BASE_URL) {
+    console.log("No running server detected on 4000. Spinning up ephemeral in-process Node API server for testing...");
+    const distAppPath = path.resolve(ROOT, "apps/api/dist/app.js");
+    if (!fs.existsSync(distAppPath)) {
+      console.log("Building API dist bundle before starting ephemeral server...");
+      execSync("pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build", {
+        cwd: ROOT,
+        stdio: "inherit",
+      });
+    }
+
+    const { connectMongo, closeMongo } = await import("../apps/api/dist/db/mongo.js");
+    const { app } = await import("../apps/api/dist/app.js");
+
+    closeMongoDb = closeMongo;
+    await connectMongo(process.env.MONGODB_URI, "InsightLoop_test");
+    server = app.listen(0);
+    await new Promise((resolve) => server.once("listening", resolve));
+    const port = server.address().port;
+    BASE_URL = `http://127.0.0.1:${port}`;
+    console.log(`Ephemeral server listening on ${BASE_URL}\n`);
+  }
+
   console.log(`=======================================================`);
   console.log(`INSIGHTLOOP CONTRACT SUITE`);
   console.log(`Target: ${BASE_URL} | Mode: ${MODE}`);
@@ -916,6 +957,9 @@ async function main() {
   console.log(`Failed:               ${stats.failed}`);
   console.log(`Skipped:              ${stats.skipped}`);
 
+  if (server) server.close();
+  if (closeMongoDb) await closeMongoDb();
+
   if (stats.failed > 0) {
     console.log('\nFailures:');
     for (const f of stats.errors) {
@@ -928,7 +972,9 @@ async function main() {
   }
 }
 
-main().catch(err => {
+main().catch(async (err) => {
   console.error('FATAL CONTRACT RUNNER ERROR:', err);
+  if (server) server.close();
+  if (closeMongoDb) await closeMongoDb();
   process.exit(1);
 });

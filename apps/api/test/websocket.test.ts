@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import jwt from 'jsonwebtoken';
@@ -186,6 +187,60 @@ describe('WebSocket Gateway Suite: Auth, Scoping & Close Codes', () => {
     ws.send(JSON.stringify({ token: user.token }));
     const authStatus = JSON.parse(await pAuth);
     expect(authStatus.authenticated).toBe(true);
+
+    ws.close();
+  });
+
+  it('FIX 6: emits dashboard.update on bill and worker mutations', async () => {
+    const user = await createTestUser({ email: 'ws_mutations@example.com' });
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/dashboard/${user.companyId}/?token=${user.token}`);
+
+    // Drain initial snapshot
+    const initialMsg = await new Promise<string>((resolve) => ws.once('message', (d) => resolve(d.toString())));
+    const initialData = JSON.parse(initialMsg);
+    expect(initialData.billsCount).toBe(0);
+
+    const waitNextUpdate = () =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for dashboard WS update')), 3000);
+        ws.once('message', (d) => {
+          clearTimeout(timer);
+          resolve(JSON.parse(d.toString()) as Record<string, unknown>);
+        });
+      });
+
+    // Bill creation emits dashboard.update with incremented billsCount
+    const billUpdatePromise = waitNextUpdate();
+    await request(app)
+      .post('/api/v1/bills/kacha')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        buyer: { name: 'WS Buyer' },
+        products: [{ name: 'Item A', quantity: 2, rate: 500, unit: 'pcs' }],
+      })
+      .expect(201);
+    const billUpdate = await billUpdatePromise;
+    expect(billUpdate.billsCount).toBe(1);
+
+    // Worker creation emits dashboard.update with active_workers: 1
+    const workerUpdatePromise = waitNextUpdate();
+    const workerRes = await request(app)
+      .post('/api/v1/workers')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'WS Worker', phone: '9998887776' })
+      .expect(201);
+    const workerUpdate = await workerUpdatePromise;
+    expect((workerUpdate.summary as { active_workers: number }).active_workers).toBe(1);
+
+    // Worker payment creation emits dashboard.update with worker_payments
+    const paymentUpdatePromise = waitNextUpdate();
+    await request(app)
+      .post(`/api/v1/workers/${workerRes.body.id}/payments`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ product_name: 'Piecework', units_produced: 2, rate_per_unit: 150, amount_paid: 300 })
+      .expect(201);
+    const paymentUpdate = await paymentUpdatePromise;
+    expect((paymentUpdate.summary as { worker_payments: number }).worker_payments).toBe(300);
 
     ws.close();
   });

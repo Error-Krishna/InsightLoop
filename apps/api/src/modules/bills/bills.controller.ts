@@ -7,6 +7,8 @@ import {
   type ShipmentInput,
 } from './bills.service.js';
 import type { TenantScope } from '../../types/tenant.js';
+import { ValidationError } from '../../utils/errors.js';
+import { wsEvents } from '../../ws/gateway.js';
 
 export class BillsController {
   // Collections & filters
@@ -21,18 +23,21 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const billType = (req.body as { bill_type?: string }).bill_type ?? 'kacha';
     const bill = await BillsService.createBill(scope, billType, req.body as BillInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(bill);
   }
 
   static async createKacha(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const bill = await BillsService.createBill(scope, 'kacha', req.body as BillInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(bill);
   }
 
   static async createPakka(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const bill = await BillsService.createBill(scope, 'pakka', req.body as BillInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(bill);
   }
 
@@ -48,6 +53,7 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     const bill = await BillsService.updateBill(scope, id, req.body as BillInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(bill);
   }
 
@@ -55,6 +61,7 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     await BillsService.deleteBill(scope, id);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(204).send();
   }
 
@@ -62,6 +69,7 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     const bill = await BillsService.convertToPakka(scope, id, req.body as { gst_number?: string; gst_percentage?: number | string; products?: BillInput['products'] });
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(bill);
   }
 
@@ -69,6 +77,7 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     const bill = await BillsService.recordPayment(scope, id, req.body as PaymentInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(bill);
   }
 
@@ -82,11 +91,17 @@ export class BillsController {
   static async confirmProfit(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
-    const body = req.body as { confirmed_amount?: number | string } | undefined;
-    const override = body?.confirmed_amount !== undefined
-      ? parseFloat(String(body.confirmed_amount))
-      : undefined;
+    const body = req.body as { confirmed_amount?: number | string | null } | undefined;
+    let override: number | undefined;
+    if (body?.confirmed_amount !== undefined && body.confirmed_amount !== null && body.confirmed_amount !== '') {
+      const parsed = Number(body.confirmed_amount);
+      if (!Number.isFinite(parsed)) {
+        throw new ValidationError('confirmed_amount must be a valid number.');
+      }
+      override = parsed;
+    }
     const bill = await BillsService.confirmProfit(scope, id, override);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(bill);
   }
 
@@ -94,6 +109,7 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     const bill = await BillsService.reopenProfit(scope, id);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(bill);
   }
 

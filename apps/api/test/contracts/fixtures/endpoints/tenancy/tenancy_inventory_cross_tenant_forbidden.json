@@ -1,7 +1,9 @@
 {
   "status": 404,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
-    "detail": "Inventory item not found."
+    "code": "APP_ERROR",
+    "detail": "Inventory item not found.",
+    "requestId": "<UUID>"
   }
 }

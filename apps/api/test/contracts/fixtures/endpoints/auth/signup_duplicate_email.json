@@ -1,7 +1,9 @@
 {
   "status": 400,
-  "contentType": "application/json",
+  "contentType": "application/json; charset=utf-8",
   "body": {
-    "detail": "Email already registered."
+    "code": "APP_ERROR",
+    "detail": "Email already registered.",
+    "requestId": "<UUID>"
   }
 }

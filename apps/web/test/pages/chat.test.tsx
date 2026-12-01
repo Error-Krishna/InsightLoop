@@ -71,4 +71,90 @@ describe("ChatPage - Lifecycle States", () => {
 
     expect(screen.getByText("Show worker productivity")).toBeInTheDocument();
   });
+
+  it("formats revenue trends, worker productivity cleanly (no raw JSON) and downloads CSV exports via fetch", async () => {
+    vi.spyOn(auth, "getAccessToken").mockReturnValue("mock-token");
+
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const originalCreateObjectURL = window.URL.createObjectURL;
+    const originalRevokeObjectURL = window.URL.revokeObjectURL;
+    window.URL.createObjectURL = vi.fn(() => "blob:mock-csv");
+    window.URL.revokeObjectURL = vi.fn();
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("col1,col2\n1,2\n", {
+        status: 200,
+        headers: { "content-type": "text/csv" },
+      })
+    );
+
+    const sockets: { onmessage: ((ev: MessageEvent) => void) | null; onopen: (() => void) | null }[] = [];
+    const OriginalWS = globalThis.WebSocket;
+    globalThis.WebSocket = class MockWS {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        sockets.push(this);
+      }
+      send() {}
+      close() {}
+    } as unknown as typeof WebSocket;
+
+    try {
+      render(
+        <MemoryRouter>
+          <ChatPage />
+        </MemoryRouter>
+      );
+
+      const ws = sockets[0];
+      expect(ws).toBeDefined();
+
+      // Empty revenue trends should not print trailing colon
+      ws.onmessage?.(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            action: "display",
+            content: JSON.stringify({ type: "revenue_trends", data: [] }),
+          }),
+        })
+      );
+      expect(await screen.findByText(/No revenue trends data found for the last 30 days\./i)).toBeInTheDocument();
+
+      // Populated worker performance renders readable text (not JSON.stringify)
+      ws.onmessage?.(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            action: "display",
+            content: JSON.stringify({
+              type: "worker_performance",
+              data: [{ name: "Kailash Weaver", total_units: 6, avg_pay_rate: 1200, efficiency: 66.7 }],
+            }),
+          }),
+        })
+      );
+      expect(await screen.findByText(/Kailash Weaver — 6 units/i)).toBeInTheDocument();
+
+      // Download action fetches CSV directly instead of window.open redirecting to landing page
+      ws.onmessage?.(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            action: "download",
+            file_url: "/media/exports/test/business_trends.csv",
+            message: "Your business trends export is ready!",
+          }),
+        })
+      );
+      expect(await screen.findByRole("button", { name: /Download CSV/i })).toBeInTheDocument();
+      expect(fetchSpy).toHaveBeenCalledWith("/media/exports/test/business_trends.csv");
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      globalThis.WebSocket = OriginalWS;
+      window.URL.createObjectURL = originalCreateObjectURL;
+      window.URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+  });
 });

@@ -8,6 +8,11 @@ export class AiRepository {
     return col.aggregate<T>([{ $match: { company_id: scope.companyId } }, ...pipeline]).toArray();
   }
 
+  static async aggregateBills<T extends Document = Document>(scope: TenantScope, pipeline: Document[]): Promise<T[]> {
+    const col = getCollection('bills');
+    return col.aggregate<T>([{ $match: { company_id: scope.companyId } }, ...pipeline]).toArray();
+  }
+
   static async countInventory(scope: TenantScope): Promise<number> {
     const col = getCollection('inventory_items');
     return col.countDocuments({ company_id: scope.companyId });

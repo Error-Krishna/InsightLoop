@@ -166,19 +166,42 @@ describe('Inventory Module Integration Suite', () => {
     const finishedId = listFinRes.body[0].id;
     expect(listFinRes.body[0].quantity).toBe(50);
 
-    // 6. Update Finished metadata (allowed) and quantity (blocked)
+    // 6. Update Finished metadata (allowed) and quantity (blocked, even if unchanged)
     const blockedQtyRes = await request(app)
       .put(`/api/v1/inventory/finished/${finishedId}`)
       .set('Authorization', `Bearer ${user.token}`)
       .send({ quantity: 100 });
     expect(blockedQtyRes.status).toBe(400);
 
+    const blockedSameQtyRes = await request(app)
+      .put(`/api/v1/inventory/finished/${finishedId}`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ quantity: 50, selling_price: 600 });
+    expect(blockedSameQtyRes.status).toBe(400);
+
+    const whCreateRes = await request(app)
+      .post('/api/v1/inventory/warehouses')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'Finished Goods Hub', location: 'Delhi' });
+    expect(whCreateRes.status).toBe(201);
+    const finWhId = whCreateRes.body.id as string;
+
     const updateFinMetaRes = await request(app)
       .put(`/api/v1/inventory/finished/${finishedId}`)
       .set('Authorization', `Bearer ${user.token}`)
-      .send({ selling_price: 600, reorder_level: 15 });
+      .send({
+        selling_price: 600,
+        reorder_level: 15,
+        warehouse_id: finWhId,
+        image_url: 'https://example.com/shirt.png',
+      });
     expect(updateFinMetaRes.status).toBe(200);
     expect(updateFinMetaRes.body.selling_price).toBe(600);
+    expect(updateFinMetaRes.body.reorder_level).toBe(15);
+    expect(updateFinMetaRes.body.warehouse_id).toBe(finWhId);
+    expect(updateFinMetaRes.body.warehouse_name).toBe('Finished Goods Hub');
+    expect(updateFinMetaRes.body.image_url).toBe('https://example.com/shirt.png');
+    expect(updateFinMetaRes.body.quantity).toBe(50);
 
     // 7. Live Semi-Finished
     const liveSemiRes = await request(app)

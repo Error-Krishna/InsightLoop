@@ -106,4 +106,55 @@ describe('Bills Deep Lifecycle, Mutation & Queries Suite', () => {
 
     expect(badIdRes.status).toBe(400);
   });
+
+  it('FIX 9: enforces GST number requirement consistently across pakka bill create and update', async () => {
+    const user = await createTestUser({ email: 'pakka_gst_parity@example.com' });
+
+    // Create pakka bill without GST number -> 400
+    const noGstCreate = await request(app)
+      .post('/api/v1/bills/pakka')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        buyer_name: 'Missing GST Buyer',
+        products: [{ name: 'Item', quantity: 2, rate: 100 }],
+        gst_percentage: 18,
+      });
+    expect(noGstCreate.status).toBe(400);
+    expect(noGstCreate.body.detail).toContain('GST number');
+
+    // Create pakka bill with whitespace GST number -> 400
+    const blankGstCreate = await request(app)
+      .post('/api/v1/bills')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        bill_type: 'pakka',
+        buyer: { name: 'Blank GST Buyer', gst_number: '   ' },
+        products: [{ name: 'Item', quantity: 2, rate: 100 }],
+        gst_percentage: 18,
+      });
+    expect(blankGstCreate.status).toBe(400);
+
+    // Valid pakka bill creation succeeds
+    const validCreate = await request(app)
+      .post('/api/v1/bills/pakka')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        buyer_name: 'Valid GST Buyer',
+        gst_number: '07AAAAA0000A1Z5',
+        gst_percentage: 18,
+        products: [{ name: 'Item', quantity: 2, rate: 100 }],
+      });
+    expect(validCreate.status).toBe(201);
+
+    // Updating pakka bill to clear GST number fails with 400
+    const clearGstUpdate = await request(app)
+      .put(`/api/v1/bills/${validCreate.body.id}`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        gst_number: '   ',
+        gst_percentage: 18,
+      });
+    expect(clearGstUpdate.status).toBe(400);
+    expect(clearGstUpdate.body.detail).toContain('GST number');
+  });
 });

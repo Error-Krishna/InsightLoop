@@ -170,4 +170,105 @@ describe('AI Assistant Module Deep Command & Analytics Suite', () => {
     expect(unknownRes.status).toBe(200);
     expect(unknownRes.body.action).toBe('message');
   });
+
+  it('includes confirmed bills in revenue/profit trends, uses assignment produced_quantity for worker performance, and exports live complete analytics', async () => {
+    const user = await createTestUser({ email: 'ai_bills@example.com' });
+    const db = getDatabase();
+    const today = new Date();
+
+    const billRes = await request(app)
+      .post('/api/v1/bills/kacha')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({
+        buyer: { name: 'AI Bill Buyer' },
+        products: [{ name: 'Silk Suit', quantity: 6, rate: 1000, unit: 'pcs' }],
+      })
+      .expect(201);
+    const billId = billRes.body.id as string;
+
+    const rawRes = await request(app)
+      .post('/api/v1/inventory/raw')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'AI Yarn', unit: 'kg', quantity: 20, cost_price: 200 })
+      .expect(201);
+
+    const wRes = await request(app)
+      .post('/api/v1/workers')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'Kailash Weaver', phone: '9000011111' })
+      .expect(201);
+    const workerId = wRes.body.id as string;
+
+    const aRes = await request(app)
+      .post(`/api/v1/workers/${workerId}/materials`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ bill_id: billId, raw_item_id: rawRes.body.id, material_name: 'Silk Suit', quantity: 6, raw_per_unit: 1, wage_amount: 1200 })
+      .expect(201);
+    await request(app)
+      .post(`/api/v1/workers/materials/${aRes.body.id}/batches`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ quantity: 6 })
+      .expect(201);
+    await request(app)
+      .put(`/api/v1/workers/materials/${aRes.body.id}/complete`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ raw_returned_quantity: 0 })
+      .expect(200);
+    await request(app)
+      .post(`/api/v1/bills/${billId}/shipments`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ ship_all: true })
+      .expect(201);
+    await request(app)
+      .post(`/api/v1/bills/${billId}/record-payment`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ amount: 6000 })
+      .expect(201);
+    await request(app)
+      .post(`/api/v1/bills/${billId}/confirm-profit`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({})
+      .expect(200);
+
+    // Revenue trends include confirmed bills even without business_data uploads
+    const revRes = await request(app)
+      .post('/api/v1/ai/command')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ command: 'Show revenue trends' })
+      .expect(200);
+    const revData = JSON.parse(revRes.body.content);
+    expect(revData.data.length).toBe(1);
+    expect(revData.data[0].revenue).toBe(6000);
+
+    // Worker performance uses actual assignment produced_quantity (6), not pay_records.units_produced (1)
+    const workRes = await request(app)
+      .post('/api/v1/ai/command')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ command: 'Show worker productivity' })
+      .expect(200);
+    const workData = JSON.parse(workRes.body.content);
+    expect(workData.data[0].name).toBe('Kailash Weaver');
+    expect(workData.data[0].total_units).toBe(6);
+
+    // Complete analytics export populates live summary row when financial_summaries is empty
+    const expAllRes = await request(app)
+      .post('/api/v1/ai/command')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ command: 'Export complete analytics' })
+      .expect(200);
+    expect(expAllRes.body.file_url).toMatch(/^\/media\/exports\//);
+    const csvRes = await request(app).get(expAllRes.body.file_url).expect(200);
+    expect(csvRes.text).toContain('6000');
+
+    // Business trends export also includes confirmed bill product lines
+    const expBizRes = await request(app)
+      .post('/api/v1/ai/command')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ command: 'Export business trends' })
+      .expect(200);
+    const bizCsv = await request(app).get(expBizRes.body.file_url).expect(200);
+    expect(bizCsv.text).toContain('Silk Suit');
+    expect(today).toBeInstanceOf(Date);
+    expect(db).toBeDefined();
+  });
 });
