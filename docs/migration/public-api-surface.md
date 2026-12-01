@@ -26,6 +26,8 @@ This document catalogs registered Express API routes that are not directly invok
 | `ALL`  | `/contact` | Public Inbound | Method guard for public contact endpoint. |
 | `POST` | `/api/v1/contact` | Public Inbound | API v1 scoped contact endpoint. |
 | `ALL`  | `/api/v1/contact` | Public Inbound | Method guard for API v1 contact endpoint. |
+| `GET`  | `/api/v1/webhooks/whatsapp` | Public Inbound | Meta WhatsApp Cloud API webhook hub verification endpoint. |
+| `POST` | `/api/v1/webhooks/whatsapp` | Public Inbound | Meta WhatsApp Cloud API signed webhook event intake (HMAC-SHA256 verified). |
 
 ## 4. API-First & Reporting Endpoints
 | Method | Route | Classification | Justification |

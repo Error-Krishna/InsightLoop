@@ -75,6 +75,7 @@ const pageTitles: Record<string, string> = {
   "/ai-assistant": "AI Assistant",
   "/profile": "Profile",
   "/settings": "Settings",
+  "/settings/integrations/whatsapp": "WhatsApp Integration",
 };
 
 function resolvePageTitle(pathname: string): string {

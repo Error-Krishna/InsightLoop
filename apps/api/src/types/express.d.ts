@@ -7,6 +7,7 @@ declare global {
       requestId?: string;
       user?: TokenPayload;
       companyId?: string;
+      rawBody?: Buffer;
     }
   }
 }

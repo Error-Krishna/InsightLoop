@@ -315,6 +315,7 @@ if (!fs.existsSync(routedPageCheckPath)) {
     ChatPage: 'chat.test.tsx',
     ProfilePage: 'profile.test.tsx',
     SettingsPage: 'settings.test.tsx',
+    WhatsAppSettingsPage: 'whatsapp-settings.test.tsx',
   };
 
   const requiredStates = ['loading', 'empty', 'error', 'success'];

@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import SettingsPage from "../../src/features/settings/SettingsPage";
 import api from "../../src/lib/api";
 import { toast } from "sonner";
@@ -16,14 +17,22 @@ describe("SettingsPage - Lifecycle States", () => {
 
   it("loading / initial state renders settings sections and toggles", () => {
     vi.spyOn(api, "get").mockReturnValue(new Promise(() => {}));
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    );
     expect(screen.getByRole("heading", { name: /Workspace Settings/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Operational Defaults/i })).toBeInTheDocument();
   });
 
   it("empty state handles empty settings response without crash", async () => {
     vi.spyOn(api, "get").mockResolvedValue({ data: { workspace_settings: {}, notifications: {} } });
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    );
 
     await waitFor(() => {
       expect(screen.getByText("Realtime dashboard refresh")).toBeInTheDocument();
@@ -32,7 +41,11 @@ describe("SettingsPage - Lifecycle States", () => {
 
   it("error state notifies on fetch failure and save failure", async () => {
     vi.spyOn(api, "get").mockRejectedValue(new Error("Network failed"));
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    );
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("Failed to load workspace settings");
@@ -61,7 +74,11 @@ describe("SettingsPage - Lifecycle States", () => {
       },
     });
 
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    );
 
     await waitFor(() => {
       expect(screen.getByText("Realtime dashboard refresh")).toBeInTheDocument();

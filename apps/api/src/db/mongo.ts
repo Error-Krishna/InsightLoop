@@ -118,6 +118,29 @@ export async function ensureIndexes(database: Db): Promise<void> {
   await database.collection('workers').createIndex({ company_id: 1, created_at: -1 });
   await database.collection('insights').createIndex({ company_id: 1, created_at: -1 });
   await database.collection('pay_records').createIndex({ company_id: 1, date: -1 });
+
+  // Additive WhatsApp Foundation indexes (Milestone M1)
+  await database.collection('whatsapp_connections').createIndex({ company_id: 1 }, { unique: true });
+  await database.collection('whatsapp_connections').createIndex(
+    { provider: 1, phone_number_id: 1 },
+    {
+      unique: true,
+      partialFilterExpression: {
+        status: { $in: ['CONNECTED', 'PENDING_SETUP', 'DEGRADED', 'REAUTH_REQUIRED'] },
+      },
+    }
+  );
+  await database.collection('whatsapp_webhook_events').createIndex({ event_key: 1 }, { unique: true });
+  await database.collection('whatsapp_webhook_events').createIndex({ company_id: 1, received_at: -1 });
+  await database.collection('whatsapp_messages').createIndex(
+    { company_id: 1, provider: 1, provider_message_id: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { provider_message_id: { $type: 'string' } },
+    }
+  );
+  await database.collection('whatsapp_messages').createIndex({ company_id: 1, bill_id: 1, created_at: -1 });
+  await database.collection('whatsapp_messages').createIndex({ company_id: 1, created_at: -1 });
 }
 
 export function getDb(): Db {

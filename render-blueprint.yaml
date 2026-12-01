@@ -82,6 +82,18 @@ services:
         value: en_US
       - key: WHATSAPP_BILL_TEMPLATE_HAS_COMPANY_VAR
         value: false
+      - key: META_APP_ID
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_GRAPH_API_VERSION
+        value: v24.0
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: META_EMBEDDED_SIGNUP_CONFIG_ID
+        sync: false
+      - key: META_TOKEN_ENCRYPTION_KEY
+        sync: false
       - key: FRONTEND_ORIGIN
         sync: false
       - key: METRICS_TOKEN
