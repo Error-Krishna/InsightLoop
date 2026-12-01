@@ -14,7 +14,7 @@
 ## 1. Executive Summary
 
 ### 1.1 Baseline Condition at Start of Audit
-At the onset of this audit, InsightLoop had successfully migrated from a legacy Django/Python monolith to a TypeScript Turborepo monorepo (`apps/api`, `apps/web`, `packages/shared`). However, the system had not been comprehensively stress-tested under production conditions:
+At the onset of this audit, InsightLoop had successfully migrated from a legacy monolith to a TypeScript Turborepo monorepo (`apps/api`, `apps/web`, `packages/shared`). However, the system had not been comprehensively stress-tested under production conditions:
 1. **Unverified Third-Party Dependencies**: The dependency tree contained a high-severity security advisory in `follow-redirects` (GHSA-mrwp-f3q8-3g9p) affecting HTTP request integrity.
 2. **WebSocket Asymmetry**: Client-side chat listeners in `ChatPage.tsx` failed to handle the backend's `session_status` WebSocket messages, triggering uncaught UI error states during live conversational telemetry.
 3. **Incomplete Company Metadata Persistence**: Company profile update schemas (`ProfileUpdateSchema`) and service update logic (`profile.service.ts`) dropped `company_email` and `company_phone` fields during mutations, preventing users from saving company-level contact details needed on invoices.

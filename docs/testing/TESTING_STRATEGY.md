@@ -36,7 +36,7 @@ flowchart TD
 ### 2.1 Foundation Layer: Isomorphic Mathematical Calculations
 - **Location**: `packages/shared/test/math.test.ts`
 - **Scope**:
-  - Validates 100,036 golden test vectors comparing Python `round(x, 2)` (banker's round-half-to-even) with TypeScript Decimal.js `roundPy()`. Zero discrepancies tolerated.
+  - Validates 100,036 golden test vectors comparing reference `round(x, 2)` (banker's round-half-to-even) with TypeScript Decimal.js `roundPy()`. Zero discrepancies tolerated.
   - Verifies exact bill grand totals, tax percentages, suggested profit margins, worker wage balances, and metric percentage changes.
   - 100% mutant kill rate under Stryker mutation testing.
 
@@ -59,7 +59,7 @@ flowchart TD
   - **Workers**: Assignment lifecycle, raw material conditional deductions, batch outputs, piece-rate payouts.
   - **Inventory**: Raw material CRUD, finished stock derived visibility, stock movements ledger.
   - **Storage**: GridFS and local file saving, path traversal prevention (`b7_upload_rules.test.ts`).
-  - **PDF & Communication**: Native PDFKit vector parity against Django WeasyPrint fixtures (`pdf_parity.test.ts`), WhatsApp template generation.
+  - **PDF & Communication**: Native PDFKit vector parity against reference PDF fixtures (`pdf_parity.test.ts`), WhatsApp template generation.
   - **Observability**: Metrics secret authentication, Pino log context, request ID propagation.
 
 ### 2.4 Multi-Tenancy Security & Contract Layer

@@ -192,7 +192,7 @@ erDiagram
   - `name`: `string`
   - `email`: `string` (normalized lowercase, unique index)
   - `username`: `string`
-  - `password`: `string` (Django-compatible PBKDF2 hash)
+  - `password`: `string` (PBKDF2-SHA256 legacy-compatible hash)
   - `subscription`: `string`
   - `notifications`: Embedded alert preferences
   - `created_at`, `last_login`: `Date`

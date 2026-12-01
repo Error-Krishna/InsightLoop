@@ -17,7 +17,7 @@ Every feature in InsightLoop has been audited across frontend UI components, API
 | **Authentication** | Email Signup | **Fully implemented and verified** | `apps/api/test/auth_deep.test.ts`, `apps/web/test/pages/signup.test.tsx` | Automatic company tenant creation, orphan cleanup. |
 | **Authentication** | Token Refresh | **Fully implemented and verified** | `apps/web/test/auth_mutex.test.ts`, `apps/api/test/auth_deep.test.ts` | Single-flight promise mutex prevents refresh races. |
 | **Authentication** | Google Sign-In | **Fully implemented and verified** | `apps/api/test/google_login_security.test.ts` | Server-side tokeninfo verification, audience verification. |
-| **Authentication** | Password Reset | **Requires product decision** | N/A (Not in legacy Django surface) | Currently handled via contact admin support workflow. |
+| **Authentication** | Password Reset | **Requires product decision** | N/A (Not in legacy monolith surface) | Currently handled via contact admin support workflow. |
 | **Dashboard** | KPI Cards | **Fully implemented and verified** | `apps/api/test/dashboard_deep.test.ts`, `apps/web/test/pages/dashboard.test.tsx` | Revenue, profit, active workers, monthly changes. |
 | **Dashboard** | Revenue vs Expenses | **Fully implemented and verified** | `apps/api/test/dashboard_deep.test.ts`, Recharts UI | 6-month historical grouped aggregation. |
 | **Dashboard** | Profit Trends Chart | **Fully implemented and verified** | `apps/api/test/dashboard_deep.test.ts`, Recharts UI | Margin trends, monthly profit trajectory. |
