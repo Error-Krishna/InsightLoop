@@ -10,6 +10,9 @@ const workspaceFields = [
   ["jwt_session_authentication", "JWT session authentication"],
   ["ai_assistant_enabled", "AI assistant enabled"],
   ["inventory_workspace_mode", "Inventory workspace mode"],
+  ["whatsapp_inbox_enabled", "WhatsApp inbox enabled"],
+  ["ai_order_intelligence_enabled", "AI order intelligence enabled"],
+  ["ai_notebook_enabled", "AI Business Notebook enabled"],
 ] as const;
 
 const notificationFields = [

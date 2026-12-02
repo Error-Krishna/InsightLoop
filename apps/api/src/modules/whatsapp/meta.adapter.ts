@@ -53,8 +53,13 @@ function parseMetaErrorBody(rawText: string, status: number): { message: string;
         code === 190 ||
         code === 102 ||
         errObj.type === 'OAuthException';
+      const rawMsg = errObj.message || `Meta Graph API error (HTTP ${status})`;
+      const message =
+        isAuth && !/token|expired|revoked/i.test(rawMsg)
+          ? `${rawMsg} (Meta WhatsApp OAuth token expired or invalid — generate a new token and reconnect)`
+          : rawMsg;
       return {
-        message: errObj.message || `Meta Graph API error (HTTP ${status})`,
+        message,
         isAuthError: isAuth,
         graphCode: code,
       };
@@ -263,9 +268,100 @@ export class MetaWhatsAppAdapter {
       });
     }
 
+      const rawResponse = (await res.json()) as { messages?: { id?: string }[] };
+    const providerMessageId = rawResponse?.messages?.[0]?.id ?? null;
+    return { providerMessageId, rawResponse };
+  }
+
+  static async sendDocument(
+    creds: MetaCredentials,
+    toPhone: string,
+    mediaId: string,
+    filename: string,
+    caption?: string
+  ): Promise<ProviderSendResult> {
+    const apiVersion = getApiVersion(creds.apiVersion);
+    const to = normalizePhoneNumber(toPhone);
+
+    const res = await fetch(`https://graph.facebook.com/${apiVersion}/${creds.phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${creds.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to,
+        type: 'document',
+        document: {
+          id: mediaId,
+          filename,
+          ...(caption ? { caption } : {}),
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await readSafeErrorText(res);
+      const parsed = parseMetaErrorBody(errBody, res.status);
+      throw new MetaApiError(`Failed to send WhatsApp document: ${parsed.message}`, {
+        isAuthError: parsed.isAuthError,
+        httpStatus: res.status,
+        graphCode: parsed.graphCode,
+      });
+    }
+
     const rawResponse = (await res.json()) as { messages?: { id?: string }[] };
     const providerMessageId = rawResponse?.messages?.[0]?.id ?? null;
     return { providerMessageId, rawResponse };
+  }
+
+  static async downloadMedia(
+    creds: MetaCredentials,
+    mediaId: string
+  ): Promise<{ buffer: Buffer; mimeType: string }> {
+    const apiVersion = getApiVersion(creds.apiVersion);
+    const metaRes = await fetch(`https://graph.facebook.com/${apiVersion}/${mediaId}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${creds.accessToken}` },
+    });
+
+    if (!metaRes.ok) {
+      const errBody = await readSafeErrorText(metaRes);
+      const parsed = parseMetaErrorBody(errBody, metaRes.status);
+      throw new MetaApiError(`Failed to inspect WhatsApp media metadata: ${parsed.message}`, {
+        isAuthError: parsed.isAuthError,
+        httpStatus: metaRes.status,
+        graphCode: parsed.graphCode,
+      });
+    }
+
+    const metaJson = (await metaRes.json()) as { url?: string; mime_type?: string };
+    if (!metaJson.url) {
+      throw new MetaApiError('Meta media lookup succeeded without returning a download URL.');
+    }
+
+    const binRes = await fetch(metaJson.url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${creds.accessToken}` },
+    });
+
+    if (!binRes.ok) {
+      const errBody = await readSafeErrorText(binRes);
+      const parsed = parseMetaErrorBody(errBody, binRes.status);
+      throw new MetaApiError(`Failed to download WhatsApp media binary: ${parsed.message}`, {
+        isAuthError: parsed.isAuthError,
+        httpStatus: binRes.status,
+        graphCode: parsed.graphCode,
+      });
+    }
+
+    const arrayBuf = await binRes.arrayBuffer();
+    return {
+      buffer: Buffer.from(arrayBuf),
+      mimeType: metaJson.mime_type || binRes.headers.get('content-type') || 'application/octet-stream',
+    };
   }
 
   static parseWebhook(payload: unknown): ParsedWebhookEntry[] {

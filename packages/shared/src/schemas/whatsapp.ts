@@ -46,3 +46,24 @@ export const WhatsAppConnectionStatusSchema = z.object({
 });
 
 export type WhatsAppConnectionStatus = z.infer<typeof WhatsAppConnectionStatusSchema>;
+
+export const SendBillWhatsAppSchema = z.object({
+  contactId: z.string().trim().optional(),
+  phone: z.string().trim().optional(),
+  phoneNumber: z.string().trim().optional(),
+  template: z.string().trim().optional(),
+  languageCode: z.string().trim().optional(),
+});
+
+export type SendBillWhatsAppInput = z.infer<typeof SendBillWhatsAppSchema>;
+
+export const SendInboxMessageSchema = z.object({
+  conversationId: z.string().trim().min(1, 'Conversation ID is required.'),
+  type: z.enum(['text', 'template', 'document']).optional().default('text'),
+  text: z.string().trim().max(4096).optional(),
+  templateName: z.string().trim().optional(),
+  languageCode: z.string().trim().optional().default('en_US'),
+  billId: z.string().trim().optional(),
+});
+
+export type SendInboxMessageInput = z.infer<typeof SendInboxMessageSchema>;

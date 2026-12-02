@@ -1,7 +1,9 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config();
+if (!process.env.VITEST && process.env.NODE_ENV !== 'test') {
+  dotenv.config();
+}
 
 const KNOWN_INSECURE_SECRETS = new Set([
   'test-secret-key-must-be-long-enough-32-chars',
@@ -77,6 +79,12 @@ export function getEnvSchema(isProduction: boolean) {
     META_WEBHOOK_VERIFY_TOKEN: z.string().optional().default(''),
     META_EMBEDDED_SIGNUP_CONFIG_ID: z.string().optional().default(''),
     META_TOKEN_ENCRYPTION_KEY: z.string().optional().default(''),
+    AI_PROVIDER: z.enum(['none', 'gemini', 'openai', 'groq']).default('none'),
+    AI_API_KEY: z.string().optional().default(''),
+    AI_MODEL: z.string().default('gemini-2.5-flash'),
+    AI_BASE_URL: z.string().optional().default(''),
+    WHATSAPP_MEDIA_MAX_MB: z.coerce.number().default(10),
+    WHATSAPP_RETENTION_DAYS: z.coerce.number().default(180),
     GOOGLE_TOKENINFO_URL: z.string().default('https://oauth2.googleapis.com/tokeninfo'),
     SERVE_STATIC: z.string().optional().default('false'),
     EMAIL_HOST: z.string().default('smtp.gmail.com'),

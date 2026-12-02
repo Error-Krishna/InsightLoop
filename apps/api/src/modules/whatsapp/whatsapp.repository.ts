@@ -4,6 +4,7 @@ import type { TenantScope } from '../../types/tenant.js';
 import type {
   WhatsAppConnectionState,
   WhatsAppMessageDirection,
+  WhatsAppMessageIntent,
   WhatsAppMessageType,
   WhatsAppOnboardingMode,
   WhatsAppProcessingStatus,
@@ -49,6 +50,7 @@ export interface WhatsAppWebhookEventDoc {
 export interface WhatsAppMessageDoc {
   _id: ObjectId;
   company_id: string;
+  conversation_id?: string | null;
   provider: WhatsAppProvider;
   provider_message_id: string | null;
   direction: WhatsAppMessageDirection;
@@ -59,14 +61,26 @@ export interface WhatsAppMessageDoc {
   text?: string | null;
   media_ref?: {
     provider_media_id?: string | null;
+    storage_key?: string | null;
+    media_status?: 'pending' | 'stored' | 'flagged_unsupported' | 'failed';
     mime_type?: string | null;
     filename?: string | null;
+    size_bytes?: number | null;
   } | null;
   bill_id?: string | null;
   correlation_id?: string | null;
   provider_status: WhatsAppProviderStatus;
   processing_status: WhatsAppProcessingStatus;
   failure_reason?: string | null;
+  ai_classification?: {
+    intent: WhatsAppMessageIntent;
+    confidence: number;
+    reason: string;
+    classified_at: Date;
+    error?: string | null;
+  } | null;
+  linked_proposal_id?: string | null;
+  linked_note_id?: string | null;
   timestamp: Date;
   created_at: Date;
   updated_at: Date;

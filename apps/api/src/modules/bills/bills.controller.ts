@@ -153,9 +153,23 @@ export class BillsController {
   static async shareWhatsApp(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
-    const body = req.body as { phone?: string } | undefined;
-    const phone = typeof body?.phone === 'string' ? body.phone : undefined;
-    const result = await BillsService.shareWhatsApp(scope, id, phone);
+    const body = req.body as
+      | { phone?: string; phoneNumber?: string; contactId?: string; template?: string; languageCode?: string }
+      | undefined;
+    const result = await BillsService.shareWhatsApp(scope, id, {
+      phone: typeof body?.phone === 'string' ? body.phone : undefined,
+      phoneNumber: typeof body?.phoneNumber === 'string' ? body.phoneNumber : undefined,
+      contactId: typeof body?.contactId === 'string' ? body.contactId : undefined,
+      template: typeof body?.template === 'string' ? body.template : undefined,
+      languageCode: typeof body?.languageCode === 'string' ? body.languageCode : undefined,
+    });
     res.status(200).json(result);
+  }
+
+  static async getBillWhatsAppHistory(req: Request, res: Response): Promise<void> {
+    const scope: TenantScope = { companyId: req.companyId! };
+    const id = req.params.id as string;
+    const history = await BillsService.getBillWhatsAppMessages(scope, id);
+    res.status(200).json(history);
   }
 }

@@ -141,6 +141,36 @@ export async function ensureIndexes(database: Db): Promise<void> {
   );
   await database.collection('whatsapp_messages').createIndex({ company_id: 1, bill_id: 1, created_at: -1 });
   await database.collection('whatsapp_messages').createIndex({ company_id: 1, created_at: -1 });
+  await database.collection('whatsapp_messages').createIndex({ company_id: 1, conversation_id: 1, timestamp: 1 });
+
+  // Additive WhatsApp Inbox, Processing Queue, Notebook, Approvals & Ledger indexes (Milestones M2-M6)
+  await database.collection('whatsapp_contacts').createIndex({ company_id: 1, normalized_phone: 1 }, { unique: true });
+  await database.collection('whatsapp_contacts').createIndex({ company_id: 1, updated_at: -1 });
+  await database.collection('whatsapp_conversations').createIndex({ company_id: 1, normalized_phone: 1 }, { unique: true });
+  await database.collection('whatsapp_conversations').createIndex({ company_id: 1, last_message_at: -1 });
+  await database.collection('whatsapp_conversations').createIndex({ company_id: 1, unread_count: 1 });
+  await database.collection('whatsapp_processing_jobs').createIndex({ status: 1, next_attempt_at: 1 });
+  await database.collection('whatsapp_processing_jobs').createIndex({ company_id: 1, created_at: -1 });
+  await database.collection('business_notes').createIndex({ company_id: 1, created_at: -1 });
+  await database.collection('business_notes').createIndex({ company_id: 1, source_message_id: 1 });
+  await database.collection('business_action_proposals').createIndex({ company_id: 1, status: 1, created_at: -1 });
+  await database.collection('business_action_proposals').createIndex({ company_id: 1, source_type: 1, source_id: 1 });
+  await database.collection('business_action_executions').createIndex(
+    { company_id: 1, proposal_id: 1, action_id: 1 },
+    { unique: true }
+  );
+  await database.collection('business_action_logs').createIndex({ company_id: 1, proposal_id: 1, timestamp: 1 });
+  await database.collection('business_action_logs').createIndex({ company_id: 1, timestamp: -1 });
+  await database.collection('financial_journal_entries').createIndex({ company_id: 1, journal_group_id: 1 });
+  await database.collection('financial_journal_entries').createIndex({ company_id: 1, event_date: -1 });
+  await database.collection('financial_journal_entries').createIndex({ company_id: 1, source_type: 1, source_id: 1 });
+  await database.collection('financial_journal_entries').createIndex(
+    { company_id: 1, idempotency_key: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { idempotency_key: { $type: 'string' } },
+    }
+  );
 }
 
 export function getDb(): Db {

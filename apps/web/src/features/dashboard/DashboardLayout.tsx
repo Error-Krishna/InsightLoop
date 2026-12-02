@@ -1,15 +1,18 @@
 import {
   Bell,
+  BookOpenText,
   Bot,
   Boxes,
   ChartNoAxesCombined,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   FileSpreadsheet,
   LayoutDashboard,
   LogOut,
   LucideIcon,
   Menu,
+  MessageCircle,
   PackageSearch,
   ReceiptIndianRupee,
   Settings,
@@ -57,6 +60,9 @@ const navGroups: NavGroup[] = [
   { label: "Workers", to: "/workers", icon: Users },
   { label: "Upload", to: "/upload", icon: FileSpreadsheet },
   { label: "AI Assistant", to: "/ai-assistant", icon: Bot },
+  { label: "WhatsApp Inbox", to: "/whatsapp", icon: MessageCircle },
+  { label: "AI Notebook", to: "/ai-notebook", icon: BookOpenText },
+  { label: "Approvals", to: "/approvals", icon: ClipboardCheck },
   { label: "Profile", to: "/profile", icon: UserCircle2 },
   { label: "Settings", to: "/settings", icon: Settings },
 ];
@@ -73,6 +79,9 @@ const pageTitles: Record<string, string> = {
   "/workers": "Workers",
   "/upload": "Data Upload",
   "/ai-assistant": "AI Assistant",
+  "/whatsapp": "WhatsApp Inbox",
+  "/ai-notebook": "AI Business Notebook",
+  "/approvals": "Approvals Center",
   "/profile": "Profile",
   "/settings": "Settings",
   "/settings/integrations/whatsapp": "WhatsApp Integration",
@@ -80,6 +89,7 @@ const pageTitles: Record<string, string> = {
 
 function resolvePageTitle(pathname: string): string {
   if (pathname.startsWith("/bills/order/")) return "Order Details";
+  if (pathname.startsWith("/whatsapp/")) return "WhatsApp Inbox";
   return pageTitles[pathname] || "InsightLoop";
 }
 

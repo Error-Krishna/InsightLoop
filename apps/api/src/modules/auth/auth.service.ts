@@ -37,7 +37,7 @@ export class AuthService {
     const companyName = company?.name ?? 'My Company';
 
     const tokens = generateTokens(
-      { _id: user._id, email: user.email, name: user.name ?? '' },
+      { _id: user._id, email: user.email, name: user.name ?? '', role: user.role },
       companyId
     );
 
@@ -109,7 +109,7 @@ export class AuthService {
     }
 
     const tokens = generateTokens(
-      { _id: userId, email, name: input.name.trim() },
+      { _id: userId, email, name: input.name.trim(), role: 'owner' },
       companyId
     );
 
@@ -133,7 +133,7 @@ export class AuthService {
     }
 
     const { access } = generateTokens(
-      { _id: user._id, email: user.email, name: user.name ?? '' },
+      { _id: user._id, email: user.email, name: user.name ?? '', role: user.role },
       payload.company_id
     );
 
@@ -263,7 +263,7 @@ export class AuthService {
 
     const companyId = company?.company_id ?? (user.company_id ? String(user.company_id) : '');
     const tokens = generateTokens(
-      { _id: user._id, email: user.email, name: user.name ?? '' },
+      { _id: user._id, email: user.email, name: user.name ?? '', role: user.role },
       companyId
     );
 

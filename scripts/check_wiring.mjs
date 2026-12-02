@@ -316,6 +316,9 @@ if (!fs.existsSync(routedPageCheckPath)) {
     ProfilePage: 'profile.test.tsx',
     SettingsPage: 'settings.test.tsx',
     WhatsAppSettingsPage: 'whatsapp-settings.test.tsx',
+    WhatsAppInboxPage: 'whatsapp-inbox.test.tsx',
+    AiNotebookPage: 'ai-notebook.test.tsx',
+    ApprovalsCenterPage: 'approvals-center.test.tsx',
   };
 
   const requiredStates = ['loading', 'empty', 'error', 'success'];

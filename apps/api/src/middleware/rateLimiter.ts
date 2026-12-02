@@ -112,3 +112,53 @@ export function loginBruteForceLimiter(req: Request, res: Response, next: NextFu
 
   next();
 }
+
+const genericLimitStore = new Map<string, RateLimitRecord>();
+
+export function resetGenericRateLimits(): void {
+  genericLimitStore.clear();
+}
+
+/**
+ * Reusable key-scoped rate limiter for webhooks, sends, AI classification, and approvals.
+ */
+export function createKeyRateLimiter(options: {
+  namespace: string;
+  windowMs: number;
+  maxRequests: number;
+  keyFn?: (req: Request) => string;
+}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const rawKey = options.keyFn ? options.keyFn(req) : req.companyId || getClientIp(req);
+    const key = `${options.namespace}::${rawKey}`;
+    const now = Date.now();
+    const record = genericLimitStore.get(key);
+
+    if (!record || now > record.resetAt) {
+      genericLimitStore.set(key, { count: 1, resetAt: now + options.windowMs });
+      res.setHeader('X-RateLimit-Limit', options.maxRequests);
+      res.setHeader('X-RateLimit-Remaining', options.maxRequests - 1);
+      next();
+      return;
+    }
+
+    if (record.count >= options.maxRequests) {
+      const retryAfterSec = Math.ceil((record.resetAt - now) / 1000);
+      res.setHeader('Retry-After', retryAfterSec);
+      res.setHeader('X-RateLimit-Limit', options.maxRequests);
+      res.setHeader('X-RateLimit-Remaining', 0);
+      const requestId = req.id ?? req.requestId ?? 'unknown';
+      res.status(429).json({
+        detail: 'Too many requests. Please try again later.',
+        code: 'TOO_MANY_REQUESTS',
+        requestId,
+      });
+      return;
+    }
+
+    record.count += 1;
+    res.setHeader('X-RateLimit-Limit', options.maxRequests);
+    res.setHeader('X-RateLimit-Remaining', Math.max(0, options.maxRequests - record.count));
+    next();
+  };
+}

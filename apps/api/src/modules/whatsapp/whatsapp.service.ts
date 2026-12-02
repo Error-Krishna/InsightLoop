@@ -16,7 +16,23 @@ import {
 import { logger } from '../../utils/logger.js';
 import { decryptSecret, encryptSecret } from '../../utils/tokenCrypto.js';
 import { MetaApiError, MetaWhatsAppAdapter } from './meta.adapter.js';
-import { WhatsAppRepository, type WhatsAppConnectionDoc } from './whatsapp.repository.js';
+import { WhatsAppRepository, type WhatsAppConnectionDoc, type WhatsAppMessageDoc } from './whatsapp.repository.js';
+import { WhatsAppInboxRepository } from './inbox.repository.js';
+import { WhatsAppInboxService } from './inbox.service.js';
+import { wsEvents } from '../../ws/gateway.js';
+import { appMetrics } from '../../utils/metrics.js';
+
+type PostIngestMessageHook = (
+  scope: TenantScope,
+  message: WhatsAppMessageDoc,
+  connectionDisplayNumber: string
+) => Promise<void>;
+
+let postIngestHook: PostIngestMessageHook | null = null;
+
+export function registerWhatsAppPostIngestHook(hook: PostIngestMessageHook | null): void {
+  postIngestHook = hook;
+}
 
 function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConnectionStatus {
   if (!doc) {
@@ -167,6 +183,213 @@ export class WhatsAppFoundationService {
     };
   }
 
+  static async ensureContactAndConversation(
+    scope: TenantScope,
+    params: {
+      phone: string;
+      displayName?: string | null;
+      preview: string;
+      direction: 'inbound' | 'outbound' | 'owner_echo';
+      timestamp: Date;
+      incrementUnread?: boolean;
+      hasCustomerMatch?: boolean;
+    }
+  ): Promise<{ contactId: string; conversationId: string; normalizedPhone: string }> {
+    const normalizedPhone = normalizePhoneNumber(params.phone);
+    const contact = await WhatsAppInboxRepository.upsertContact(scope, {
+      normalizedPhone,
+      displayName: params.displayName ?? undefined,
+    });
+    const conversation = await WhatsAppInboxRepository.upsertConversation(scope, {
+      contactId: contact._id.toString(),
+      normalizedPhone,
+      displayName: params.displayName ?? contact.display_name ?? null,
+      lastMessagePreview: params.preview,
+      lastMessageDirection: params.direction,
+      lastMessageAt: params.timestamp,
+      isInboundCustomer: params.direction === 'inbound',
+      incrementUnread: Boolean(params.incrementUnread),
+      hasCustomerMatch: params.hasCustomerMatch,
+    });
+    return {
+      contactId: contact._id.toString(),
+      conversationId: conversation._id.toString(),
+      normalizedPhone,
+    };
+  }
+
+  static async sendBillDocumentForCompany(
+    scope: TenantScope,
+    params: {
+      billId: string;
+      invoiceNumber: string;
+      companyName?: string | null;
+      buyerName?: string | null;
+      toPhone: string;
+      pdfBytes: Buffer;
+      filename: string;
+      template?: string;
+      languageCode?: string;
+    }
+  ): Promise<{
+    detail: string;
+    messageId: string;
+    providerMessageId: string | null;
+    status: string;
+    billId: string;
+    conversationId: string;
+    correlationId: string;
+    whatsapp_response: unknown;
+  }> {
+    const creds = await this.getActiveMetaCredentials(scope);
+    const toPhone = normalizePhoneNumber(params.toPhone);
+    if (!toPhone) {
+      throw new ValidationError('Valid recipient phone number is required.');
+    }
+
+    const now = new Date();
+    const correlationId = crypto.randomUUID();
+    const preview = `Sent invoice ${params.invoiceNumber} (${params.filename})`;
+    const { conversationId } = await this.ensureContactAndConversation(scope, {
+      phone: toPhone,
+      displayName: params.buyerName ?? null,
+      preview,
+      direction: 'outbound',
+      timestamp: now,
+      hasCustomerMatch: true,
+    });
+
+    try {
+      const { mediaId } = await MetaWhatsAppAdapter.uploadMedia(
+        creds,
+        params.pdfBytes,
+        'application/pdf',
+        params.filename
+      );
+
+      const useDirectDocument = params.template === 'document';
+      const templateName = (params.template && !useDirectDocument ? params.template : env.WHATSAPP_BILL_TEMPLATE_NAME).trim();
+      const languageCode = (params.languageCode || env.WHATSAPP_BILL_TEMPLATE_LANGUAGE).trim();
+
+      let sendResult;
+      if (useDirectDocument) {
+        sendResult = await MetaWhatsAppAdapter.sendDocument(
+          creds,
+          toPhone,
+          mediaId,
+          params.filename,
+          `Invoice ${params.invoiceNumber}`
+        );
+      } else {
+        const bodyParameters: { type: 'text'; text: string }[] = [
+          { type: 'text', text: params.invoiceNumber },
+        ];
+        if (env.WHATSAPP_BILL_TEMPLATE_HAS_COMPANY_VAR) {
+          bodyParameters.push({ type: 'text', text: params.companyName || '' });
+        }
+        sendResult = await MetaWhatsAppAdapter.sendTemplate(creds, toPhone, templateName, languageCode, [
+          {
+            type: 'header',
+            parameters: [{ type: 'document', document: { id: mediaId, filename: params.filename } }],
+          },
+          {
+            type: 'body',
+            parameters: bodyParameters,
+          },
+        ]);
+      }
+
+      const { message } = await WhatsAppRepository.insertMessageIdempotent(scope, {
+        conversation_id: conversationId,
+        provider: 'meta',
+        provider_message_id: sendResult.providerMessageId,
+        direction: 'outbound',
+        from_phone: creds.displayNumber,
+        to_phone: toPhone,
+        contact_name: params.buyerName ?? null,
+        type: useDirectDocument ? 'document' : 'template',
+        text: preview,
+        media_ref: {
+          provider_media_id: mediaId,
+          storage_key: null,
+          media_status: 'stored',
+          mime_type: 'application/pdf',
+          filename: params.filename,
+          size_bytes: params.pdfBytes.length,
+        },
+        bill_id: params.billId,
+        correlation_id: correlationId,
+        provider_status: 'sent',
+        processing_status: 'processed',
+        failure_reason: null,
+        timestamp: now,
+        created_at: now,
+        updated_at: now,
+      });
+
+      await WhatsAppRepository.updateConnectionFields(scope, {
+        status: 'CONNECTED',
+        last_send_at: now,
+        last_error: null,
+      });
+
+      appMetrics.whatsappMessagesSentTotal += 1;
+      wsEvents.emit('whatsapp.event', {
+        companyId: scope.companyId,
+        type: 'whatsapp.message_created',
+        conversationId,
+        billId: params.billId,
+        messageId: message._id.toString(),
+        status: message.provider_status,
+      });
+
+      return {
+        detail: 'Bill sent via WhatsApp.',
+        messageId: message._id.toString(),
+        providerMessageId: sendResult.providerMessageId,
+        status: message.provider_status,
+        billId: params.billId,
+        conversationId,
+        correlationId,
+        whatsapp_response: sendResult.rawResponse,
+      };
+    } catch (err: unknown) {
+      appMetrics.whatsappMessagesSendFailedTotal += 1;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      await WhatsAppRepository.insertMessageIdempotent(scope, {
+        conversation_id: conversationId,
+        provider: 'meta',
+        provider_message_id: null,
+        direction: 'outbound',
+        from_phone: creds.displayNumber,
+        to_phone: toPhone,
+        contact_name: params.buyerName ?? null,
+        type: 'template',
+        text: preview,
+        bill_id: params.billId,
+        correlation_id: correlationId,
+        provider_status: 'failed',
+        processing_status: 'failed',
+        failure_reason: errMsg,
+        timestamp: now,
+        created_at: now,
+        updated_at: now,
+      });
+
+      if (err instanceof MetaApiError && err.isAuthError) {
+        await WhatsAppRepository.updateConnectionFields(scope, {
+          status: 'REAUTH_REQUIRED',
+          last_error: errMsg,
+        });
+      } else {
+        await WhatsAppRepository.updateConnectionFields(scope, {
+          last_error: errMsg,
+        });
+      }
+      throw err;
+    }
+  }
+
   static async sendTestMessage(scope: TenantScope, input: WhatsAppTestSendInput) {
     const creds = await this.getActiveMetaCredentials(scope);
     const toPhone = normalizePhoneNumber(input.to_phone);
@@ -308,6 +531,8 @@ export class WhatsAppFoundationService {
     let quarantinedEvents = 0;
     let resolvedCompanyId: string | null = null;
 
+    appMetrics.whatsappWebhooksTotal += 1;
+
     for (const entry of entries) {
       const connection = entry.phoneNumberId
         ? await WhatsAppRepository.findActiveConnectionByPhoneNumberId('meta', entry.phoneNumberId)
@@ -331,34 +556,99 @@ export class WhatsAppFoundationService {
       resolvedCompanyId = connection.company_id;
       const now = new Date();
 
+      let mediaCreds: { phoneNumberId: string; accessToken: string; apiVersion: string } | null = null;
+      if (connection.encrypted_access_token) {
+        try {
+          mediaCreds = {
+            phoneNumberId: connection.phone_number_id,
+            accessToken: decryptSecret(connection.encrypted_access_token),
+            apiVersion: env.META_GRAPH_API_VERSION,
+          };
+        } catch {
+          // SILENT-FALLBACK-REASON: Missing or unconfigured decrypt key keeps message persistence working without media fetch
+        }
+      }
+
       for (const msg of entry.messages) {
-        const { inserted: msgInserted } = await WhatsAppRepository.insertMessageIdempotent(scope, {
+        const peerPhone = msg.direction === 'owner_echo' ? msg.toPhone : msg.fromPhone;
+        const preview =
+          msg.text ||
+          (msg.filename ? `[Media: ${msg.filename}]` : `[${msg.type}]`);
+
+        let hasCustomerMatch = false;
+        let resolvedCustomerName = msg.contactName ?? null;
+        try {
+          const customerCtx = await WhatsAppInboxService.findCustomerContext(scope, peerPhone);
+          hasCustomerMatch = customerCtx.hasCustomerMatch;
+          if (!resolvedCustomerName && customerCtx.customerName) {
+            resolvedCustomerName = customerCtx.customerName;
+          }
+        } catch {
+          // SILENT-FALLBACK-REASON: Customer context match is non-fatal during webhook message persistence
+        }
+
+        const { conversationId } = await this.ensureContactAndConversation(scope, {
+          phone: peerPhone,
+          displayName: resolvedCustomerName,
+          preview,
+          direction: msg.direction,
+          timestamp: msg.timestamp,
+          incrementUnread: msg.direction === 'inbound',
+          hasCustomerMatch,
+        });
+
+        const { inserted: msgInserted, message: storedMsg } = await WhatsAppRepository.insertMessageIdempotent(scope, {
+          conversation_id: conversationId,
           provider: 'meta',
           provider_message_id: msg.providerMessageId,
           direction: msg.direction,
           from_phone: msg.fromPhone,
           to_phone: msg.toPhone || connection.display_number,
-          contact_name: msg.contactName,
+          contact_name: resolvedCustomerName,
           type: msg.type,
           text: msg.text,
           media_ref: msg.mediaId
             ? {
                 provider_media_id: msg.mediaId,
+                storage_key: null,
+                media_status: 'pending',
                 mime_type: msg.mimeType,
                 filename: msg.filename,
+                size_bytes: null,
               }
             : null,
           bill_id: null,
           correlation_id: null,
           provider_status: 'received',
-          processing_status: 'processed',
+          processing_status: postIngestHook ? 'pending' : 'processed',
           failure_reason: null,
           timestamp: msg.timestamp,
           created_at: now,
           updated_at: now,
         });
+
         if (msgInserted) {
           processedMessages += 1;
+          wsEvents.emit('whatsapp.event', {
+            companyId: scope.companyId,
+            type: 'whatsapp.message_received',
+            conversationId,
+            messageId: storedMsg._id.toString(),
+          });
+
+          if (msg.mediaId && mediaCreds) {
+            await WhatsAppInboxService.downloadAndStoreInboundMedia(scope, mediaCreds, storedMsg);
+          }
+          if (postIngestHook) {
+            setImmediate(() => {
+              void postIngestHook?.(scope, storedMsg, connection.display_number).catch((hookErr: unknown) => {
+                logger.error(
+                  { err: hookErr, companyId: scope.companyId, messageId: storedMsg._id.toString() },
+                  'Async post-ingest AI processing failed'
+                );
+              });
+            });
+          }
         }
       }
 
@@ -375,6 +665,13 @@ export class WhatsAppFoundationService {
         );
         if (updated) {
           processedStatuses += 1;
+          wsEvents.emit('whatsapp.event', {
+            companyId: scope.companyId,
+            type: 'whatsapp.message_status',
+            conversationId: updated.conversation_id ?? null,
+            messageId: updated._id.toString(),
+            status: st.status,
+          });
         }
         if (st.isAuthError) {
           sawAuthError = true;

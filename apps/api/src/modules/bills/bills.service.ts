@@ -15,6 +15,10 @@ import { formatDjangoIso } from '../../utils/timezone.js';
 import type { TenantScope } from '../../types/tenant.js';
 import { BillPdfService } from './pdf.service.js';
 import { WhatsAppService } from './whatsapp.service.js';
+import { WhatsAppRepository } from '../whatsapp/whatsapp.repository.js';
+import { WhatsAppInboxRepository } from '../whatsapp/inbox.repository.js';
+import { WhatsAppFoundationService } from '../whatsapp/whatsapp.service.js';
+import { env } from '../../config/env.js';
 
 export interface BillInput {
   bill_type?: string;
@@ -1313,12 +1317,115 @@ export class BillsService {
   static async shareWhatsApp(
     scope: TenantScope,
     id: string,
-    phone?: string
-  ): Promise<{ detail: string; whatsapp_response: unknown }> {
+    phoneOrOptions?: string | { contactId?: string; phone?: string; phoneNumber?: string; template?: string; languageCode?: string }
+  ): Promise<Record<string, unknown>> {
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
     const company = await BillsRepository.findCompany(scope);
-    return WhatsAppService.shareBillPdf(bill, company ?? undefined, phone);
+
+    const options =
+      typeof phoneOrOptions === 'string'
+        ? { phone: phoneOrOptions }
+        : phoneOrOptions ?? {};
+
+    let resolvedPhone = options.phone || options.phoneNumber || undefined;
+    if (options.contactId) {
+      const contact = await WhatsAppInboxRepository.findContactById(scope, options.contactId);
+      if (!contact) {
+        throw new NotFoundError('WhatsApp contact not found.');
+      }
+      resolvedPhone = resolvedPhone || contact.normalized_phone;
+    }
+    resolvedPhone = resolvedPhone || bill.buyer?.phone;
+    if (!resolvedPhone?.trim()) {
+      throw new ValidationError("No phone number on file for this bill's customer. Add one and try again.");
+    }
+
+    const conn = await WhatsAppRepository.findConnectionByCompany(scope);
+    if (conn) {
+      const pdfBytes = await BillPdfService.renderBillPdf(bill, company ?? undefined);
+      const filename = `${bill.invoice_number || 'invoice'}.pdf`;
+      return WhatsAppFoundationService.sendBillDocumentForCompany(scope, {
+        billId: bill._id.toString(),
+        invoiceNumber: bill.invoice_number || 'invoice',
+        companyName: typeof company?.name === 'string' ? company.name : '',
+        buyerName: bill.buyer?.name ?? '',
+        toPhone: resolvedPhone,
+        pdfBytes,
+        filename,
+        template: options.template,
+        languageCode: options.languageCode,
+      });
+    }
+
+    const legacyResult = await WhatsAppService.shareBillPdf(bill, company ?? undefined, resolvedPhone);
+    const provider = env.WHATSAPP_PROVIDER;
+    const rawResp = legacyResult.whatsapp_response as { messages?: { id?: string }[]; messageId?: string } | undefined;
+    const providerMsgId = rawResp?.messages?.[0]?.id ?? rawResp?.messageId ?? null;
+    const now = new Date();
+    const { conversationId } = await WhatsAppFoundationService.ensureContactAndConversation(scope, {
+      phone: resolvedPhone,
+      displayName: bill.buyer?.name ?? null,
+      preview: `Sent invoice ${bill.invoice_number || 'invoice'}`,
+      direction: 'outbound',
+      timestamp: now,
+      hasCustomerMatch: true,
+    });
+    const { message } = await WhatsAppRepository.insertMessageIdempotent(scope, {
+      conversation_id: conversationId,
+      provider,
+      provider_message_id: providerMsgId,
+      direction: 'outbound',
+      from_phone: typeof company?.phone === 'string' ? company.phone : '',
+      to_phone: resolvedPhone,
+      contact_name: bill.buyer?.name ?? null,
+      type: 'template',
+      text: `Sent invoice ${bill.invoice_number || 'invoice'}`,
+      media_ref: {
+        provider_media_id: null,
+        storage_key: null,
+        media_status: 'stored',
+        mime_type: 'application/pdf',
+        filename: `${bill.invoice_number || 'invoice'}.pdf`,
+        size_bytes: null,
+      },
+      bill_id: bill._id.toString(),
+      correlation_id: null,
+      provider_status: 'sent',
+      processing_status: 'processed',
+      failure_reason: null,
+      timestamp: now,
+      created_at: now,
+      updated_at: now,
+    });
+
+    return {
+      ...legacyResult,
+      messageId: message._id.toString(),
+      providerMessageId: providerMsgId,
+      status: message.provider_status,
+      billId: bill._id.toString(),
+      conversationId,
+    };
+  }
+
+  static async getBillWhatsAppMessages(scope: TenantScope, id: string) {
+    const bill = await BillsRepository.findBillById(scope, id);
+    if (!bill) throw new NotFoundError('Bill not found.');
+    const messages = await WhatsAppInboxRepository.listMessagesByBill(scope, bill._id.toString());
+    return messages.map((m) => ({
+      id: m._id.toString(),
+      provider: m.provider,
+      provider_message_id: m.provider_message_id,
+      to_phone: m.to_phone,
+      type: m.type,
+      text: m.text ?? '',
+      provider_status: m.provider_status,
+      failure_reason: m.failure_reason ?? null,
+      bill_id: m.bill_id ?? null,
+      conversation_id: m.conversation_id ?? null,
+      created_at: m.created_at.toISOString(),
+    }));
   }
 }
 

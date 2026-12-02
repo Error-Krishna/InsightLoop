@@ -24,7 +24,15 @@ import { uploadRouter } from './modules/upload/upload.routes.js';
 import { aiRouter } from './modules/ai/ai.routes.js';
 import { contactRouter } from './modules/contact/contact.routes.js';
 import { whatsappRouter, whatsappWebhookRouter } from './modules/whatsapp/whatsapp.routes.js';
+import { businessNotesRouter } from './modules/notebook/notebook.routes.js';
+import { businessActionsRouter } from './modules/approvals/approvals.routes.js';
+import { ledgerRouter } from './modules/ledger/ledger.routes.js';
+import { wireAiIntelligenceHooks } from './modules/ai-intelligence/aiIntelligence.service.js';
+import { wireNotebookHooks } from './modules/notebook/notebook.service.js';
 import { StorageService, getMimeType } from './modules/upload/storage.service.js';
+
+wireAiIntelligenceHooks();
+wireNotebookHooks();
 
 import { requireMetricsAuth } from './middleware/metricsAuth.js';
 
@@ -110,6 +118,9 @@ app.use('/api/v1/upload', uploadRouter);
 app.use('/api/v1/ai', aiRouter);
 app.use('/api/v1/whatsapp', whatsappRouter);
 app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRouter);
+app.use('/api/v1/business-notes', businessNotesRouter);
+app.use('/api/v1/business-actions', businessActionsRouter);
+app.use('/api/v1/ledger', ledgerRouter);
 app.use('/api/v1/contact', contactRouter);
 app.use('/contact', contactRouter);
 
@@ -133,6 +144,11 @@ app.get(
       decodedPath.includes('\\')
     ) {
       res.status(400).json({ error: 'Invalid or insecure file path.' });
+      return;
+    }
+
+    if (decodedPath.startsWith('whatsapp-media/')) {
+      res.status(403).json({ error: 'Private WhatsApp media requires authenticated company access.' });
       return;
     }
 

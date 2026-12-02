@@ -1,4 +1,5 @@
 import { HealthRepository } from './health.repository.js';
+import { appMetrics } from '../../utils/metrics.js';
 
 export class HealthService {
   static getLiveness() {
@@ -74,6 +75,36 @@ export class HealthService {
       '# HELP redis_up Redis connection status (1 = up, 0 = down, -1 = disabled)',
       '# TYPE redis_up gauge',
       `redis_up ${detailed.checks.redis.status === 'up' ? 1 : detailed.checks.redis.status === 'down' ? 0 : -1}`,
+      '# HELP insightloop_whatsapp_webhooks_total Total verified Meta webhooks processed',
+      '# TYPE insightloop_whatsapp_webhooks_total counter',
+      `insightloop_whatsapp_webhooks_total ${appMetrics.whatsappWebhooksTotal}`,
+      '# HELP insightloop_whatsapp_messages_sent_total Total outbound WhatsApp messages sent',
+      '# TYPE insightloop_whatsapp_messages_sent_total counter',
+      `insightloop_whatsapp_messages_sent_total ${appMetrics.whatsappMessagesSentTotal}`,
+      '# HELP insightloop_whatsapp_messages_send_failed_total Total failed outbound WhatsApp sends',
+      '# TYPE insightloop_whatsapp_messages_send_failed_total counter',
+      `insightloop_whatsapp_messages_send_failed_total ${appMetrics.whatsappMessagesSendFailedTotal}`,
+      '# HELP insightloop_ai_classifications_total Total structured AI calls succeeded',
+      '# TYPE insightloop_ai_classifications_total counter',
+      `insightloop_ai_classifications_total ${appMetrics.aiClassificationsTotal}`,
+      '# HELP insightloop_ai_classification_errors_total Total structured AI call failures',
+      '# TYPE insightloop_ai_classification_errors_total counter',
+      `insightloop_ai_classification_errors_total ${appMetrics.aiClassificationErrorsTotal}`,
+      '# HELP insightloop_proposals_created_total Total business action proposals created',
+      '# TYPE insightloop_proposals_created_total counter',
+      `insightloop_proposals_created_total ${appMetrics.proposalsCreatedTotal}`,
+      '# HELP insightloop_proposals_approved_total Total business action proposals executed',
+      '# TYPE insightloop_proposals_approved_total counter',
+      `insightloop_proposals_approved_total ${appMetrics.proposalsApprovedTotal}`,
+      '# HELP insightloop_proposals_rejected_total Total business action proposals rejected',
+      '# TYPE insightloop_proposals_rejected_total counter',
+      `insightloop_proposals_rejected_total ${appMetrics.proposalsRejectedTotal}`,
+      '# HELP insightloop_proposals_failed_total Total proposal execution failures',
+      '# TYPE insightloop_proposals_failed_total counter',
+      `insightloop_proposals_failed_total ${appMetrics.proposalsFailedTotal}`,
+      '# HELP insightloop_ledger_reconciliation_exceptions_total Total ledger reconciliation mismatches detected',
+      '# TYPE insightloop_ledger_reconciliation_exceptions_total counter',
+      `insightloop_ledger_reconciliation_exceptions_total ${appMetrics.ledgerReconciliationExceptionsTotal}`,
       '',
     ].join('\n');
   }

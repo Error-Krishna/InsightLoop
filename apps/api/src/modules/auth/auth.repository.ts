@@ -1,4 +1,5 @@
 import { ObjectId, type Document } from 'mongodb';
+import type { UserRole } from '@insightloop/shared';
 import { getCollection } from '../../db/mongo.js';
 
 export interface UserDoc extends Document {
@@ -12,6 +13,7 @@ export interface UserDoc extends Document {
   profile_pic?: string;
   company?: ObjectId | string;
   company_id?: string;
+  role?: UserRole;
   subscription?: string;
   notifications?: Record<string, boolean>;
   created_at?: Date;
