@@ -1,7 +1,9 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config();
+if (!process.env.VITEST && process.env.NODE_ENV !== 'test') {
+  dotenv.config();
+}
 
 const KNOWN_INSECURE_SECRETS = new Set([
   'test-secret-key-must-be-long-enough-32-chars',
