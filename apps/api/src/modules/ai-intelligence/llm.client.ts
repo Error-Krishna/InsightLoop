@@ -107,8 +107,15 @@ export class LlmClient {
         return JSON.parse(text);
       }
 
-      const base = (env.AI_BASE_URL || 'https://api.openai.com').replace(/\/+$/, '');
-      const res = await fetch(`${base}/v1/chat/completions`, {
+      const defaultBase = provider === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://api.openai.com/v1';
+      const base = (env.AI_BASE_URL || defaultBase).replace(/\/+$/, '');
+      const url = base.endsWith('/chat/completions')
+        ? base
+        : base.endsWith('/v1')
+        ? `${base}/chat/completions`
+        : `${base}/v1/chat/completions`;
+      const providerLabel = provider === 'groq' ? 'Groq API' : 'OpenAI API';
+      const res = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -126,14 +133,15 @@ export class LlmClient {
         }),
       });
       if (!res.ok) {
-        throw new AiProviderUnavailableError(`OpenAI API returned HTTP ${res.status}`);
+        throw new AiProviderUnavailableError(`${providerLabel} returned HTTP ${res.status}`);
       }
       const data = (await res.json()) as {
         choices?: { message?: { content?: string } }[];
       };
       const text = data.choices?.[0]?.message?.content;
-      if (!text) throw new AiProviderUnavailableError('OpenAI API returned empty content.');
-      return JSON.parse(text);
+      if (!text) throw new AiProviderUnavailableError(`${providerLabel} returned empty content.`);
+      const cleanJson = text.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
+      return JSON.parse(cleanJson);
     } finally {
       clearTimeout(timer);
     }

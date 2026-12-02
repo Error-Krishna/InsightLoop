@@ -79,7 +79,7 @@ export function getEnvSchema(isProduction: boolean) {
     META_WEBHOOK_VERIFY_TOKEN: z.string().optional().default(''),
     META_EMBEDDED_SIGNUP_CONFIG_ID: z.string().optional().default(''),
     META_TOKEN_ENCRYPTION_KEY: z.string().optional().default(''),
-    AI_PROVIDER: z.enum(['none', 'gemini', 'openai']).default('none'),
+    AI_PROVIDER: z.enum(['none', 'gemini', 'openai', 'groq']).default('none'),
     AI_API_KEY: z.string().optional().default(''),
     AI_MODEL: z.string().default('gemini-2.5-flash'),
     AI_BASE_URL: z.string().optional().default(''),

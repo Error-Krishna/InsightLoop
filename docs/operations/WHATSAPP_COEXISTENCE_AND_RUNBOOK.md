@@ -11,7 +11,7 @@ Never expose any Meta token, app secret, encryption key, or LLM API key via `VIT
 - `META_TOKEN_ENCRYPTION_KEY`: Managed 32-byte key/passphrase for AES-256-GCM encryption of per-company access tokens in `whatsapp_connections`.
 - `WHATSAPP_MEDIA_MAX_MB`: Max inbound media download size in MB (default `10`).
 - `WHATSAPP_RETENTION_DAYS`: Policy window for message/webhook/audit retention (default `180`).
-- `AI_PROVIDER`: `none` | `gemini` | `openai` (default `none`).
+- `AI_PROVIDER`: `none` | `gemini` | `openai` | `groq` (default `none`).
 - `AI_API_KEY`: Server-side API key for the configured LLM provider.
 - `AI_MODEL`: Model name (default `gemini-2.5-flash`).
 - `AI_BASE_URL`: Optional custom endpoint override.

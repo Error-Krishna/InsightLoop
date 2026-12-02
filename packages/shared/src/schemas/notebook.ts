@@ -36,19 +36,19 @@ export const LlmOrderExtractionSchema = z.object({
   confidence: z.number().min(0).max(1),
   customerNameHint: z.string().trim().max(160).nullable().optional(),
   customerPhone: z.string().trim().max(32).nullable().optional(),
-  items: z.array(LlmExtractedOrderItemSchema).max(50),
+  items: z.array(LlmExtractedOrderItemSchema).max(50).nullable().optional().transform((v) => v ?? []),
   requestedDeliveryDate: z.string().trim().max(64).nullable().optional(),
-  missingFields: z.array(z.string().trim().max(64)).default([]),
+  missingFields: z.array(z.string().trim().max(64)).nullable().optional().transform((v) => v ?? []),
   clarificationQuestion: z.string().trim().max(500).nullable().optional(),
-  rationale: z.string().trim().max(600).default(''),
-  requiresOwnerApproval: z.literal(true).default(true),
+  rationale: z.string().trim().max(600).nullable().optional().transform((v) => v ?? ''),
+  requiresOwnerApproval: z.boolean().nullable().optional().transform(() => true as const),
 });
 
 export type LlmOrderExtraction = z.infer<typeof LlmOrderExtractionSchema>;
 
 export const LlmNotebookOperationSchema = z.object({
   actionCode: z.enum(ACTION_CODES),
-  classification: z.enum(ACCOUNTING_CLASSIFICATIONS).default('INFO_NOTE'),
+  classification: z.enum(ACCOUNTING_CLASSIFICATIONS).nullable().optional().transform((v) => v ?? 'INFO_NOTE'),
   partyNameHint: z.string().trim().max(160).nullable().optional(),
   partyPhoneHint: z.string().trim().max(32).nullable().optional(),
   workerNameHint: z.string().trim().max(160).nullable().optional(),
@@ -65,11 +65,11 @@ export type LlmNotebookOperation = z.infer<typeof LlmNotebookOperationSchema>;
 export const LlmNotebookInterpretationSchema = z.object({
   intent: z.enum(NOTE_INTENTS),
   confidence: z.number().min(0).max(1),
-  operations: z.array(LlmNotebookOperationSchema).max(10),
-  missingFields: z.array(z.string().trim().max(64)).default([]),
+  operations: z.array(LlmNotebookOperationSchema).max(10).nullable().optional().transform((v) => v ?? []),
+  missingFields: z.array(z.string().trim().max(64)).nullable().optional().transform((v) => v ?? []),
   clarificationQuestion: z.string().trim().max(500).nullable().optional(),
-  rationale: z.string().trim().max(600).default(''),
-  requiresOwnerApproval: z.literal(true).default(true),
+  rationale: z.string().trim().max(600).nullable().optional().transform((v) => v ?? ''),
+  requiresOwnerApproval: z.boolean().nullable().optional().transform(() => true as const),
 });
 
 export type LlmNotebookInterpretation = z.infer<typeof LlmNotebookInterpretationSchema>;
