@@ -139,7 +139,7 @@ Added/updated indexes in `apps/api/src/db/mongo.ts` (`ensureIndexes`):
 
 - **Database & Redis:** `docker-compose.yml` provides `insightloop-mongodb` (`27017`) and `insightloop-redis` (`6379`).
 - **Vite Proxy & Port `4000`:** `apps/web/vite.config.js` proxies `/api/v1`, `/media`, and `/ws` to `http://127.0.0.1:4000` (overridable via `BACKEND_URL`). Ensure any standalone API container (such as legacy `insightloop-api`) is stopped (`--restart=no`) so `pnpm dev` (`apps/api`) binds `:4000`.
-- **Dev `.env` Separation:** When running `pnpm --filter @insightloop/api dev`, `cwd` is `apps/api/`. Put local dev configuration (`PORT=4000`, `NODE_ENV=development`, `MONGODB_URI=mongodb://localhost:27017/InsightLoop`, `MONGODB_DB_NAME=InsightLoop`, `AI_*`, `META_*`) in gitignored `apps/api/.env` so production `.env` values at repo root (`PORT=10000`, Docker hostnames) do not break local host startup.
+- **Dev `.env` Separation:** When running `pnpm --filter @insightloop/api dev`, `cwd` is `apps/api/`. Put local dev configuration (`PORT=4000`, `NODE_ENV=development`, `MONGODB_URI=mongodb://localhost:27017/InsightLoop`, `MONGODB_DB_NAME=InsightLoop`, `AI_*`, `META_*`) in a gitignored `.env` inside `apps/api/` so production `.env` values at repo root (`PORT=10000`, Docker hostnames) do not break local host startup.
 
 ---
 
@@ -164,7 +164,7 @@ Before releasing to live external customers, address the following known logical
 6. **UI Gaps to Polish Before Launch:**
    - Add an **Admin/Staff Role Management UI** so `owner` accounts can assign `admin` or `staff` roles without direct DB edits.
    - Add attachment/document composer upload in `WhatsAppInboxPage` (currently text/template reply + outbound invoice PDFs from `OrderDetailPage`).
-   - Unify or simplify `.env` handling between repo root and `apps/api/.env` for developers cloning fresh.
+   - Unify or simplify `.env` handling between the repo root and `apps/api/` for developers cloning fresh.
 
 ---
 
