@@ -405,6 +405,11 @@ export default function WhatsAppSettingsPage() {
                 <Send className="h-3.5 w-3.5" />
                 {sendingTest ? "Sending..." : "Send Test Message"}
               </button>
+              {currentStatus === "REAUTH_REQUIRED" && (
+                <p className="text-[11px] font-medium text-rose-700">
+                  Save a fresh Meta access token above before sending test messages.
+                </p>
+              )}
             </form>
           </Card>
         </div>

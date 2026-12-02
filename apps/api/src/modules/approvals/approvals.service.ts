@@ -47,6 +47,13 @@ function validateOperationReadiness(op: ProposalOperationItem): string[] {
     if (op.classification === 'WORKER_SETTLEMENT' && !op.pay_record_id) missing.push('pay_record_id');
     if (op.classification === 'WORKER_WAGE_EXPENSE' && !op.worker_id) missing.push('worker_id');
     if (op.classification === 'WORKER_ADVANCE' && !op.worker_id) missing.push('worker_id');
+    if (
+      op.classification !== 'WORKER_SETTLEMENT' &&
+      op.classification !== 'WORKER_WAGE_EXPENSE' &&
+      op.classification !== 'WORKER_ADVANCE'
+    ) {
+      missing.push('classification');
+    }
   } else if (op.action_code === 'RECORD_EXPENSE') {
     if (!Number.isFinite(Number(op.amount)) || Number(op.amount) <= 0) missing.push('amount');
     if (!op.bill_id) missing.push('bill_id');
@@ -269,6 +276,7 @@ export class ApprovalsService {
       operations: mergedOps,
       status,
       missing_fields: missingFields,
+      warnings: missingFields.length === 0 ? [] : existing.warnings,
       clarification_question: missingFields.length === 0 ? null : existing.clarification_question,
       failure_reason: null,
     });

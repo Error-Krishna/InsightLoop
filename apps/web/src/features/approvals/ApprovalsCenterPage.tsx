@@ -357,10 +357,23 @@ export default function ApprovalsCenterPage() {
                 {p.original_text}
               </div>
 
-              {p.clarification_question && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <strong>Clarification required:</strong> {p.clarification_question}
-                  {p.missing_fields.length > 0 && ` (Missing: ${p.missing_fields.join(", ")})`}
+              {(p.clarification_question || p.missing_fields.length > 0 || p.warnings.length > 0) && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                  {p.clarification_question && (
+                    <p>
+                      <strong>Clarification required:</strong> {p.clarification_question}
+                    </p>
+                  )}
+                  {p.missing_fields.length > 0 && (
+                    <p>
+                      <strong>Missing / invalid fields:</strong> {p.missing_fields.join(", ")}
+                    </p>
+                  )}
+                  {p.warnings.map((w, wIdx) => (
+                    <p key={wIdx} className="text-amber-800">
+                      <strong>Warning:</strong> {w}
+                    </p>
+                  ))}
                 </div>
               )}
 
@@ -446,6 +459,11 @@ export default function ApprovalsCenterPage() {
                       <XCircle className="h-3.5 w-3.5" />
                       Reject
                     </button>
+                    {p.status === "NEEDS_CLARIFICATION" && (
+                      <span className="text-[11px] font-medium text-amber-700">
+                        Complete missing fields via Edit Fields first
+                      </span>
+                    )}
                     <button
                       type="button"
                       disabled={busyId === p.id || p.status !== "PENDING_APPROVAL"}
@@ -470,6 +488,18 @@ export default function ApprovalsCenterPage() {
             <h2 className="text-base font-bold text-slate-900">
               Edit & Revalidate Proposal (v{editingProposal.version})
             </h2>
+            {(editingProposal.missing_fields.length > 0 || editingProposal.warnings.length > 0) && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900 space-y-1">
+                {editingProposal.missing_fields.length > 0 && (
+                  <p>
+                    <strong>Missing / invalid fields:</strong> {editingProposal.missing_fields.join(", ")}
+                  </p>
+                )}
+                {editingProposal.warnings.map((w, wIdx) => (
+                  <p key={wIdx}>{w}</p>
+                ))}
+              </div>
+            )}
             <form onSubmit={handleSaveEdit} className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
               {editingProposal.operations.map((op, idx) => (
                 <div key={op.action_id} className="rounded-xl border border-slate-200 p-3 space-y-2 text-xs">
@@ -505,12 +535,39 @@ export default function ApprovalsCenterPage() {
                         }}
                         className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                       >
-                        <option value="INVOICE_RECEIPT">INVOICE_RECEIPT</option>
-                        <option value="CUSTOMER_ADVANCE">CUSTOMER_ADVANCE</option>
-                        <option value="WORKER_SETTLEMENT">WORKER_SETTLEMENT</option>
-                        <option value="WORKER_WAGE_EXPENSE">WORKER_WAGE_EXPENSE</option>
-                        <option value="WORKER_ADVANCE">WORKER_ADVANCE</option>
+                        {op.action_code === "RECORD_CUSTOMER_RECEIPT" ? (
+                          <>
+                            {op.classification !== "INVOICE_RECEIPT" &&
+                              op.classification !== "CUSTOMER_ADVANCE" && (
+                                <option value={op.classification} disabled>
+                                  Invalid ({op.classification}) — choose receipt type
+                                </option>
+                              )}
+                            <option value="INVOICE_RECEIPT">INVOICE_RECEIPT</option>
+                            <option value="CUSTOMER_ADVANCE">CUSTOMER_ADVANCE</option>
+                          </>
+                        ) : (
+                          <>
+                            {op.classification !== "WORKER_WAGE_EXPENSE" &&
+                              op.classification !== "WORKER_ADVANCE" &&
+                              op.classification !== "WORKER_SETTLEMENT" && (
+                                <option value={op.classification} disabled>
+                                  Invalid ({op.classification}) — choose worker payment type
+                                </option>
+                              )}
+                            <option value="WORKER_WAGE_EXPENSE">WORKER_WAGE_EXPENSE</option>
+                            <option value="WORKER_ADVANCE">WORKER_ADVANCE</option>
+                            <option value="WORKER_SETTLEMENT">WORKER_SETTLEMENT</option>
+                          </>
+                        )}
                       </select>
+                      {op.action_code === "RECORD_WORKER_PAYMENT" &&
+                        op.classification === "WORKER_SETTLEMENT" &&
+                        !op.pay_record_id && (
+                          <p className="mt-1 text-[11px] text-amber-700">
+                            WORKER_SETTLEMENT requires a Pay Record ID; choose WORKER_WAGE_EXPENSE or WORKER_ADVANCE if paying directly without an existing pay record.
+                          </p>
+                        )}
                     </div>
                   )}
                   {(op.action_code === "CREATE_ORDER_DRAFT" || op.action_code === "CONFIRM_ORDER") && (

@@ -181,11 +181,15 @@ describe("ApprovalsCenterPage - Lifecycle States", () => {
 
     renderPage();
     await waitFor(() => expect(screen.getByText("FINANCIAL_SETTLEMENT")).toBeInTheDocument());
+    expect(screen.getByText(/Missing \/ invalid fields:/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Edit Fields/i }));
     await waitFor(() => expect(screen.getByText(/Edit & Revalidate Proposal/i)).toBeInTheDocument());
 
     const selects = screen.getAllByLabelText("Classification");
+    // Scoped dropdown prevents WORKER_* options on customer receipts and CUSTOMER_* options on worker payments
+    expect(selects[0].querySelectorAll("option")).toHaveLength(2);
+    expect(selects[1].querySelectorAll("option")).toHaveLength(3);
     fireEvent.change(selects[0], { target: { value: "CUSTOMER_ADVANCE" } });
     fireEvent.change(await screen.findByLabelText(/Worker/i), { target: { value: "w-1" } });
     fireEvent.click(screen.getByRole("button", { name: /Save & Revalidate/i }));

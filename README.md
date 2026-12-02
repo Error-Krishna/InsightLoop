@@ -136,6 +136,9 @@ The complete documentation suite is organized by functional domain under [`docs/
 - **Troubleshooting Manual**: [`docs/product/TROUBLESHOOTING.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/product/TROUBLESHOOTING.md)
 
 ### Operations & Incident Response
+- **Checkpoint Report (WhatsApp & AI Business Notebook)**: [`docs/CHECKPOINT_WHATSAPP_AI_NOTEBOOK_REPORT.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/CHECKPOINT_WHATSAPP_AI_NOTEBOOK_REPORT.md)
+- **WhatsApp Implementation Audit (M0)**: [`docs/WHATSAPP_AI_IMPLEMENTATION_AUDIT.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/WHATSAPP_AI_IMPLEMENTATION_AUDIT.md)
+- **WhatsApp Coexistence & AI Runbook**: [`docs/operations/WHATSAPP_COEXISTENCE_AND_RUNBOOK.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/operations/WHATSAPP_COEXISTENCE_AND_RUNBOOK.md)
 - **Monitoring & Logging**: [`docs/operations/MONITORING_AND_LOGGING.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/operations/MONITORING_AND_LOGGING.md)
 - **Incident Response Plan**: [`docs/operations/INCIDENT_RESPONSE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/operations/INCIDENT_RESPONSE.md)
 - **Maintenance Guide**: [`docs/operations/MAINTENANCE_GUIDE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/operations/MAINTENANCE_GUIDE.md)
