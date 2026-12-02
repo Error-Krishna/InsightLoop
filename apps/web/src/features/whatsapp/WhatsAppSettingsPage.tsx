@@ -172,9 +172,9 @@ export default function WhatsAppSettingsPage() {
         <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
           <div>
-            <p className="font-semibold">Re-authentication Required</p>
+            <p className="font-semibold">Meta WhatsApp Re-authentication Required</p>
             <p className="mt-0.5 text-xs text-rose-700">
-              {connection?.last_error || "Your Meta WhatsApp access token expired or was revoked. Outbound sends are paused until you save a valid token below."}
+              {connection?.last_error || "Your Meta WhatsApp access token expired or was revoked (this is your Meta Graph API token, not your InsightLoop account login). Generate a fresh token in Meta Developer Portal and save it below."}
             </p>
           </div>
         </div>
