@@ -72,3 +72,97 @@ export const WHATSAPP_PROCESSING_STATUSES = [
   'failed',
 ] as const;
 export type WhatsAppProcessingStatus = typeof WHATSAPP_PROCESSING_STATUSES[number];
+
+export const USER_ROLES = ['owner', 'admin', 'staff'] as const;
+export type UserRole = typeof USER_ROLES[number];
+
+export const WHATSAPP_MESSAGE_INTENTS = [
+  'ORDER_INTENT',
+  'PRODUCT_ENQUIRY',
+  'INVOICE_REQUEST',
+  'PAYMENT_NOTIFICATION',
+  'DELIVERY_ENQUIRY',
+  'COMPLAINT_OR_RETURN',
+  'GENERAL',
+  'NOTE_COMMAND',
+  'UNKNOWN',
+] as const;
+export type WhatsAppMessageIntent = typeof WHATSAPP_MESSAGE_INTENTS[number];
+
+export const NOTE_INTENTS = [
+  'RECEIVE_PAYMENT',
+  'WORKER_PAYMENT',
+  'FINANCIAL_SETTLEMENT',
+  'RECORD_PURCHASE',
+  'RECORD_EXPENSE',
+  'UPDATE_RECEIVABLE',
+  'UPDATE_PAYABLE',
+  'CREATE_REMINDER',
+  'ADD_NOTE',
+  'UNKNOWN',
+] as const;
+export type NoteIntent = typeof NOTE_INTENTS[number];
+
+export const NOTE_CHANNELS = ['website', 'whatsapp'] as const;
+export type NoteChannel = typeof NOTE_CHANNELS[number];
+
+export const NOTE_INTERPRETATION_STATUSES = [
+  'RECEIVED',
+  'INTERPRETING',
+  'NEEDS_CLARIFICATION',
+  'PROPOSAL_CREATED',
+  'FAILED',
+] as const;
+export type NoteInterpretationStatus = typeof NOTE_INTERPRETATION_STATUSES[number];
+
+export const PROPOSAL_STATUSES = [
+  'DRAFT',
+  'NEEDS_CLARIFICATION',
+  'PENDING_APPROVAL',
+  'APPROVED',
+  'EXECUTING',
+  'EXECUTED',
+  'REJECTED',
+  'EXECUTION_FAILED',
+  'SUPERSEDED',
+  'EXPIRED',
+] as const;
+export type ProposalStatus = typeof PROPOSAL_STATUSES[number];
+
+export const ACTION_CODES = [
+  'CREATE_ORDER_DRAFT',
+  'CONFIRM_ORDER',
+  'RECORD_CUSTOMER_RECEIPT',
+  'RECORD_WORKER_PAYMENT',
+  'RECORD_PURCHASE_DRAFT',
+  'RECORD_EXPENSE',
+  'RECORD_TRANSFER',
+  'UPDATE_RECEIVABLE',
+  'UPDATE_PAYABLE',
+  'CREATE_REMINDER',
+  'ADD_NOTE',
+] as const;
+export type ActionCode = typeof ACTION_CODES[number];
+
+export const LEDGER_ACCOUNT_TYPES = [
+  'CASH_BANK',
+  'CUSTOMER_RECEIVABLE',
+  'CUSTOMER_ADVANCE_LIABILITY',
+  'WORKER_PAYABLE',
+  'WORKER_ADVANCE_ASSET',
+  'SUPPLIER_PAYABLE',
+  'EXPENSE_CLEARING',
+] as const;
+export type LedgerAccountType = typeof LEDGER_ACCOUNT_TYPES[number];
+
+export const ACCOUNTING_CLASSIFICATIONS = [
+  'INVOICE_RECEIPT',
+  'CUSTOMER_ADVANCE',
+  'WORKER_SETTLEMENT',
+  'WORKER_WAGE_EXPENSE',
+  'WORKER_ADVANCE',
+  'BILL_EXPENSE',
+  'ACCOUNT_TRANSFER',
+  'INFO_NOTE',
+] as const;
+export type AccountingClassification = typeof ACCOUNTING_CLASSIFICATIONS[number];

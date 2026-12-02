@@ -94,6 +94,18 @@ services:
         sync: false
       - key: META_TOKEN_ENCRYPTION_KEY
         sync: false
+      - key: WHATSAPP_MEDIA_MAX_MB
+        value: 10
+      - key: WHATSAPP_RETENTION_DAYS
+        value: 180
+      - key: AI_PROVIDER
+        value: none
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: gemini-2.5-flash
+      - key: AI_BASE_URL
+        sync: false
       - key: FRONTEND_ORIGIN
         sync: false
       - key: METRICS_TOKEN

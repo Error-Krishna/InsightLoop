@@ -46,6 +46,13 @@ This document catalogs registered Express API routes that are not directly invok
 | `GET`  | `/api/v1/inventory/movements` | API Surface | Audit and ledger retrieval endpoint for stock movements (raw issues, returns, production, shipments). |
 | `GET`  | `/api/v1/ai/config` | API Surface | Public capabilities and available model configuration for AI assistant. |
 | `POST` | `/api/v1/ai/command` | API Surface | HTTP REST fallback for AI command execution (alongside WebSocket). |
+| `POST` | `/api/v1/bills/:id/share-whatsapp` | API Surface | Backward-compatible bill PDF WhatsApp dispatch alias alongside `/api/v1/bills/:id/whatsapp`. |
+| `GET`  | `/api/v1/whatsapp/contacts` | API Surface | Authenticated company-scoped WhatsApp contacts list. |
+| `GET`  | `/api/v1/business-notes/:id` | API Surface | Individual immutable business note and linked proposals retrieval. |
+| `GET`  | `/api/v1/business-actions/:id` | API Surface | Individual business action proposal detail and before/after snapshot retrieval. |
+| `GET`  | `/api/v1/ledger/entries` | API Surface | Append-only financial journal entries list for accounting reconciliation. |
+| `GET`  | `/api/v1/ledger/reconcile` | API Surface | Ledger-to-bill-payment and worker pay_record reconciliation report. |
+| `POST` | `/api/v1/ledger/groups/:groupId/reverse` | API Surface | Owner/admin compensating reversal entry creation for a journal group. |
 
 ## 5. Deprecated Server-Rendered Django Shadow Routes (`NEEDS-TRAFFIC-EVIDENCE`)
 These routes are registered in Express to monitor uncataloged legacy traffic. They set `X-InsightLoop-Shadow-Route: legacy-django-view` and respond with 404 JSON while logging access hits to Pino structured logs.

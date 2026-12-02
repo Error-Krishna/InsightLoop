@@ -33,7 +33,11 @@ export function setupWebSocketGateway(server: Server): WebSocketServer {
       const parsedUrl = new URL(request.url ?? '', `http://${request.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
 
-      if (pathname.startsWith('/ws/dashboard/') || pathname.startsWith('/ws/ai-assistant/')) {
+      if (
+        pathname.startsWith('/ws/dashboard/') ||
+        pathname.startsWith('/ws/whatsapp/') ||
+        pathname.startsWith('/ws/ai-assistant/')
+      ) {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
@@ -135,6 +139,67 @@ export function setupWebSocketGateway(server: Server): WebSocketServer {
         ws.on('close', () => {
           wsEvents.off('dashboard.update', onUpdate);
         });
+        return;
+      }
+
+      // 1b. WHATSAPP & APPROVALS REALTIME CONSUMER: /ws/whatsapp/:companyId/
+      if (pathname.startsWith('/ws/whatsapp/')) {
+        const authHeader = typeof request.headers.authorization === 'string' ? request.headers.authorization : '';
+        const token =
+          parsedUrl.searchParams.get('token') ||
+          (authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null);
+
+        if (!token) {
+          ws.close(4001, 'Authentication token required');
+          return;
+        }
+
+        let email: string;
+        try {
+          const payload = verifyAccessToken(token);
+          email = payload.email;
+        } catch {
+          ws.close(4001, 'Invalid or expired token');
+          return;
+        }
+
+        const user = await AuthRepository.findUserByEmail(email);
+        if (!user) {
+          ws.close(4001, 'User not found');
+          return;
+        }
+
+        let companyId = '';
+        if (user.company) {
+          const companyQuery = ObjectId.isValid(user.company)
+            ? { _id: new ObjectId(user.company) }
+            : { company_id: String(user.company) };
+          const company = await AuthRepository.findCompany(companyQuery);
+          companyId = company?.company_id ?? '';
+        }
+        if (!companyId && user.company_id) {
+          companyId = String(user.company_id);
+        }
+
+        const match = /^\/ws\/whatsapp\/([^/]+)\/?$/.exec(pathname);
+        if (!companyId || (match?.[1] && match[1] !== companyId)) {
+          ws.close(4001, 'Cross-company WhatsApp stream access forbidden');
+          return;
+        }
+
+        const onWhatsAppEvent = (event: { companyId: string; type: string; [key: string]: unknown }) => {
+          if (event.companyId === companyId && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify(event));
+          }
+        };
+
+        wsEvents.on('whatsapp.event', onWhatsAppEvent);
+        ws.on('close', () => {
+          wsEvents.off('whatsapp.event', onWhatsAppEvent);
+        });
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'whatsapp.connected', companyId }));
+        }
         return;
       }
 

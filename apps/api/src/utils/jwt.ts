@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import jwt, { type SignOptions } from 'jsonwebtoken';
+import type { UserRole } from '@insightloop/shared';
 import { env } from '../config/env.js';
 import { UnauthorizedError } from './errors.js';
 
@@ -9,6 +10,7 @@ export interface TokenPayload {
   email: string;
   company_id: string;
   name: string;
+  role?: UserRole;
   jti: string;
   iat?: number;
   exp?: number;
@@ -27,13 +29,14 @@ export function deriveSigningKey(secret = env.JWT_SECRET): string {
 }
 
 export function generateTokens(
-  user: { _id: { toString(): string }; email: string; name: string },
+  user: { _id: { toString(): string }; email: string; name: string; role?: UserRole },
   companyId: string,
   secret = env.JWT_SECRET
 ) {
   const userIdStr = user._id.toString();
   const jtiAccess = crypto.randomUUID().replace(/-/g, '');
   const jtiRefresh = crypto.randomUUID().replace(/-/g, '');
+  const role: UserRole = user.role ?? 'owner';
 
   const accessPayload: TokenPayload = {
     token_type: 'access',
@@ -41,6 +44,7 @@ export function generateTokens(
     email: user.email,
     company_id: companyId,
     name: user.name,
+    role,
     jti: jtiAccess,
   };
 
@@ -50,6 +54,7 @@ export function generateTokens(
     email: user.email,
     company_id: companyId,
     name: user.name,
+    role,
     jti: jtiRefresh,
   };
 

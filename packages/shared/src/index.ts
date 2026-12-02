@@ -9,3 +9,6 @@ export * from './schemas/profile.js';
 export * from './schemas/upload.js';
 export * from './schemas/ai.js';
 export * from './schemas/whatsapp.js';
+export * from './schemas/notebook.js';
+export * from './schemas/approvals.js';
+export * from './schemas/ledger.js';

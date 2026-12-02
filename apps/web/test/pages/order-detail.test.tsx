@@ -346,4 +346,57 @@ describe("OrderDetailPage - Lifecycle States", () => {
 
     expect(await screen.findByText("Partially Shipped")).toBeInTheDocument();
   });
+
+  it("opens WhatsApp recipient confirmation modal and dispatches via /bills/:id/whatsapp/", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/")) return { data: [] };
+      if (url.includes("/assignments/")) return { data: [] };
+      if (url.includes("/workers/")) return { data: [] };
+      if (url.includes("/inventory/raw/")) return { data: [] };
+      if (url.includes("/inventory/movements")) return { data: [] };
+      return {
+        data: {
+          id: "order-wa",
+          invoice_number: "INV-2026-0777",
+          bill_type: "pakka",
+          workflow: "order_first",
+          order_status: "confirmed",
+          buyer: { name: "WA Buyer", phone: "9876543210" },
+          products: [{ name: "Desk", quantity: 1, rate: 5000 }],
+          grand_total: 5000,
+          created_at: new Date().toISOString(),
+        },
+      };
+    });
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({
+      data: {
+        messageId: "m-wa-1",
+        providerMessageId: "wamid.out.777",
+        status: "sent",
+        billId: "order-wa",
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/bills/order/order-wa"]}>
+        <Routes>
+          <Route path="/bills/order/:id" element={<OrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const waBtn = await screen.findByRole("button", { name: /^WhatsApp$/i });
+    fireEvent.click(waBtn);
+
+    expect(await screen.findByText("Send Invoice via WhatsApp")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Send/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/bills/order-wa/whatsapp/", {
+        phoneNumber: "9876543210",
+      });
+      expect(toast.success).toHaveBeenCalledWith("Bill sent to 9876543210 on WhatsApp");
+      expect(screen.getByText("WhatsApp: sent")).toBeInTheDocument();
+    });
+  });
 });

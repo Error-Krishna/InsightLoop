@@ -26,6 +26,9 @@ export interface UpdateSettingsInput {
   jwt_session_authentication?: boolean;
   ai_assistant_enabled?: boolean;
   inventory_workspace_mode?: boolean;
+  whatsapp_inbox_enabled?: boolean;
+  ai_order_intelligence_enabled?: boolean;
+  ai_notebook_enabled?: boolean;
   comments?: boolean;
   weekly_summary?: boolean;
   updates?: boolean;
@@ -127,6 +130,9 @@ export class ProfileService {
       ...(data.jwt_session_authentication !== undefined && { jwt_session_authentication: Boolean(data.jwt_session_authentication) }),
       ...(data.ai_assistant_enabled !== undefined && { ai_assistant_enabled: Boolean(data.ai_assistant_enabled) }),
       ...(data.inventory_workspace_mode !== undefined && { inventory_workspace_mode: Boolean(data.inventory_workspace_mode) }),
+      ...(data.whatsapp_inbox_enabled !== undefined && { whatsapp_inbox_enabled: Boolean(data.whatsapp_inbox_enabled) }),
+      ...(data.ai_order_intelligence_enabled !== undefined && { ai_order_intelligence_enabled: Boolean(data.ai_order_intelligence_enabled) }),
+      ...(data.ai_notebook_enabled !== undefined && { ai_notebook_enabled: Boolean(data.ai_notebook_enabled) }),
     };
 
     const newNotifications = {

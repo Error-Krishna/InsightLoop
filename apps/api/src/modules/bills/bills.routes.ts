@@ -34,3 +34,5 @@ billsRouter.post('/:id/shipments', asyncHandler(BillsController.createShipment))
 billsRouter.get('/:id/assignments', asyncHandler(BillsController.getBillAssignments));
 billsRouter.get('/:id/pdf', asyncHandler(BillsController.getBillPdf));
 billsRouter.post('/:id/share-whatsapp', asyncHandler(BillsController.shareWhatsApp));
+billsRouter.post('/:id/whatsapp', asyncHandler(BillsController.shareWhatsApp));
+billsRouter.get('/:id/whatsapp', asyncHandler(BillsController.getBillWhatsAppHistory));
