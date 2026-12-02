@@ -126,4 +126,82 @@ describe("ApprovalsCenterPage - Lifecycle States", () => {
       expect(toast.success).toHaveBeenCalledWith("Proposal approved and executed");
     });
   });
+
+  it("edits NEEDS_CLARIFICATION proposal with null fields and worker selector cleanly", async () => {
+    const proposal = {
+      id: "prop-edit-1",
+      version: 1,
+      status: "NEEDS_CLARIFICATION",
+      source_type: "business_note",
+      source_id: "note-2",
+      source_channel: "website",
+      actor_label: "owner@example.com",
+      original_text: "amount 500 recieved and sent directly to worker x",
+      intent: "FINANCIAL_SETTLEMENT",
+      confidence: 0.98,
+      missing_fields: ["worker_id", "bill_id"],
+      clarification_question: null,
+      rationale: "Two-step settlement",
+      warnings: [],
+      operations: [
+        {
+          action_id: "act-rec",
+          action_code: "RECORD_CUSTOMER_RECEIPT",
+          classification: "INVOICE_RECEIPT",
+          amount: 500,
+          account_name: "Cash / Bank Account",
+          expense_category: null,
+          notes: "Received 500",
+        },
+        {
+          action_id: "act-pay",
+          action_code: "RECORD_WORKER_PAYMENT",
+          classification: "WORKER_WAGE_EXPENSE",
+          amount: 500,
+          account_name: "Cash / Bank Account",
+          expense_category: null,
+          worker_id: null,
+          worker_name: "x",
+          notes: "Sent 500 to worker x",
+        },
+      ],
+      executed_record_ids: [],
+      journal_group_id: null,
+      failure_reason: null,
+      rejection_reason: null,
+      created_at: "2026-12-02T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.startsWith("/bills")) return { data: [] };
+      if (url.startsWith("/workers")) return { data: [{ id: "w-1", name: "Ramesh", skill: "Weaver" }] };
+      return { data: { counts: { NEEDS_CLARIFICATION: 1 }, items: [proposal] } };
+    });
+    const patchSpy = vi.spyOn(api, "patch").mockResolvedValue({ data: { ...proposal, version: 2, status: "PENDING_APPROVAL" } });
+
+    renderPage();
+    await waitFor(() => expect(screen.getByText("FINANCIAL_SETTLEMENT")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit Fields/i }));
+    await waitFor(() => expect(screen.getByText(/Edit & Revalidate Proposal/i)).toBeInTheDocument());
+
+    const selects = screen.getAllByLabelText("Classification");
+    fireEvent.change(selects[0], { target: { value: "CUSTOMER_ADVANCE" } });
+    fireEvent.change(await screen.findByLabelText(/Worker/i), { target: { value: "w-1" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save & Revalidate/i }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/business-actions/prop-edit-1/",
+        expect.objectContaining({
+          version: 1,
+          operations: expect.arrayContaining([
+            expect.objectContaining({ action_id: "act-rec", classification: "CUSTOMER_ADVANCE", expense_category: undefined }),
+            expect.objectContaining({ action_id: "act-pay", worker_id: "w-1", expense_category: undefined }),
+          ]),
+        })
+      );
+      expect(toast.success).toHaveBeenCalledWith("Proposal updated and revalidated");
+    });
+  });
 });

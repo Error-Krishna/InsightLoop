@@ -10,26 +10,32 @@ export const ProposalProductLineSchema = z.object({
   rate: z.number().nonnegative(),
 });
 
+const optStr = () => z.string().trim().nullable().optional().transform((v) => v ?? undefined);
+
 export const ProposalOperationEditSchema = z.object({
   action_id: z.string().trim().min(1),
   action_code: z.enum(ACTION_CODES),
-  classification: z.enum(ACCOUNTING_CLASSIFICATIONS).optional(),
-  bill_type: z.enum(['kacha', 'pakka']).optional(),
-  buyer_name: z.string().trim().optional(),
-  buyer_phone: z.string().trim().optional(),
-  buyer_address: z.string().trim().optional(),
+  classification: z.enum(ACCOUNTING_CLASSIFICATIONS).nullable().optional().transform((v) => v ?? undefined),
+  bill_type: z.enum(['kacha', 'pakka']).nullable().optional().transform((v) => v ?? undefined),
+  buyer_name: optStr(),
+  buyer_phone: optStr(),
+  buyer_address: optStr(),
   gst_number: z.string().trim().nullable().optional(),
-  gst_percentage: z.number().min(0).max(100).optional(),
-  products: z.array(ProposalProductLineSchema).optional(),
+  gst_percentage: z.number().min(0).max(100).nullable().optional().transform((v) => v ?? undefined),
+  products: z.array(ProposalProductLineSchema).nullable().optional().transform((v) => v ?? undefined),
   bill_id: z.string().trim().nullable().optional(),
+  bill_number: z.string().trim().nullable().optional(),
   worker_id: z.string().trim().nullable().optional(),
+  worker_name: z.string().trim().nullable().optional(),
   pay_record_id: z.string().trim().nullable().optional(),
-  amount: z.number().nonnegative().optional(),
-  date: z.string().trim().optional(),
-  account_name: z.string().trim().optional(),
-  destination_account: z.string().trim().optional(),
-  expense_category: z.enum(['transportation', 'misc', 'other']).optional(),
-  notes: z.string().trim().max(1000).optional(),
+  amount: z.number().nonnegative().nullable().optional().transform((v) => v ?? undefined),
+  date: optStr(),
+  account_name: optStr(),
+  destination_account: optStr(),
+  expense_category: z.enum(['transportation', 'misc', 'other']).nullable().optional().transform((v) => v ?? undefined),
+  notes: z.string().trim().max(1000).nullable().optional().transform((v) => v ?? undefined),
+  before_summary: z.string().trim().nullable().optional(),
+  after_summary: z.string().trim().nullable().optional(),
 });
 
 export type ProposalOperationEdit = z.infer<typeof ProposalOperationEditSchema>;

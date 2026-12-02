@@ -22,6 +22,7 @@ export interface ProposalOp {
   bill_type?: "kacha" | "pakka";
   buyer_name?: string;
   buyer_phone?: string;
+  buyer_address?: string;
   products?: { name: string; quantity: number; unit: string; rate: number }[];
   bill_id?: string | null;
   bill_number?: string | null;
@@ -29,10 +30,27 @@ export interface ProposalOp {
   worker_name?: string | null;
   pay_record_id?: string | null;
   amount?: number;
+  date?: string;
   account_name?: string;
-  notes?: string;
+  destination_account?: string;
+  expense_category?: "transportation" | "misc" | "other" | null;
+  notes?: string | null;
   before_summary?: string | null;
   after_summary?: string | null;
+}
+
+interface BillOption {
+  id: string;
+  invoice_number?: string;
+  buyer?: { name?: string };
+  grand_total?: number;
+  balance_due?: number;
+}
+
+interface WorkerOption {
+  id: string;
+  name: string;
+  skill?: string;
 }
 
 export interface BusinessActionProposal {
@@ -89,6 +107,8 @@ export default function ApprovalsCenterPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [editingProposal, setEditingProposal] = useState<BusinessActionProposal | null>(null);
+  const [billOptions, setBillOptions] = useState<BillOption[]>([]);
+  const [workerOptions, setWorkerOptions] = useState<WorkerOption[]>([]);
   const [auditLogs, setAuditLogs] = useState<{ proposalId: string; logs: AuditLogEntry[] } | null>(null);
   const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
 
@@ -165,6 +185,20 @@ export default function ApprovalsCenterPage() {
     }
   }
 
+  async function openEditModal(p: BusinessActionProposal) {
+    setEditingProposal(structuredClone(p));
+    try {
+      const [billsRes, workersRes] = await Promise.all([
+        api.get<BillOption[]>("/bills/"),
+        api.get<WorkerOption[]>("/workers/"),
+      ]);
+      if (Array.isArray(billsRes.data)) setBillOptions(billsRes.data);
+      if (Array.isArray(workersRes.data)) setWorkerOptions(workersRes.data);
+    } catch {
+      // SILENT-FALLBACK-REASON: Dropdown lookup is optional; users can still enter IDs or switch to advance classification
+    }
+  }
+
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editingProposal) return;
@@ -177,14 +211,23 @@ export default function ApprovalsCenterPage() {
           bill_id: op.bill_id || undefined,
           worker_id: op.worker_id || undefined,
           pay_record_id: op.pay_record_id || undefined,
+          expense_category: op.expense_category || undefined,
+          notes: op.notes ?? undefined,
+          date: op.date ?? undefined,
+          account_name: op.account_name ?? undefined,
+          destination_account: op.destination_account ?? undefined,
         })),
       });
       toast.success("Proposal updated and revalidated");
       setEditingProposal(null);
       await loadProposals();
     } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      toast.error(detail ?? "Failed to update proposal");
+      const dataErr = (err as { response?: { data?: { detail?: string; errors?: { message?: string; path?: string[] }[] } } })?.response?.data;
+      const firstErr = dataErr?.errors?.[0];
+      const msg = firstErr?.message
+        ? `${firstErr.path?.join(".") || "Field"}: ${firstErr.message}`
+        : dataErr?.detail;
+      toast.error(msg ?? "Failed to update proposal");
     } finally {
       setBusyId(null);
     }
@@ -299,7 +342,7 @@ export default function ApprovalsCenterPage() {
                     p.status === "EXECUTION_FAILED") && (
                     <button
                       type="button"
-                      onClick={() => setEditingProposal(structuredClone(p))}
+                      onClick={() => void openEditModal(p)}
                       className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
@@ -470,6 +513,145 @@ export default function ApprovalsCenterPage() {
                       </select>
                     </div>
                   )}
+                  {(op.action_code === "CREATE_ORDER_DRAFT" || op.action_code === "CONFIRM_ORDER") && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor={`op-buyer-name-${op.action_id}`} className="block font-semibold text-slate-600">Customer Name</label>
+                        <input
+                          id={`op-buyer-name-${op.action_id}`}
+                          type="text"
+                          value={op.buyer_name ?? ""}
+                          onChange={(e) => {
+                            const next = structuredClone(editingProposal);
+                            next.operations[idx].buyer_name = e.target.value;
+                            setEditingProposal(next);
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`op-buyer-phone-${op.action_id}`} className="block font-semibold text-slate-600">Customer Phone</label>
+                        <input
+                          id={`op-buyer-phone-${op.action_id}`}
+                          type="text"
+                          value={op.buyer_phone ?? ""}
+                          onChange={(e) => {
+                            const next = structuredClone(editingProposal);
+                            next.operations[idx].buyer_phone = e.target.value;
+                            setEditingProposal(next);
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {((op.action_code === "RECORD_CUSTOMER_RECEIPT" && op.classification === "INVOICE_RECEIPT") ||
+                    op.action_code === "RECORD_EXPENSE") && (
+                    <div>
+                      <label htmlFor={`op-bill-${op.action_id}`} className="block font-semibold text-slate-600">
+                        Linked Bill / Invoice {op.bill_number ? `(Hint: ${op.bill_number})` : ""}
+                      </label>
+                      {billOptions.length > 0 ? (
+                        <select
+                          id={`op-bill-${op.action_id}`}
+                          value={op.bill_id ?? ""}
+                          onChange={(e) => {
+                            const next = structuredClone(editingProposal);
+                            next.operations[idx].bill_id = e.target.value || null;
+                            setEditingProposal(next);
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                        >
+                          <option value="">Select bill or switch to CUSTOMER_ADVANCE...</option>
+                          {billOptions.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.invoice_number || b.id} — {b.buyer?.name || "Customer"} (Due: ₹{Number(b.balance_due ?? b.grand_total ?? 0).toLocaleString("en-IN")})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id={`op-bill-${op.action_id}`}
+                          type="text"
+                          value={op.bill_id ?? ""}
+                          placeholder="Paste Bill ID (or switch classification to CUSTOMER_ADVANCE)"
+                          onChange={(e) => {
+                            const next = structuredClone(editingProposal);
+                            next.operations[idx].bill_id = e.target.value || null;
+                            setEditingProposal(next);
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                        />
+                      )}
+                    </div>
+                  )}
+                  {op.action_code === "RECORD_WORKER_PAYMENT" && (
+                    <div>
+                      <label htmlFor={`op-worker-${op.action_id}`} className="block font-semibold text-slate-600">
+                        Worker {op.worker_name ? `(Hint: "${op.worker_name}")` : ""}
+                      </label>
+                      {workerOptions.length > 0 ? (
+                        <select
+                          id={`op-worker-${op.action_id}`}
+                          value={op.worker_id ?? ""}
+                          onChange={(e) => {
+                            const next = structuredClone(editingProposal);
+                            next.operations[idx].worker_id = e.target.value || null;
+                            setEditingProposal(next);
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                        >
+                          <option value="">Select worker...</option>
+                          {workerOptions.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.name}{w.skill ? ` (${w.skill})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id={`op-worker-${op.action_id}`}
+                          type="text"
+                          value={op.worker_id ?? ""}
+                          placeholder="Paste Worker ID"
+                          onChange={(e) => {
+                            const next = structuredClone(editingProposal);
+                            next.operations[idx].worker_id = e.target.value || null;
+                            setEditingProposal(next);
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                        />
+                      )}
+                    </div>
+                  )}
+                  <div>
+                    <label htmlFor={`op-account-${op.action_id}`} className="block font-semibold text-slate-600">Account Name</label>
+                    <input
+                      id={`op-account-${op.action_id}`}
+                      type="text"
+                      value={op.account_name ?? ""}
+                      onChange={(e) => {
+                        const next = structuredClone(editingProposal);
+                        next.operations[idx].account_name = e.target.value;
+                        setEditingProposal(next);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`op-notes-${op.action_id}`} className="block font-semibold text-slate-600">Notes</label>
+                    <input
+                      id={`op-notes-${op.action_id}`}
+                      type="text"
+                      value={op.notes ?? ""}
+                      onChange={(e) => {
+                        const next = structuredClone(editingProposal);
+                        next.operations[idx].notes = e.target.value;
+                        setEditingProposal(next);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                    />
+                  </div>
                   {op.products?.map((prod, pIdx) => (
                       <div key={`${prod.name}-${pIdx}`} className="grid grid-cols-2 gap-2">
                         <div>
