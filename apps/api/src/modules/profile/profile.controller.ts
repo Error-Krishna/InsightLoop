@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Request, Response } from 'express';
 import { ProfileService, type UpdateProfileInput, type UpdateSettingsInput } from './profile.service.js';
-import { StorageService } from '../upload/storage.service.js';
+import { StorageService } from '../storage/storage.service.js';
 import type { TenantScope } from '../../types/tenant.js';
 
 export class ProfileController {

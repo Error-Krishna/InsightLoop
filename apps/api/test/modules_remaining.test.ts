@@ -2,9 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { setupTestDb, teardownTestDb, clearDatabase, createTestUser, app } from './testHelper.js';
 import { getCollection } from '../src/db/mongo.js';
-import { ObjectId } from 'mongodb';
 
-describe('Health, Contact, AI & Insights Integration Suite', () => {
+describe('Health, Contact, AI & Profile Integration Suite', () => {
   beforeAll(async () => {
     await setupTestDb();
   });
@@ -65,63 +64,25 @@ describe('Health, Contact, AI & Insights Integration Suite', () => {
     expect(commandRes.body.action).toBeDefined();
   });
 
-  it('generates insights analysis, exports insight, and deletes insight', async () => {
-    const user = await createTestUser();
-    const insightsCol = getCollection('insights');
-
-    const insightId = new ObjectId();
-    await insightsCol.insertOne({
-      _id: insightId,
-      company_id: user.companyId,
-      title: 'Monthly Revenue Surge',
-      summary: 'Revenue increased by 25% due to seasonal demand.',
-      category: 'revenue',
-      metrics: { growth: 0.25 },
-      created_at: new Date(),
-    });
-
-    // 1. List Insights
-    const listRes = await request(app)
-      .get('/api/v1/insights')
-      .set('Authorization', `Bearer ${user.token}`);
-
-    expect(listRes.status).toBe(200);
-    expect(listRes.body).toHaveLength(1);
-
-    // 2. Export Insight
-    const exportRes = await request(app)
-      .get(`/api/v1/insights/${insightId.toString()}/export`)
-      .set('Authorization', `Bearer ${user.token}`);
-
-    expect(exportRes.status).toBe(200);
-    expect(exportRes.text).toContain('Monthly Revenue Surge');
-
-    // 3. Delete Insight
-    const delRes = await request(app)
-      .delete(`/api/v1/insights/${insightId.toString()}`)
-      .set('Authorization', `Bearer ${user.token}`);
-
-    expect(delRes.status).toBe(204);
-
-    // 4. Trigger Analyze
-    const analyzeRes = await request(app)
-      .post('/api/v1/insights/analyze')
-      .set('Authorization', `Bearer ${user.token}`);
-
-    expect(analyzeRes.status).toBe(200);
-  });
-
   it('generates dashboard CSV export via direct route and AI command, downloadable via /media/*', async () => {
     const user = await createTestUser();
-    const bdataCol = getCollection('business_data');
-    await bdataCol.insertOne({
+    const billsCol = getCollection('bills');
+    await billsCol.insertOne({
       company_id: user.companyId,
-      date: new Date(),
-      product: 'Handmade Silk Saree',
-      category: 'Apparel',
-      quantity: 5,
-      production_cost: 1000,
-      selling_price: 2500,
+      bill_type: 'pakka',
+      invoice_number: 'INV-MOD-1',
+      profit_confirmed: true,
+      profit_confirmed_amount: 7500,
+      profit_confirmed_at: new Date(),
+      products: [
+        {
+          name: 'Handmade Silk Saree',
+          quantity: 5,
+          rate: 2500,
+        },
+      ],
+      payments: [{ amount: 12500, date: new Date().toISOString() }],
+      created_at: new Date(),
     });
 
     // 1. Direct route export

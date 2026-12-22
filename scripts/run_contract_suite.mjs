@@ -244,9 +244,6 @@ function resolveExpectedFixtureBody(testName, fixtureBody) {
       monthlyTotals.set(key, entry);
     };
 
-    for (let i = 1; i <= 29; i += 1) {
-      addMonthly(new Date(SEED_ANCHOR_NOW_MS - i * 2 * 24 * 60 * 60 * 1000), 25000, 10000);
-    }
     addMonthly(new Date(SEED_ANCHOR_NOW_MS - 1 * 24 * 60 * 60 * 1000), 35400, 15000);
     // Worker payment recorded by workers_payments_create in contract suite (date: '2026-10-14')
     addMonthly(new Date('2026-10-14T00:00:00.000Z'), 0, -500);
@@ -254,31 +251,6 @@ function resolveExpectedFixtureBody(testName, fixtureBody) {
     const prev = monthlyTotals.get(prevKey) || { revenue: 0, profit: 0 };
     expected.revenue_change = calcSeededPctChange(prev.revenue, expected.total_revenue);
     expected.profit_change = calcSeededPctChange(prev.profit, expected.total_profit);
-    return expected;
-  }
-
-  if (testName === 'insights_analyze' && expected && typeof expected === 'object') {
-    const endDate = new Date(now);
-    endDate.setHours(23, 59, 59, 999);
-    const startDate = new Date(endDate);
-    startDate.setDate(startDate.getDate() - 90);
-    startDate.setHours(0, 0, 0, 0);
-
-    let windowSales = 0;
-    for (let i = 1; i <= 29; i += 1) {
-      const docMs = SEED_ANCHOR_NOW_MS - i * 2 * 24 * 60 * 60 * 1000;
-      if (docMs >= startDate.getTime() && docMs <= endDate.getTime()) {
-        windowSales += 5 * 5000;
-      }
-    }
-
-    if (windowSales <= 0) {
-      return { count: 0, insights: [] };
-    }
-    if (Array.isArray(expected.insights) && expected.insights[0]) {
-      expected.insights[0].data_points = [windowSales];
-      expected.insights[0].description = `Finished Desk is the top performer with $${windowSales.toFixed(2)} in sales`;
-    }
     return expected;
   }
 
@@ -382,7 +354,6 @@ async function main() {
     assignmentId: null,
     tempAssignmentId: null,
     payRecordId: null,
-    insightId: null,
   };
 
   const authHeaderA = () => ({ Authorization: `Bearer ${state.tokenA}` });
@@ -929,53 +900,7 @@ async function main() {
   }, stats);
 
   // ==========================================
-  // MODULE 7: INSIGHTS
-  // ==========================================
-  console.log('\n--- Module: Insights ---');
-  await runTest('insights_list', 'insights', async () => {
-    const res = await request('GET', '/api/v1/insights/', {
-      headers: authHeaderA(),
-    });
-    if (Array.isArray(res.data) && res.data.length > 0) {
-      state.insightId = res.data[0].id;
-    }
-    return res;
-  }, stats);
-
-  await runTest('insights_analyze', 'insights', async () => {
-    return request('POST', '/api/v1/insights/analyze/', {
-      headers: authHeaderA(),
-    });
-  }, stats);
-
-  await runTest('insights_export', 'insights', async () => {
-    return request('GET', `/api/v1/insights/${state.insightId}/export/`, {
-      headers: authHeaderA(),
-    });
-  }, stats);
-
-  // ==========================================
-  // MODULE 8: UPLOAD
-  // ==========================================
-  console.log('\n--- Module: Upload ---');
-  await runTest('upload_manual', 'upload', async () => {
-    return request('POST', '/api/v1/upload/manual/', {
-      headers: authHeaderA(),
-      body: {
-        date: '2026-10-14',
-        product: 'Finished Desk',
-        category: 'Furniture',
-        quantity: 4,
-        production_cost: 3000.0,
-        selling_price: 5200.0,
-        region: 'North',
-        customer_type: 'Wholesale',
-      },
-    });
-  }, stats);
-
-  // ==========================================
-  // MODULE 9: AI ASSISTANT
+  // MODULE 7: AI ASSISTANT
   // ==========================================
   console.log('\n--- Module: AI Assistant ---');
   await runTest('ai_config', 'ai', async () => {

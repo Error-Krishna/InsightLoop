@@ -92,10 +92,8 @@ graph TD
 | **Inventory & Raw Materials** | 8 endpoints (CRUD, `/adjust`, `/low-stock`, `/history`) | `/inventory` | **VERIFIED** | Raw material stock reservation, batch consumption, and threshold alerting verified. |
 | **Workers & Wages** | 10 endpoints (CRUD, `/assignments`, `/batches`, `/payments`, `/wages`) | `/workers`, `/workers/:id` | **VERIFIED** | Piece-rate calculations, material delivery batches, wage balance tracking verified. |
 | **Orders & Fulfillment** | 7 endpoints (CRUD, `/status`, `/timeline`) | `/orders`, `/orders/create`, `/orders/:id` | **VERIFIED** | End-to-end Make-to-Order pipeline: Draft → Pending → In Production → Shipped → Billed. |
-| **AI Assistant & Chat** | 4 endpoints (`/ai/query`, `/ai/command`, `/ai/export`, `/ai/history`) + WSS | `/chat` | **VERIFIED** | Natural language intent parsing, token safety guardrails, streaming WebSocket updates verified. |
-| **Data Ingestion (CSV)** | 4 endpoints (`/upload/csv`, `/upload/validate`, `/upload/commit`, `/upload/template`) | `/upload` | **VERIFIED** | Multipart file validation (max 5 MB), CSV parsing, dry-run validation, and atomic batch insert verified. |
-| **Insights & Reports** | 5 endpoints (`/insights/sales`, `/insights/spikes`, `/insights/dead-stock`, `/insights/export`) | `/insights` | **VERIFIED** | Outlier detection, sales spikes, and worker productivity analytics verified. |
-| **Contact & Feedback** | 2 endpoints (`/contact/submit`, `/contact/support`) | `/contact` | **VERIFIED** | Nodemailer SMTP dispatch and database fallback logging verified. |
+| **AI Assistant & Chat** | 2 endpoints (`/ai/config`, `/ai/command`) + WSS | `/ai-assistant` | **VERIFIED** | Natural language intent parsing, analytics queries, CSV export downloads, streaming WebSocket updates verified. |
+| **Contact & Feedback** | 2 endpoints (`/contact`, `/api/v1/contact`) | `/` | **VERIFIED** | Nodemailer SMTP dispatch and database fallback logging verified. |
 
 ---
 
@@ -117,7 +115,7 @@ Every data-access pattern in `apps/api/src/modules` filters by `company_id` extr
 
 ### 4.3 Rate Limiting & Abuse Prevention
 - **Authentication Routes (`/auth/login`, `/auth/signup`)**: Restricted to 5 requests per 15 minutes per IP.
-- **Sensitive Operations (`/bills/:id/pdf`, `/upload/csv`)**: Restricted to 20 requests per minute.
+- **Sensitive Operations (`/bills/:id/pdf`)**: Restricted to 20 requests per minute.
 - **Global API Rate Limit**: 300 requests per 15 minutes per IP.
 - **Chaos Resilience (`scripts/test_chaos_resilience.mjs`)**:
   - Malformed JSON payloads → HTTP 400 with structured Zod error envelope.

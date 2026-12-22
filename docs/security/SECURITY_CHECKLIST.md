@@ -27,8 +27,8 @@ Every item in this checklist must be verified before onboarding real customers o
 | **Network & CORS** | Helmet Headers | Content security & MIME sniffing protection | `apps/api/test/middleware.test.ts` | ✅ **VERIFIED** |
 | **Observability** | Metrics Secret Gate | `/metrics` & `/health/detailed` require Bearer token | `pnpm --filter @insightloop/api test test/root_and_metrics_auth.test.ts` | ✅ **VERIFIED** |
 | **Supply Chain** | Vulnerability Audit | Zero high or critical vulnerabilities | `pnpm audit` | ✅ **VERIFIED** |
-| **File Storage** | Upload Traversal | Path traversal sequences (`..`, `/`, `\0`) blocked | `apps/api/test/b7_upload_rules.test.ts` | ✅ **VERIFIED** |
-| **File Storage** | File Size Limit | Memory uploads capped at 10MB | `MAX_FILE_SIZE_MB=10` in Multer | ✅ **VERIFIED** |
+| **File Storage** | Storage Path Traversal | Path traversal sequences (`..`, `/`, `\0`) blocked | `apps/api/test/e1_storage.test.ts` | ✅ **VERIFIED** |
+| **File Storage** | File Size Limit | Memory uploads capped at 10MB | `limits: { fileSize: 10MB }` in Multer (`profile.routes.ts`) | ✅ **VERIFIED** |
 
 ---
 

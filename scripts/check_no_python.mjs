@@ -98,11 +98,6 @@ const ALLOWED_SOURCE_LINES = [
     reason: 'Naive ISO timestamp formatting parity',
   },
   {
-    file: 'apps/api/src/modules/insights/insights.service.ts',
-    keywords: ['formatDjangoIso'],
-    reason: 'Naive ISO timestamp formatting parity',
-  },
-  {
     file: 'apps/api/src/modules/inventory/inventory.service.ts',
     keywords: ['formatDjangoIso'],
     reason: 'Naive ISO timestamp formatting parity',

@@ -73,8 +73,8 @@ function formatAssistantMessage(payload: AssistantPayload): string {
 
   try {
     const parsed = JSON.parse(payload.content);
-    const insightType = String(parsed.type || "");
-    const typeLabel = insightType.replaceAll("_", " ") || "analysis";
+    const metricType = String(parsed.type || "");
+    const typeLabel = metricType.replaceAll("_", " ") || "analysis";
     const data = parsed.data;
 
     if (data?.labels && data?.profit) {
@@ -87,13 +87,13 @@ function formatAssistantMessage(payload: AssistantPayload): string {
       if (data.length === 0) {
         return `No ${typeLabel} data found for the last 30 days.`;
       }
-      if (insightType === "revenue_trends") {
+      if (metricType === "revenue_trends") {
         return `Revenue trends (last 30 days): ${data.map((r: { date?: string; revenue?: number }) => `${r.date}: ₹${Number(r.revenue || 0).toLocaleString("en-IN")}`).join(" | ")}`;
       }
-      if (insightType === "profit_analysis") {
+      if (metricType === "profit_analysis") {
         return `Profit analysis (last 30 days): ${data.map((p: { date?: string; profit?: number }) => `${p.date}: ₹${Number(p.profit || 0).toLocaleString("en-IN")}`).join(" | ")}`;
       }
-      if (insightType === "worker_performance") {
+      if (metricType === "worker_performance") {
         return `Worker productivity: ${data
           .map(
             (w: { name?: string; total_units?: number; avg_pay_rate?: number; efficiency?: number }) =>
@@ -276,7 +276,7 @@ export default function ChatPage() {
           <div>
             <h1 className="text-base font-bold tracking-tight text-slate-900">AI Assistant</h1>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Ask for exports, insights, or navigation help
+              Ask for exports, analytics, or navigation help
             </p>
           </div>
         </div>

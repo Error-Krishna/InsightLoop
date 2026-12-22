@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { app } from '../src/app.js';
 import { createTestUser, clearDatabase } from './testHelper.js';
-import { UploadService } from '../src/modules/upload/upload.service.js';
 
 describe('Approved Fix List Verification & Negative Proof Suite', () => {
   beforeEach(async () => {
@@ -31,34 +30,5 @@ describe('Approved Fix List Verification & Negative Proof Suite', () => {
     const uniqueSet = new Set(invoiceNumbers);
     expect(uniqueSet.size).toBe(10);
     expect(invoiceNumbers.every((inv) => /^INV-\d{4}-\d{5}$/.test(inv))).toBe(true);
-  });
-
-  it('Approved Fix #3: Formula Injection Protection in CSV Uploads', async () => {
-    const user = await createTestUser();
-
-    // In legacy Django, this was accepted directly into the database. In Node, it is rejected with 400.
-    const dangerousCsv = [
-      'date,product,category,quantity,production_cost,selling_price,region,customer_type',
-      "=cmd|' /C calc'!A0,Dangerous Product,Apparel,5,100,200,North,Retail",
-    ].join('\n');
-
-    const res = await request(app)
-      .post('/api/v1/upload/csv')
-      .set('Authorization', `Bearer ${user.token}`)
-      .attach('file', Buffer.from(dangerousCsv, 'utf-8'), 'payload.csv');
-
-    expect(res.status).toBe(400);
-    expect(res.body.detail).toContain('disallowed formula expression');
-  });
-
-  it('Approved Fix #3b: Path Traversal Protection in Upload Filenames', async () => {
-    const user = await createTestUser();
-    const scope = { companyId: user.companyId };
-    const dummyBuffer = Buffer.from('date,product\n2026-01-01,Test', 'utf-8');
-
-    // In legacy Django, raw filename could cause directory traversal on ephemeral disk. In Node, rejected.
-    await expect(
-      UploadService.csvUpload(scope, dummyBuffer, '../../etc/passwd.csv')
-    ).rejects.toThrow('Invalid or insecure filename.');
   });
 });

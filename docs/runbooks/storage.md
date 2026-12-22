@@ -2,22 +2,22 @@
 
 ## 1. Storage Architecture Overview
 
-InsightLoop processes customer business data, CSV bulk records, and financial summaries. In cloud container environments (such as Render Web Services, AWS ECS, or Fly.io), local container filesystems are strictly **ephemeral**. Any files written to container local disks are destroyed upon container redeployment, restart, or scaling.
+InsightLoop processes company branding media, bill PDFs, WhatsApp attachments, and CSV report exports. In cloud container environments (such as Render Web Services, AWS ECS, or Fly.io), local container filesystems are strictly **ephemeral**. Any files written to container local disks are destroyed upon container redeployment, restart, or scaling.
 
 | Layer | Implementation | Scope & Lifecycle | Failure Mode / Mitigations |
 | :--- | :--- | :--- | :--- |
-| **In-Memory Buffers** | `multer.memoryStorage()` | Request-scoped in RAM | Limited to 10MB per file; garbage-collected immediately after parsing. |
-| **Database Persistence** | MongoDB Atlas (`business_data`, `financial_summaries`) | Persistent cluster storage | High availability multi-node replica set with automated snapshots. |
+| **In-Memory Buffers** | `multer.memoryStorage()` | Request-scoped in RAM | Limited to 10MB per file; garbage-collected immediately after persisting to storage. |
+| **Database Persistence** | MongoDB Atlas (domain collections + `app_media` GridFS) | Persistent cluster storage | High availability multi-node replica set with automated snapshots. |
 | **Temporary Local Scratch** | Node `/tmp/insightloop-uploads` (or OS temp dir) | Ephemeral container disk | Pruned automatically via `scripts/verify_storage_cleanup.mjs`. |
-| **Production Blob Storage** | AWS S3 / Cloudflare R2 / GridFS | Long-term durable storage | Target architecture for persistent assets (worker photos, bill PDFs). |
+| **Production Blob Storage** | AWS S3 / Cloudflare R2 / GridFS | Long-term durable storage | Target architecture for persistent assets (branding assets, exports, WhatsApp media). |
 
 ---
 
 ## 2. In-Memory Processing & Ephemeral Disk Guards
 
 ### Current Implementation
-- `apps/api/src/modules/upload/upload.routes.ts` configures Multer using `memoryStorage()` with a hard limit of `10 * 1024 * 1024` bytes (10MB).
-- Uploaded CSV files are streamed as Node `Buffer` objects, parsed via `csv-parse/sync`, validated, and inserted directly into MongoDB collections.
+- `apps/api/src/modules/profile/profile.routes.ts` configures Multer using `memoryStorage()` with a hard limit of `10 * 1024 * 1024` bytes (10MB) for company branding media (`logo`, `stamp`, `signature`).
+- Media and export buffers are stored and served via `StorageService` (`apps/api/src/modules/storage/storage.service.ts`) backed by MongoDB GridFS (`app_media`) or S3.
 - Temporary files are never left lingering on container root partitions.
 
 ### Ephemeral Disk Safety Script

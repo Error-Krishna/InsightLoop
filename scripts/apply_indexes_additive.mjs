@@ -102,13 +102,6 @@ const INDEX_DEFINITIONS = [
       { key: { company_id: 1, date: -1 }, options: {} },
     ],
   },
-  // Uploads & Analytics
-  {
-    collection: 'business_data',
-    indexes: [
-      { key: { company_id: 1, date: -1 }, options: {} },
-    ],
-  },
 ];
 
 async function applyAdditiveIndexes() {

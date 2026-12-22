@@ -58,7 +58,7 @@ flowchart TD
   - **Bills**: Kacha/Pakka creation, atomic sequence counter drift (`b6_counter_drift.test.ts`), payment balance deduction, profit preview and confirmation.
   - **Workers**: Assignment lifecycle, raw material conditional deductions, batch outputs, piece-rate payouts.
   - **Inventory**: Raw material CRUD, finished stock derived visibility, stock movements ledger.
-  - **Storage**: GridFS and local file saving, path traversal prevention (`b7_upload_rules.test.ts`).
+  - **Storage**: GridFS and S3 media saving, path traversal prevention (`e1_storage.test.ts`).
   - **PDF & Communication**: Native PDFKit vector parity against reference PDF fixtures (`pdf_parity.test.ts`), WhatsApp template generation.
   - **Observability**: Metrics secret authentication, Pino log context, request ID propagation.
 

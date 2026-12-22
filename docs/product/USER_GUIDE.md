@@ -21,8 +21,6 @@ The user interface is structured around an intuitive left-hand sidebar:
   - **Raw Materials**: Basic materials stocked upfront for production.
   - **Warehouses**: Physical manufacturing facilities and storage sheds.
 - **Workers**: Directory of artisan workers, assignment history, and wage payments.
-- **Insights**: Automated statistical anomaly detection (e.g. sales spikes, margin changes).
-- **Upload**: Ingestion of historical business records and CSV files.
 - **AI Assistant**: Conversational operational assistant for quick exports, navigation, and questions.
 - **Profile & Settings**: Business credentials, bank details, authorized branding, and system preferences.
 

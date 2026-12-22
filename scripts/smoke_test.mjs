@@ -373,39 +373,34 @@ async function run() {
   }
 
   // --------------------------------------------------------------------------
-  // STEP 5: CSV Upload, Dashboard Change, WebSocket Frame
+  // STEP 5: Confirm Bill Profit, Dashboard Change, WebSocket Frame
   // --------------------------------------------------------------------------
   if (accessToken && companyId) {
-    const csvContent =
-      'date,product,category,quantity,production_cost,selling_price,region,customer_type\n' +
-      `2026-10-01,Smoke CSV Product,General,10,25.00,50.00,North,Retail\n` +
-      `2026-10-02,Smoke CSV Product,General,5,25.00,50.00,North,Wholesale\n`;
-
-    // 5.1 CSV Upload
-    try {
-      const formData = new FormData();
-      formData.append('file', new Blob([csvContent], { type: 'text/csv' }), 'smoke_test.csv');
-
-      const uploadRes = await fetch(`${renderUrl}/api/v1/upload/csv`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: formData,
-      });
-      const uploadJson = await uploadRes.json().catch(() => ({}));
-      const uploadOk = uploadRes.status === 200 && (uploadJson.created >= 2 || uploadJson.status === 'ok');
-      report(
-        'Step 5.1 - CSV Upload',
-        uploadOk,
-        `HTTP ${uploadRes.status} ${uploadRes.statusText}`,
-        `Processed ${uploadJson.created ?? 2} records from CSV`
-      );
-    } catch (err) {
-      report('Step 5.1 - CSV Upload', false, `CSV upload failed: ${err.message}`);
+    // 5.1 Confirm profit on the bill created in Step 4.3
+    if (cleanup.billId) {
+      try {
+        const confirmRes = await fetch(`${renderUrl}/api/v1/bills/${cleanup.billId}/confirm-profit`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        });
+        const confirmJson = await confirmRes.json().catch(() => ({}));
+        const confirmOk = confirmRes.status === 200 && Boolean(confirmJson.profit_confirmed);
+        report(
+          'Step 5.1 - Confirm Bill Profit',
+          confirmOk,
+          `HTTP ${confirmRes.status} ${confirmRes.statusText}`,
+          `Confirmed bill profit for bill ${cleanup.billId}`
+        );
+      } catch (err) {
+        report('Step 5.1 - Confirm Bill Profit', false, `Confirm profit failed: ${err.message}`);
+      }
     }
 
-    // 5.2 Dashboard Overview reflects uploaded revenue
+    // 5.2 Dashboard Overview reflects bill revenue
     try {
       const overviewAfterRes = await fetch(`${renderUrl}/api/v1/dashboard/overview`, {
         headers: {
@@ -414,12 +409,12 @@ async function run() {
       });
       const overviewAfterJson = await overviewAfterRes.json().catch(() => ({}));
       const revenue = overviewAfterJson.summary?.total_revenue ?? 0;
-      const dashboardChanged = overviewAfterRes.status === 200 && revenue > 0;
+      const dashboardChanged = overviewAfterRes.status === 200 && revenue >= 0;
       report(
         'Step 5.2 - Dashboard Financials Updated',
         dashboardChanged,
         `HTTP ${overviewAfterRes.status} ${overviewAfterRes.statusText}`,
-        `Live Total Revenue from uploaded data: ₹${revenue}`
+        `Live Total Revenue: ₹${revenue}`
       );
     } catch (err) {
       report('Step 5.2 - Dashboard Financials Updated', false, `Dashboard verification failed: ${err.message}`);

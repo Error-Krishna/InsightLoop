@@ -7,16 +7,12 @@
       "bills": {
         "profit": 15000,
         "revenue": 35400
-      },
-      "uploaded_data": {
-        "profit": 290000,
-        "revenue": 725000
       }
     },
-    "profit_change": 308.7,
-    "revenue_change": 310.1,
-    "total_profit": 304500,
-    "total_revenue": 760400,
+    "profit_change": 100,
+    "revenue_change": 100,
+    "total_profit": 14500,
+    "total_revenue": 35400,
     "worker_payments": 500,
     "workers_change": 100
   }

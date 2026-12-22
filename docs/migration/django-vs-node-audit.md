@@ -102,23 +102,10 @@ This document establishes the line-by-line parity audit between the legacy Pytho
 
 ---
 
-## 6. Upload Module
+## 6. Profile & Contact Modules
 
 | Endpoint | Method | Django Source Path & Function | Node Source Path & Function | Parameters | Status Code | Response Shape Parity | Notes / Parity Decisions |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `/api/v1/upload/csv/` | POST | `upload/api_views.py:CsvUploadApiView.post` | `apps/api/src/modules/upload/upload.controller.ts:csvUpload` | Multipart file | 200 (400 on err) | `{ created, warnings }` | BOM stripping, CRLF/LF support, partial row import with warnings, negative numeric validation, 10k row cap. |
-| `/api/v1/upload/manual/` | POST | `upload/api_views.py:ManualUploadApiView.post` | `apps/api/src/modules/upload/upload.controller.ts:manualUpload` | Record body | 201 | BusinessData object | Manual record upload, triggers financial summary recalculation. |
-
----
-
-## 7. Insights, Profile & Contact Modules
-
-| Endpoint | Method | Django Source Path & Function | Node Source Path & Function | Parameters | Status Code | Response Shape Parity | Notes / Parity Decisions |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `/api/v1/insights/` | GET | `insights/api_views.py:InsightsListApiView.get` | `apps/api/src/modules/insights/insights.controller.ts:listInsights` | None | 200 | `[Insight, ...]` | Profit metrics, product breakdowns, customer segmentation. |
-| `/api/v1/insights/analyze/` | POST | `insights/api_views.py:InsightsAnalyzeApiView.post` | `apps/api/src/modules/insights/insights.controller.ts:analyze` | None | 200 | `{ count, insights }` | Generates insights by analyzing company sales data. |
-| `/api/v1/insights/:id/` | DELETE | `insights/api_views.py:InsightDetailApiView.delete` | `apps/api/src/modules/insights/insights.controller.ts:deleteInsight` | `params: { id }` | 204 | Empty | Deletes specified insight document. |
-| `/api/v1/insights/:id/export/` | GET | `insights/api_views.py:InsightExportApiView.get` | `apps/api/src/modules/insights/insights.controller.ts:exportInsight` | `params: { id }` | 200 | CSV attachment | Streams CSV export of insight metrics and data points. |
 | `/api/v1/profile/` | GET | `misc/api_views.py:ProfileApiView.get` | `apps/api/src/modules/profile/profile.controller.ts:getProfile` | None | 200 | Profile object | Returns user and company metadata. |
 | `/api/v1/profile/` | PUT | `misc/api_views.py:ProfileApiView.put` | `apps/api/src/modules/profile/profile.controller.ts:updateProfile` | Body / Multipart | 200 | Profile object | Updates company settings, branding logos, stamps, signatures via StorageService. |
 | `/api/v1/profile/settings/` | GET | `misc/api_views.py:WorkspaceSettingsApiView.get` | `apps/api/src/modules/profile/profile.controller.ts:getSettings` | None | 200 | Settings object | Returns workspace feature flags and user notification preferences. |
@@ -128,7 +115,7 @@ This document establishes the line-by-line parity audit between the legacy Pytho
 
 ---
 
-## 8. AI Assistant & WebSocket Gateway
+## 7. AI Assistant & WebSocket Gateway
 
 | Endpoint / Channel | Method / Protocol | Django Source Path & Function | Node Source Path & Function | Parameters | Status Code | Response Shape Parity | Notes / Parity Decisions |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -139,16 +126,16 @@ This document establishes the line-by-line parity audit between the legacy Pytho
 
 ---
 
-## 9. Performance & Query Optimization (N+1 Elimination)
+## 8. Performance & Query Optimization (N+1 Elimination)
 
-- **AI Worker Performance Analytics (`AiService.getInsightData`)**:
+- **AI Worker Performance Analytics (`AiService.getAnalyticsData`)**:
   - *Django*: Iterated over worker objects and performed separate queries.
   - *Node Initial*: Iterated over workers executing `findWorkerPayRecords` and `findWorkerMaterials` per worker ($2N + 1$ queries).
   - *Node Optimized*: Batches all active worker IDs into 2 parallel `$in` queries (`findBatchWorkerPayRecords`, `findBatchWorkerMaterials`), mapping in-memory in O(1) time. Total database roundtrips reduced from $2N + 1$ to exactly $3$ queries total.
 
 ---
 
-## 10. Time Zone Parity & Server UTC Execution Audit
+## 9. Time Zone Parity & Server UTC Execution Audit
 
 This section audits how dates, month boundaries, and aggregation groupings are calculated across the Django backend and the Node backend on a UTC server (such as Render Linux environments where `TZ=UTC`).
 

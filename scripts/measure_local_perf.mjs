@@ -213,15 +213,7 @@ async function run() {
   }
   results['inventory_list'] = stats(inventoryTimes);
 
-  // 8. Insights list (10x)
-  const insightsTimes = [];
-  for (let i = 0; i < 10; i++) {
-    const res = await timedFetch(`${BASE_URL}/api/v1/insights`, { headers: authHeader });
-    if (res.status === 200) insightsTimes.push(res.durationMs);
-  }
-  results['insights_list'] = stats(insightsTimes);
-
-  // 9. Bill PDF (10x)
+  // 8. Bill PDF (10x)
   const pdfTimes = [];
   for (let i = 0; i < 10; i++) {
     const res = await timedFetch(`${BASE_URL}/api/v1/bills/${billId}/pdf`, { headers: authHeader });

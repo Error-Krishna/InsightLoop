@@ -134,7 +134,7 @@ async function run() {
   const authHeader = { Authorization: `Bearer ${currentToken}` };
 
   // Setup seed data for the test company
-  console.log('\nSetting up test data (worker, inventory item, bill, insight)...');
+  console.log('\nSetting up test data (worker, inventory item, bill)...');
   const workerRes = await timedFetch(`${BASE_URL}/api/v1/workers`, {
     method: 'POST',
     headers: { ...authHeader, 'Content-Type': 'application/json' },
@@ -161,12 +161,6 @@ async function run() {
     }),
   });
   const billId = billRes.data?.id;
-
-  // Try creating/analyzing insight if available
-  await timedFetch(`${BASE_URL}/api/v1/insights/analyze`, {
-    method: 'POST',
-    headers: authHeader,
-  }).catch(() => null);
 
   console.log(`  Created seed entities: Worker=${workerId}, Inventory=${inventoryId}, Bill=${billId}`);
 
@@ -214,18 +208,7 @@ async function run() {
   results['inventory_list'] = stats(inventoryTimes);
   console.log(`  Inventory List: min=${results['inventory_list'].min}ms, median=${results['inventory_list'].median}ms, max=${results['inventory_list'].max}ms`);
 
-  // 8. Insights List (10 times)
-  console.log('\nMeasuring Insights List (10 times)...');
-  const insightsTimes = [];
-  for (let i = 0; i < 10; i++) {
-    const res = await timedFetch(`${BASE_URL}/api/v1/insights`, { headers: authHeader });
-    if (res.status === 200) insightsTimes.push(res.durationMs);
-    else console.error(`  Insights ${i + 1} failed: HTTP ${res.status}`);
-  }
-  results['insights_list'] = stats(insightsTimes);
-  console.log(`  Insights List: min=${results['insights_list'].min}ms, median=${results['insights_list'].median}ms, max=${results['insights_list'].max}ms`);
-
-  // 9. One Bill PDF (10 times)
+  // 8. One Bill PDF (10 times)
   if (billId) {
     console.log(`\nMeasuring Bill PDF Generation for Bill ${billId} (10 times)...`);
     const pdfTimes = [];
@@ -275,7 +258,6 @@ async function run() {
     `   GET /api/v1/bills              ${String(results['bills_list']?.min).padStart(8)}    ${String(results['bills_list']?.median).padStart(11)}    ${String(results['bills_list']?.max).padStart(8)}`,
     `   GET /api/v1/workers            ${String(results['workers_list']?.min).padStart(8)}    ${String(results['workers_list']?.median).padStart(11)}    ${String(results['workers_list']?.max).padStart(8)}`,
     `   GET /api/v1/inventory/finished ${String(results['inventory_list']?.min).padStart(8)}    ${String(results['inventory_list']?.median).padStart(11)}    ${String(results['inventory_list']?.max).padStart(8)}`,
-    `   GET /api/v1/insights           ${String(results['insights_list']?.min).padStart(8)}    ${String(results['insights_list']?.median).padStart(11)}    ${String(results['insights_list']?.max).padStart(8)}`,
     `   GET /api/v1/bills/:id/pdf      ${String(results['bill_pdf']?.min).padStart(8)}    ${String(results['bill_pdf']?.median).padStart(11)}    ${String(results['bill_pdf']?.max).padStart(8)}`,
     '   ------------------------------------------------------------------',
     '',
@@ -287,7 +269,6 @@ async function run() {
     `   bills              : [${results['bills_list']?.raw.join(', ')}]`,
     `   workers            : [${results['workers_list']?.raw.join(', ')}]`,
     `   inventory/finished : [${results['inventory_list']?.raw.join(', ')}]`,
-    `   insights           : [${results['insights_list']?.raw.join(', ')}]`,
     `   bills/:id/pdf      : [${results['bill_pdf']?.raw.join(', ')}]`,
     '',
     '4. PASSWORD HASHING ANALYSIS:',

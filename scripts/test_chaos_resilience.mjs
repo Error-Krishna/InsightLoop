@@ -117,7 +117,7 @@ async function run() {
   console.log("--- 4. Oversized Payload Attack ---");
   const largeString = "A".repeat(1024 * 1024 * 2); // 2 MB string
   try {
-    const largeRes = await fetch(`${NODE_BASE_URL}/api/v1/upload/manual/`, {
+    const largeRes = await fetch(`${NODE_BASE_URL}/api/v1/bills/kacha/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ data: largeString }),

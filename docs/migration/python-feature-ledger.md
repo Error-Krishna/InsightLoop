@@ -48,7 +48,7 @@
 | insightloop/dashboard/encoders.py | SUPERSEDED | apps/api/src/utils/timezone.ts | apps/api/test/timezone_format.test.ts#preserves exact naive ISO timestamps without trailing Z | None |
 | insightloop/dashboard/management/__init__.py | DEAD-CODE | N/A (Management) | Django management command package init | None |
 | insightloop/dashboard/management/commands/__init__.py | DEAD-CODE | N/A (Commands) | Django management command package init | None |
-| insightloop/dashboard/management/commands/process_uploaded_data.py | PORTED | apps/api/src/modules/upload/upload.service.ts | apps/api/test/upload_security.test.ts#successfully processes a well-formed sanitized CSV file | None |
+| insightloop/dashboard/management/commands/process_uploaded_data.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
 | insightloop/dashboard/migrations/__init__.py | DEAD-CODE | N/A (Migrations) | Native MongoDB document store requires no relational migrations | None |
 | insightloop/dashboard/models.py | PORTED | apps/api/src/modules/dashboard/dashboard.repository.ts | apps/api/test/dashboard_deep.test.ts#aggregates summary, rev-exp, profit-trends, workers, and top-workers | None |
 | insightloop/dashboard/queries.py | PORTED | apps/api/src/modules/dashboard/dashboard.repository.ts | apps/api/test/dashboard_deep.test.ts#aggregates summary, rev-exp, profit-trends, workers, and top-workers | None |
@@ -62,11 +62,11 @@
 | insightloop/insightloop/api_auth_urls.py | PORTED | apps/api/src/modules/auth/auth.routes.ts | apps/api/test/auth_deep.test.ts#handles Google login for new user and generates valid JWT tokens | None |
 | insightloop/insightloop/api_bills_urls.py | PORTED | apps/api/src/modules/bills/bills.routes.ts | apps/api/test/bills_exhaustive_branches.test.ts#exhausts all remaining branches in bills.service.ts | None |
 | insightloop/insightloop/api_dashboard_urls.py | PORTED | apps/api/src/modules/dashboard/dashboard.routes.ts | apps/api/test/dashboard_deep.test.ts#aggregates summary, rev-exp, profit-trends, workers, and top-workers | None |
-| insightloop/insightloop/api_insights_urls.py | PORTED | apps/api/src/modules/insights/insights.routes.ts | apps/api/test/insights_deep.test.ts#runs sales analysis with spike detection and product ranking | None |
+| insightloop/insightloop/api_insights_urls.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
 | insightloop/insightloop/api_inventory_urls.py | PORTED | apps/api/src/modules/inventory/inventory.routes.ts | apps/api/test/inventory.test.ts#manages finished, semi-finished, and raw inventory items with live stats | None |
 | insightloop/insightloop/api_profile_urls.py | PORTED | apps/api/src/modules/profile/profile.routes.ts | apps/api/test/profile.test.ts#fetches profile, updates profile attributes, and updates settings | None |
 | insightloop/insightloop/api_root_urls.py | PORTED | apps/api/src/app.ts | apps/api/test/smoke.test.ts#imports shared package and executes successfully | None |
-| insightloop/insightloop/api_upload_urls.py | PORTED | apps/api/src/modules/upload/upload.routes.ts | apps/api/test/upload_security.test.ts#successfully processes a well-formed sanitized CSV file | None |
+| insightloop/insightloop/api_upload_urls.py | DEAD-CODE | N/A (Removed) | Upload feature removed per user request | None |
 | insightloop/insightloop/api_urls.py | PORTED | apps/api/src/app.ts | apps/api/test/smoke.test.ts#imports shared package and executes successfully | None |
 | insightloop/insightloop/api_utils.py | PORTED | apps/api/src/middleware/auth.ts | apps/api/test/auth_deep.test.ts#handles duplicate registration rejection | None |
 | insightloop/insightloop/api_workers_urls.py | PORTED | apps/api/src/modules/workers/workers.routes.ts | apps/api/test/workers_deep.test.ts#creates payments, records partial payments, and marks fully paid | None |
@@ -79,19 +79,19 @@
 | insightloop/insightloop/tests.py | SUPERSEDED | apps/api/test/smoke.test.ts | Vitest suite in apps/api/test/smoke.test.ts | None |
 | insightloop/insightloop/urls.py | PORTED | apps/api/src/app.ts | apps/api/test/smoke.test.ts#imports shared package and executes successfully | None |
 | insightloop/insightloop/wsgi.py | SUPERSEDED | apps/api/src/server.ts | Express HTTP listener in apps/api/src/server.ts | None |
-| insightloop/insights/__init__.py | PORTED | apps/api/src/modules/insights/insights.routes.ts | apps/api/test/insights_deep.test.ts#runs sales analysis with spike detection and product ranking | None |
+| insightloop/insights/__init__.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
 | insightloop/insights/admin.py | DEAD-CODE | N/A (Admin) | Django admin unused in MERN single-page architecture | None |
-| insightloop/insights/api_urls.py | PORTED | apps/api/src/modules/insights/insights.routes.ts | apps/api/test/insights_deep.test.ts#runs sales analysis with spike detection and product ranking | None |
-| insightloop/insights/api_views.py | PORTED | apps/api/src/modules/insights/insights.controller.ts | apps/api/test/insights_deep.test.ts#runs sales analysis with spike detection and product ranking | None |
-| insightloop/insights/apps.py | SUPERSEDED | apps/api/src/app.ts | Express application mounting in apps/api/src/app.ts | None |
+| insightloop/insights/api_urls.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
+| insightloop/insights/api_views.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
+| insightloop/insights/apps.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
 | insightloop/insights/management/__init__.py | DEAD-CODE | N/A (Management) | Django management command package init | None |
 | insightloop/insights/management/commands/__init__.py | DEAD-CODE | N/A (Commands) | Django management command package init | None |
 | insightloop/insights/migrations/__init__.py | DEAD-CODE | N/A (Migrations) | Native MongoDB document store requires no relational migrations | None |
-| insightloop/insights/models.py | PORTED | apps/api/src/modules/insights/insights.repository.ts | apps/api/test/insights_deep.test.ts#runs sales analysis with spike detection and product ranking | None |
-| insightloop/insights/tests.py | SUPERSEDED | apps/api/test/insights_deep.test.ts | Automated test suite in apps/api/test/insights_deep.test.ts | None |
-| insightloop/insights/urls.py | PORTED | apps/api/src/modules/insights/insights.routes.ts | apps/api/test/insights_deep.test.ts#handles empty business data gracefully in analyze | None |
-| insightloop/insights/utils.py | PORTED | apps/api/src/modules/insights/insights.service.ts | apps/api/test/insights_deep.test.ts#runs sales analysis with spike detection and product ranking | None |
-| insightloop/insights/views.py | PORTED | apps/api/src/modules/insights/insights.controller.ts | apps/api/test/insights_deep.test.ts#runs sales analysis with spike detection and product ranking | None |
+| insightloop/insights/models.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
+| insightloop/insights/tests.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
+| insightloop/insights/urls.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
+| insightloop/insights/utils.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
+| insightloop/insights/views.py | DEAD-CODE | N/A (Removed) | Insights feature removed per user request | None |
 | insightloop/inventory/__init__.py | PORTED | apps/api/src/modules/inventory/inventory.routes.ts | apps/api/test/inventory.test.ts#manages finished, semi-finished, and raw inventory items with live stats | None |
 | insightloop/inventory/apps.py | SUPERSEDED | apps/api/src/app.ts | Express application mounting in apps/api/src/app.ts | None |
 | insightloop/inventory/models.py | PORTED | apps/api/src/modules/inventory/inventory.repository.ts | apps/api/test/inventory.test.ts#manages finished, semi-finished, and raw inventory items with live stats | None |
@@ -127,18 +127,18 @@
 | insightloop/misc/urls.py | PORTED | apps/api/src/modules/profile/profile.routes.ts | apps/api/test/profile.test.ts#fetches profile, updates profile attributes, and updates settings | None |
 | insightloop/misc/views.py | NEEDS-TRAFFIC-EVIDENCE | apps/web/src/features/profile/ProfilePage.tsx | Server-rendered HTML profile page replaced by React SPA; monitored via shadow route headers logged at warn level | None |
 | insightloop/seed_data.py | SUPERSEDED | scripts/seed_test_db.py | Replaced by deterministic Python/Node test database seeders | None |
-| insightloop/upload/__init__.py | PORTED | apps/api/src/modules/upload/upload.routes.ts | apps/api/test/upload_security.test.ts#successfully processes a well-formed sanitized CSV file | None |
+| insightloop/upload/__init__.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
 | insightloop/upload/admin.py | DEAD-CODE | N/A (Admin) | Django admin unused in MERN single-page architecture | None |
-| insightloop/upload/api_urls.py | PORTED | apps/api/src/modules/upload/upload.routes.ts | apps/api/test/upload_security.test.ts#successfully processes a well-formed sanitized CSV file | None |
-| insightloop/upload/api_views.py | PORTED | apps/api/src/modules/upload/upload.controller.ts | apps/api/test/upload_security.test.ts#detects and blocks CSV formula injection payloads starting with =, +, -, and @ | None |
-| insightloop/upload/apps.py | SUPERSEDED | apps/api/src/app.ts | Express application mounting in apps/api/src/app.ts | None |
-| insightloop/upload/forms.py | SUPERSEDED | apps/api/src/modules/upload/upload.routes.ts | Replaced by Express Multer multipart processing | None |
+| insightloop/upload/api_urls.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
+| insightloop/upload/api_views.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
+| insightloop/upload/apps.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
+| insightloop/upload/forms.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
 | insightloop/upload/migrations/__init__.py | DEAD-CODE | N/A (Migrations) | Native MongoDB document store requires no relational migrations | None |
-| insightloop/upload/models.py | PORTED | apps/api/src/modules/upload/upload.repository.ts | apps/api/test/upload_security.test.ts#successfully processes a well-formed sanitized CSV file | None |
-| insightloop/upload/tests.py | SUPERSEDED | apps/api/test/upload_security.test.ts | Automated test suite in apps/api/test/upload_security.test.ts | None |
-| insightloop/upload/urls.py | PORTED | apps/api/src/modules/upload/upload.routes.ts | apps/api/test/b7_upload_rules.test.ts#(a) strips UTF-8 BOM (utf-8-sig) transparently and imports records | None |
-| insightloop/upload/utils.py | PORTED | apps/api/src/modules/upload/upload.service.ts | apps/api/test/upload_security.test.ts#successfully processes a well-formed sanitized CSV file | None |
-| insightloop/upload/views.py | NEEDS-TRAFFIC-EVIDENCE | apps/web/src/features/upload/UploadPage.tsx | Server-rendered HTML upload page replaced by React SPA; monitored via shadow route headers logged at warn level | None |
+| insightloop/upload/models.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
+| insightloop/upload/tests.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
+| insightloop/upload/urls.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
+| insightloop/upload/utils.py | DEAD-CODE | N/A (Removed) | Upload & CSV ingestion feature removed per user request | None |
+| insightloop/upload/views.py | DEAD-CODE | N/A (Removed) | Upload UI page & shadow views removed per user request | None |
 | insightloop/worker/__init__.py | PORTED | apps/api/src/modules/workers/workers.routes.ts | apps/api/test/workers_deep.test.ts#creates payments, records partial payments, and marks fully paid | None |
 | insightloop/worker/admin.py | DEAD-CODE | N/A (Admin) | Django admin unused in MERN single-page architecture | None |
 | insightloop/worker/api_urls.py | PORTED | apps/api/src/modules/workers/workers.routes.ts | apps/api/test/workers_deep.test.ts#creates payments, records partial payments, and marks fully paid | None |
@@ -163,11 +163,11 @@
 | insightloop/templates/landing/login-signup.html | SUPERSEDED | apps/web/src/features/auth/LoginPage.tsx | Replaced by React authentication pages (LoginPage and SignupPage) | None |
 | insightloop/templates/landing/social_signup_company.html | SUPERSEDED | apps/web/src/features/auth/SignupPage.tsx | Replaced by React tenant onboarding workflow | None |
 | insightloop/templates/dashboard/Dashboard.html | SUPERSEDED | apps/web/src/features/dashboard/DashboardPage.tsx | Replaced by React single-page dashboard component | None |
-| insightloop/templates/insights/InsightDetails.html | SUPERSEDED | apps/web/src/features/insights/InsightsPage.tsx | Replaced by React insights and anomaly detection view | None |
+| insightloop/templates/insights/InsightDetails.html | DEAD-CODE | N/A (Removed) | Insights UI view removed per user request | None |
 | insightloop/templates/misc/Billing.html | SUPERSEDED | apps/web/src/features/bills/BillManager.tsx | Replaced by React billing and invoice management component | None |
 | insightloop/templates/misc/Profile.html | SUPERSEDED | apps/web/src/features/profile/ProfilePage.tsx | Replaced by React profile settings management component | None |
 | insightloop/templates/misc/Setting.html | SUPERSEDED | apps/web/src/features/settings/SettingsPage.tsx | Replaced by React workspace settings component | None |
-| insightloop/templates/upload/DataUpload.html | SUPERSEDED | apps/web/src/features/upload/UploadPage.tsx | Replaced by React data upload and CSV ingestion component | None |
+| insightloop/templates/upload/DataUpload.html | DEAD-CODE | N/A (Removed) | Upload UI page removed per user request | None |
 | insightloop/templates/workers/Worker.html | SUPERSEDED | apps/web/src/features/workers/WorkersPage.tsx | Replaced by React worker management and payment logging component | None |
 | insightloop/templates/workers/MaterialDistribution.html | SUPERSEDED | apps/web/src/features/workers/WorkersPage.tsx | Replaced by React worker material distribution subcomponent | None |
 | insightloop/templates/AIExport/Export&AI.html | SUPERSEDED | apps/web/src/features/ai/ChatPage.tsx | Replaced by React AI assistant interactive chat component | None |
@@ -175,7 +175,7 @@
 | insightloop/static/images/DashboardPreview.png | SUPERSEDED | apps/web/src/features/landing/LandingPage.tsx | Landing page product preview graphic | None |
 | insightloop/static/assets/default-avatar.png | SUPERSEDED | apps/web/src/features/profile/ProfilePage.tsx | Default user avatar asset in React frontend | None |
 | insightloop/static/assets/default-avatar.svg | SUPERSEDED | apps/web/src/features/profile/ProfilePage.tsx | Vector user avatar asset in React frontend | None |
-| insightloop/upload/static/upload/sample_business_data.csv | SUPERSEDED | apps/web/src/features/upload/UploadPage.tsx | Sample CSV template for user ingestion preview | None |
+| insightloop/upload/static/upload/sample_business_data.csv | DEAD-CODE | N/A (Removed) | Sample CSV ingestion template removed with upload feature | None |
 | requirements.txt | SUPERSEDED | package.json | Replaced by Node npm/pnpm workspace dependencies (express, mongodb, ioredis, pdfkit, ws, zod) | None |
 | requirements-lock.txt | SUPERSEDED | pnpm-lock.yaml | Replaced by pnpm deterministic lockfile | None |
 | docker-compose.yml | SUPERSEDED | docker-compose.yml | Root multi-service orchestrator for MongoDB, Redis, API, and Web | None |

@@ -41,7 +41,7 @@ describe('Schema Freeze & Parity Audit (Python-Free Safety Net 1)', () => {
 
   it('verifies django-model-schema.json has valid frozen checksum', () => {
     expect(schema).toBeDefined();
-    expect(Object.keys(schema).length).toBeGreaterThanOrEqual(10);
+    expect(Object.keys(schema).length).toBeGreaterThanOrEqual(9);
   });
 
   function getBsonType(val: unknown): string {
@@ -124,20 +124,6 @@ describe('Schema Freeze & Parity Audit (Python-Free Safety Net 1)', () => {
         date: new Date(),
         paid: true,
       },
-      business_data: {
-        company_id: compId,
-        date: new Date(),
-        product: 'Sample Parity Product',
-        quantity: 5,
-        production_cost: 10.0,
-        selling_price: 20.0,
-      },
-      insights: {
-        company_id: compId,
-        title: 'Sample Parity Insight',
-        description: 'Sample description for parity validation',
-        created_at: new Date(),
-      },
     };
 
     if (defaults[coll]) {
@@ -153,8 +139,6 @@ describe('Schema Freeze & Parity Audit (Python-Free Safety Net 1)', () => {
     'workers',
     'material_assignments',
     'pay_records',
-    'business_data',
-    'insights',
   ];
 
   for (const collName of collectionsToVerify) {

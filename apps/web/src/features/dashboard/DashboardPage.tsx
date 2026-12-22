@@ -263,7 +263,7 @@ export default function DashboardPage() {
             </div>
           </div>
           {revenueSeries.length === 0 ? (
-            <EmptyState message="No revenue data yet. Upload sales data to see charts." />
+            <EmptyState message="No revenue data yet. Confirm bills to see charts." />
           ) : (
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">

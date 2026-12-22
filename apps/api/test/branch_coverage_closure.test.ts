@@ -68,7 +68,6 @@ describe('Branch Coverage Final Closure Suite', () => {
       await db.collection('workers').deleteMany({ company_id: companyId });
       await db.collection('material_assignments').deleteMany({ company_id: companyId });
       await db.collection('pay_records').deleteMany({ company_id: companyId });
-      await db.collection('business_data').deleteMany({ company_id: companyId });
     }
   });
 
@@ -404,13 +403,16 @@ describe('Branch Coverage Final Closure Suite', () => {
       expect(topWorkers).toBeDefined();
 
       // 2. Export format with formatDate string slicing and unknown export
-      await db.collection('business_data').insertOne({
+      await db.collection('bills').insertOne({
         company_id: companyId,
-        date: '2026-05-15', // string date with length >= 10
-        product: 'Date String Item',
-        quantity: 2,
-        production_cost: 10,
-        selling_price: 20,
+        bill_type: 'kacha',
+        invoice_number: 'INV-BCC-1',
+        profit_confirmed: true,
+        profit_confirmed_amount: 20,
+        profit_confirmed_at: '2026-05-15', // string date with length >= 10
+        products: [{ name: 'Date String Item', quantity: 2, rate: 20 }],
+        grand_total: 40,
+        created_at: new Date(),
       });
       const exportTrends = await DashboardService.generateExportFile(scope, 'business_trends');
       expect(exportTrends).toContain('business_trends');

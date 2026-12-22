@@ -47,8 +47,6 @@ export function getEnvSchema(isProduction: boolean) {
     CORS_ORIGIN: isProduction
       ? z.string({ message: 'CORS_ORIGIN is required in production.' }).min(1, 'CORS_ORIGIN is required in production.')
       : z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
-    UPLOAD_DIR: z.string().default('./uploads'),
-    MAX_FILE_SIZE_MB: z.coerce.number().default(10),
     WHATSAPP_ENABLED: envBoolSchema(false),
     WHATSAPP_PROVIDER: z.enum(['meta', 'openwa']).default('meta'),
     REHASH_PASSWORDS_ON_LOGIN: envBoolSchema(false),

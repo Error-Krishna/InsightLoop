@@ -10,7 +10,6 @@ import KachaBillPage from "../src/features/bills/KachaBillPage";
 import PakkaBillPage from "../src/features/bills/PakkaBillPage";
 import WorkersPage from "../src/features/workers/WorkersPage";
 import InventoryItemsPage from "../src/features/inventory/InventoryItemsPage";
-import UploadPage from "../src/features/upload/UploadPage";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -28,8 +27,7 @@ const mswServer = setupServer(
   http.get("*/dashboard/summary*", () => HttpResponse.json({ total_revenue: 500000 })),
   http.get("*/bills*", () => HttpResponse.json([])),
   http.get("*/workers*", () => HttpResponse.json([])),
-  http.get("*/inventory/*", () => HttpResponse.json([])),
-  http.post("*/upload/*", () => HttpResponse.json({ success: true }))
+  http.get("*/inventory/*", () => HttpResponse.json([]))
 );
 
 describe("D2: Key Feature Pages RTL & MSW Integration Suite", () => {
@@ -180,12 +178,6 @@ describe("D2: Key Feature Pages RTL & MSW Integration Suite", () => {
         const err: any = new Error("Request failed with status code 500");
         err.response = { status: 500, data: { detail: "Server error occurred" } };
         throw err;
-      }
-      if (url.includes("/upload/csv")) {
-        return { data: { success: true, created: 25 } };
-      }
-      if (url.includes("/upload/manual")) {
-        return { data: { success: true, id: "rec-1" } };
       }
       if (url.includes("/bills")) {
         return {
@@ -344,47 +336,6 @@ describe("D2: Key Feature Pages RTL & MSW Integration Suite", () => {
 
       await waitFor(() => {
         expect(screen.getByText("No inventory items match the current filters.")).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe("UploadPage", () => {
-    it("renders CSV and manual entry form, and submits manual record", async () => {
-      render(<UploadPage />);
-
-      expect(screen.getByText("CSV Upload")).toBeInTheDocument();
-      expect(screen.getByText("Manual Entry")).toBeInTheDocument();
-
-      // User action: fill manual record and submit
-      const productInput = screen.getByRole("textbox", { name: /product/i });
-      fireEvent.change(productInput, { target: { value: "Banarasi Dupatta" } });
-      expect(productInput).toHaveValue("Banarasi Dupatta");
-
-      const form = productInput.closest("form")!;
-      fireEvent.submit(form);
-
-      await waitFor(() => {
-        expect(postSpy).toHaveBeenCalled();
-        expect(toast.success).toHaveBeenCalledWith("Manual record saved");
-      });
-    });
-
-    it("handles CSV upload error on 500 server response", async () => {
-      serverError = true;
-      render(<UploadPage />);
-
-      const file = new File(["test,header\n1,2"], "test.csv", { type: "text/csv" });
-      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
-
-      if (fileInput) {
-        fireEvent.change(fileInput, { target: { files: [file] } });
-      }
-
-      const uploadBtn = screen.getByRole("button", { name: "Upload CSV" });
-      fireEvent.click(uploadBtn);
-
-      await waitFor(() => {
-        expect(toast.error).toHaveBeenCalled();
       });
     });
   });

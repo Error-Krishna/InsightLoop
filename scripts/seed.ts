@@ -47,12 +47,9 @@ export async function seed(targetUri = uri, targetDbName = dbName) {
     'material_assignments',
     'pay_records',
     'workers',
-    'business_data',
     'bills',
     'inventory_items',
     'warehouses',
-    'insights',
-    'financial_summaries',
     'contact_messages',
     'contact_message',
     'user',
@@ -361,37 +358,6 @@ export async function seed(targetUri = uri, targetDbName = dbName) {
     profit_confirmed_at: daysAgo(1),
     created_at: daysAgo(1),
     updated_at: daysAgo(1),
-  });
-
-  // 9. BusinessData (Historical Sales) for Company A
-  const bizDocs = [];
-  for (let i = 1; i < 30; i++) {
-    bizDocs.push({
-      company_id: compAUuid,
-      date: daysAgo(i * 2),
-      product: 'Finished Desk',
-      category: 'Furniture',
-      quantity: 5,
-      production_cost: 3000.0,
-      selling_price: 5000.0,
-      region: 'North',
-      customer_type: 'Wholesale',
-    });
-  }
-  await db.collection('business_data').insertMany(bizDocs);
-
-  // 10. Insight for Company A
-  const insightOid = new ObjectId('670d8a000000000000000060');
-  await db.collection('insights').insertOne({
-    _id: insightOid,
-    company_id: compAUuid,
-    title: 'Sales Spike Detected',
-    description: 'High volume sales in North region',
-    labels: ['09/01', '09/02', '09/03'],
-    data_points: [10000.0, 25000.0, 30000.0],
-    note: 'Q3 review',
-    created_at: daysAgo(5),
-    expires_at: daysFuture(25),
   });
 
   console.log('[SEED-TS] Test database seeded successfully with deterministic fixtures.');

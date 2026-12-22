@@ -132,7 +132,7 @@ The script will verify:
 - CORS preflight headers
 - Auth flow (signup throwaway user, login, token refresh)
 - Resource operations (create worker, inventory item, bill + payment, verify `%PDF` binary header, verify dashboard overview)
-- CSV upload & WebSocket connection (`/ws/dashboard/`)
+- Bill profit confirmation & WebSocket connection (`/ws/dashboard/`)
 - Contact form submission (`POST /contact`)
 - Automatic teardown of all test data created
 

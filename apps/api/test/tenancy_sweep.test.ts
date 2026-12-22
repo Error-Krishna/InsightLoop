@@ -155,7 +155,6 @@ describe('Multi-Tenant Data Isolation Sweep Suite', () => {
       '/api/v1/dashboard/summary/',
       '/api/v1/dashboard/overview/',
       '/api/v1/dashboard/workers/',
-      '/api/v1/insights/',
     ];
 
     for (const path of listEndpoints) {

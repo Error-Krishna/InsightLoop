@@ -31,9 +31,7 @@ InsightLoop strictly validates environment variables using Zod (`apps/api/src/co
 | `METRICS_TOKEN` | **YES** | None in prod | Secret Bearer token required to access `/health/detailed` and `/metrics`. |
 | `AUTH_RATE_LIMIT_WINDOW_MS` | No | `900000` | Rate limiter window in ms (15 minutes). |
 | `AUTH_RATE_LIMIT_MAX_ATTEMPTS` | No | `10` | Maximum login attempts per IP within rate window. |
-| `STORAGE_DRIVER` | No | `gridfs` | File storage provider: `gridfs` (default), `s3`, or `local`. |
-| `UPLOAD_DIR` | No | `./uploads` | Local directory used if `STORAGE_DRIVER=local`. |
-| `MAX_FILE_SIZE_MB` | No | `10` | Upload file size limit in megabytes. |
+| `STORAGE_DRIVER` | No | `gridfs` | File storage provider: `gridfs` (default) or `s3`. |
 | `S3_BUCKET_NAME` | Optional | `""` | AWS S3 bucket name if using S3 storage. |
 | `AWS_REGION` | Optional | `ap-south-1` | AWS Region for S3 storage. |
 | `AWS_ACCESS_KEY_ID` | Optional | `""` | AWS Access Key ID. |

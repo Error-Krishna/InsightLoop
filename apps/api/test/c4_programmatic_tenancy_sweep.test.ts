@@ -49,7 +49,6 @@ describe('C4: Programmatic Express Route Table Tenancy Sweep', () => {
   let assignmentAId: ObjectId;
   let paymentAId: ObjectId;
   let billAId: ObjectId;
-  let insightAId: ObjectId;
 
   beforeAll(async () => {
     await setupTestDb();
@@ -161,17 +160,6 @@ describe('C4: Programmatic Express Route Table Tenancy Sweep', () => {
       shipment_confirmed: false,
       created_at: new Date(),
     });
-
-    // Seed Tenant A Insight
-    insightAId = new ObjectId();
-    await getCollection('insights').insertOne({
-      _id: insightAId,
-      company_id: tenantA.companyId,
-      title: 'A Performance Insight',
-      type: 'worker_performance',
-      data: { score: 95 },
-      created_at: new Date(),
-    });
   });
 
   it('discovers all registered routes from Express app and verifies 100% coverage by tenancy probes', () => {
@@ -240,10 +228,6 @@ describe('C4: Programmatic Express Route Table Tenancy Sweep', () => {
       { method: 'POST', url: `/api/v1/bills/${billAId.toString()}/ready-to-deliver`, body: { items: ['item-1'] }, expectedStatus: 404 },
       { method: 'POST', url: `/api/v1/bills/${billAId.toString()}/confirm-shipment`, expectedStatus: 404 },
       { method: 'GET', url: `/api/v1/bills/${billAId.toString()}/assignments`, expectedStatus: 404 },
-
-      // Insights
-      { method: 'GET', url: `/api/v1/insights/${insightAId.toString()}/export`, expectedStatus: 404 },
-      { method: 'DELETE', url: `/api/v1/insights/${insightAId.toString()}`, expectedStatus: 404 },
     ];
 
     for (const probe of idProbes) {
@@ -280,7 +264,6 @@ describe('C4: Programmatic Express Route Table Tenancy Sweep', () => {
       '/api/v1/dashboard/profit-trends',
       '/api/v1/dashboard/workers',
       '/api/v1/dashboard/top-workers',
-      '/api/v1/insights',
     ];
 
     for (const endpoint of listEndpoints) {

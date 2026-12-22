@@ -1096,7 +1096,7 @@ describe('M2-M7 High-Density Branch Coverage Suite', () => {
     const scope = { companyId };
     const { BusinessActionExecutor } = await import('../src/modules/approvals/businessActionExecutor.service.js');
     const { WhatsAppRepository } = await import('../src/modules/whatsapp/whatsapp.repository.js');
-    const { StorageService } = await import('../src/modules/upload/storage.service.js');
+    const { StorageService } = await import('../src/modules/storage/storage.service.js');
 
     // Minimal bill (no invoice_number, no buyer.name) + legacy shareWhatsApp with empty raw response + failed getBillWhatsAppMessages
     const minBillId = new ObjectId();

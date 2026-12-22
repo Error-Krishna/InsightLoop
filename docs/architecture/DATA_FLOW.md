@@ -124,16 +124,3 @@ sequenceDiagram
     API-->>Client: 200 OK { detail: "Bill shared via WhatsApp successfully." }
     Customer->>Customer: Receives invoice PDF on WhatsApp
 ```
-
----
-
-## 4. Historical Sales Ingestion & Financial Summary Aggregation
-
-```mermaid
-flowchart LR
-    File["CSV Upload<br/>(10MB buffer, BOM removed)"] --> Parser["csv-parse/sync<br/>(Header whitelist check)"]
-    Parser --> Insert["Insert into business_data<br/>(Tenant scoped)"]
-    Insert --> Rollup["generateFinancialSummaries()<br/>(MongoDB aggregation by Year & Month)"]
-    Rollup --> Summary["Overwrite financial_summaries<br/>(total_revenue, total_profit, expenses)"]
-    Summary --> Dash["Dashboard & Analytics Feed<br/>(Instant historical KPIs)"]
-```

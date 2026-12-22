@@ -62,7 +62,7 @@ const plans = [
   {
     name: "Free",
     price: "₹0",
-    description: "Core analytics and basic uploads for smaller teams.",
+    description: "Core analytics and basic billing for smaller teams.",
     features: ["Up to 100 orders/mo", "Basic analytics dashboard", "Single warehouse location", "Community support"],
     isPopular: false,
   },
@@ -123,7 +123,7 @@ export default function LandingPage() {
                 The Analytics & Operations Platform for Modern Businesses
               </h1>
               <p className="mt-6 max-w-xl text-base sm:text-lg text-slate-600 leading-relaxed">
-                Real-time insights, smart billing, inventory control - all in one place.
+                Real-time analytics, smart billing, inventory control - all in one place.
               </p>
               <div className="mt-8 flex flex-wrap items-center gap-4">
                 <Link

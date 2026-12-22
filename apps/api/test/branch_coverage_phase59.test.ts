@@ -58,9 +58,6 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
       await db.collection('workers').deleteMany({ company_id: companyId });
       await db.collection('material_assignments').deleteMany({ company_id: companyId });
       await db.collection('pay_records').deleteMany({ company_id: companyId });
-      await db.collection('business_data').deleteMany({ company_id: companyId });
-      await db.collection('financial_summaries').deleteMany({ company_id: companyId });
-      await db.collection('business_insights').deleteMany({ company_id: companyId });
     }
   });
 
@@ -126,15 +123,17 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
   // ==========================================
   describe('DashboardService Export & Analytics Branches', () => {
     it('covers generateExportFile for complete_analytics, worker_management, salary_payments, and business_trends', async () => {
-      // Seed business data with quotes and commas to exercise toCsvCell escaping
-      await db.collection('business_data').insertOne({
+      // Seed confirmed bill with quotes and commas in product name to exercise toCsvCell escaping
+      await db.collection('bills').insertOne({
         company_id: companyId,
-        date: new Date('2026-05-10T12:00:00Z'),
-        product: 'Widget "Deluxe", Super',
-        category: 'Electronics, Household',
-        quantity: 5,
-        production_cost: 20,
-        selling_price: 50,
+        bill_type: 'pakka',
+        invoice_number: 'INV-P59-CSV-1',
+        profit_confirmed: true,
+        profit_confirmed_amount: 150,
+        profit_confirmed_at: new Date('2026-05-10T12:00:00Z'),
+        products: [{ name: 'Widget "Deluxe", Super', quantity: 5, rate: 50 }],
+        grand_total: 250,
+        created_at: new Date('2026-05-10T12:00:00Z'),
       });
 
       // Seed worker with assignments and pay records
@@ -175,23 +174,6 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
         units_produced: 2,
         rate_per_unit: 50,
         paid: false,
-      });
-
-      // Seed financial summaries and insights for complete_analytics
-      await db.collection('financial_summaries').insertOne({
-        company_id: companyId,
-        timestamp: new Date('2026-05-01'),
-        total_revenue: 15000,
-        total_profit: 4500,
-        worker_payments: 2000,
-        active_workers: 4,
-      });
-
-      await db.collection('business_insights').insertOne({
-        company_id: companyId,
-        title: 'High Material Cost Alert',
-        description: 'A'.repeat(120), // > 100 chars to test slice(0, 100) + "..."
-        created_at: new Date('2026-05-02'),
       });
 
       const exportBiz = await DashboardService.generateExportFile(scope, 'business_trends');
@@ -698,28 +680,29 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
     });
 
     it('covers DashboardService profit intervals and worker payments polymorphic worker fields', async () => {
-      // 1. Profit trends with daily, weekly, and multi-year data
-      await db.collection('business_data').insertOne({
-        company_id: companyId,
-        date: new Date('2025-01-15T10:00:00Z'),
-        product: 'Old Year Product',
-        category: 'Cat',
-        quantity: 2,
-        production_cost: 10,
-        selling_price: 20,
-        total_profit: 20,
-      });
-
-      await db.collection('business_data').insertOne({
-        company_id: companyId,
-        date: new Date('2026-06-15T10:00:00Z'),
-        product: 'New Year Product',
-        category: 'Cat',
-        quantity: 4,
-        production_cost: 10,
-        selling_price: 30,
-        total_profit: 80,
-      });
+      // 1. Profit trends with daily, weekly, and multi-year data from confirmed bills
+      await db.collection('bills').insertMany([
+        {
+          company_id: companyId,
+          bill_type: 'kacha',
+          invoice_number: 'INV-P59-TREND-1',
+          profit_confirmed: true,
+          profit_confirmed_amount: 20,
+          profit_confirmed_at: new Date(Date.now() - 400 * 86400 * 1000),
+          grand_total: 40,
+          created_at: new Date(Date.now() - 400 * 86400 * 1000),
+        },
+        {
+          company_id: companyId,
+          bill_type: 'kacha',
+          invoice_number: 'INV-P59-TREND-2',
+          profit_confirmed: true,
+          profit_confirmed_amount: 80,
+          profit_confirmed_at: new Date(),
+          grand_total: 120,
+          created_at: new Date(),
+        },
+      ]);
 
       const dailyTrends = await DashboardService.getProfitTrends(scope, 24, 'daily');
       expect(dailyTrends.labels).toBeDefined();
@@ -777,15 +760,17 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
       const edgeScope: TenantScope = { companyId: edgeCompanyId, company_id: edgeCompanyId };
 
       try {
-        // Business data with 0s and nulls
-        await db.collection('business_data').insertOne({
+        // Confirmed bill with 0s and null product name
+        await db.collection('bills').insertOne({
           company_id: edgeCompanyId,
-          date: new Date('2026-07-01'),
-          product: null,
-          category: null,
-          quantity: 0,
-          production_cost: 0,
-          selling_price: 0,
+          bill_type: 'kacha',
+          invoice_number: 'INV-P59-EDGE-1',
+          profit_confirmed: true,
+          profit_confirmed_amount: 0,
+          profit_confirmed_at: new Date('2026-07-01'),
+          products: [{ name: null, quantity: 0, rate: 0 }],
+          grand_total: 0,
+          created_at: new Date('2026-07-01'),
         });
 
         // Worker with nulls and inactive
@@ -826,24 +811,6 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
           date: null,
         });
 
-        // Financial summary with 0s
-        await db.collection('financial_summaries').insertOne({
-          company_id: edgeCompanyId,
-          timestamp: new Date('2026-07-01'),
-          total_revenue: 0,
-          total_profit: 0,
-          worker_payments: 0,
-          active_workers: 0,
-        });
-
-        // Insight with null description
-        await db.collection('business_insights').insertOne({
-          company_id: edgeCompanyId,
-          title: null,
-          description: null,
-          created_at: new Date('2026-07-01'),
-        });
-
         await DashboardService.generateExportFile(edgeScope, 'business_trends');
         await DashboardService.generateExportFile(edgeScope, 'worker_management');
         await DashboardService.generateExportFile(edgeScope, 'salary_payments');
@@ -853,12 +820,10 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
         const top = await DashboardService.getTopWorkers(edgeScope);
         expect(Array.isArray(top)).toBe(true);
       } finally {
-        await db.collection('business_data').deleteMany({ company_id: edgeCompanyId });
+        await db.collection('bills').deleteMany({ company_id: edgeCompanyId });
         await db.collection('workers').deleteMany({ company_id: edgeCompanyId });
         await db.collection('material_assignments').deleteMany({ company_id: edgeCompanyId });
         await db.collection('pay_records').deleteMany({ company_id: edgeCompanyId });
-        await db.collection('financial_summaries').deleteMany({ company_id: edgeCompanyId });
-        await db.collection('business_insights').deleteMany({ company_id: edgeCompanyId });
       }
     });
 

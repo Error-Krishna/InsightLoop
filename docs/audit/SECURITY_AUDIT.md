@@ -59,7 +59,7 @@ Google Sign-In is processed through a strict server-side validation flow (`apps/
 Multi-tenancy in InsightLoop is enforced programmatically at the repository tier using a shared-database, shared-collection model with strict tenant partitioning:
 - **Tenant Scope Interface**: All database repositories require `scope: TenantScope` containing `{ companyId: string }`.
 - **Query Predicates**: Every query includes `{ company_id: scope.companyId }` as a non-optional filter.
-- **Index Enforcement**: Compound indexes lead with `company_id: 1` on every business collection (`bills`, `workers`, `inventory_items`, `warehouses`, `material_assignments`, `stock_movements`, `pay_records`, `insights`, `business_data`).
+- **Index Enforcement**: Compound indexes lead with `company_id: 1` on every business collection (`bills`, `workers`, `inventory_items`, `warehouses`, `material_assignments`, `stock_movements`, `pay_records`).
 
 ### 3.2 Automated Tenancy Sweep Verification
 The tenancy security sweep (`scripts/test_tenancy_security.mjs` and `apps/api/test/tenancy_sweep.test.ts`) executes cross-tenant attack probes where Tenant B attempts to read, mutate, convert, or delete resources owned by Tenant A:
@@ -95,12 +95,12 @@ All API payloads are parsed against strongly typed Zod schemas (`packages/shared
 - **Helmet**: Express mounts `helmet()` configured with `crossOriginResourcePolicy: false` to allow streaming of PDF previews.
 - **CORS Whitelist**: Evaluated dynamically using an origin callback function. Matches `CORS_ORIGIN` (comma-separated list) and `FRONTEND_ORIGIN`. Unrecognized origins are cleanly rejected. Credentials (`credentials: true`) are permitted only for whitelisted origins.
 
-### 4.3 Upload & File Storage Security
-File ingestion in `/api/v1/upload/csv` and `/api/v1/profile` enforces:
-1. **File Size Capping**: Multer memory storage capped at 10MB (`MAX_FILE_SIZE_MB = 10`).
-2. **Path Traversal Guard**: Filenames containing `..`, `/`, `\`, or null bytes `\0` are rejected immediately with HTTP 400.
-3. **MIME Verification**: Enforces `.csv` extension for data ingestion and image MIME types (`image/png`, `image/jpeg`, `image/webp`) for branding assets.
-4. **Media Serving**: Media files served via `/media/*` decode URI components and reject path traversal attempts before querying storage (`apps/api/src/app.ts`).
+### 4.3 Media & File Storage Security
+Media upload and serving in `/api/v1/profile` and `/media/*` enforce:
+1. **File Size Capping**: Multer memory storage capped at 10MB (`limits: { fileSize: 10 * 1024 * 1024 }`).
+2. **Path Traversal Guard**: Filenames and storage paths containing `..`, leading `/`, `\`, or null bytes `\0` are rejected immediately with HTTP 400 (`validateStoragePath`).
+3. **MIME Verification**: Enforces allowed image extensions (`image/png`, `image/jpeg`, `image/webp`) for branding assets and maps MIME types cleanly for stored exports/media.
+4. **Media Serving**: Media files served via `/media/*` decode URI components and reject path traversal attempts and private `whatsapp-media/*` paths before querying storage (`apps/api/src/app.ts`).
 
 ---
 

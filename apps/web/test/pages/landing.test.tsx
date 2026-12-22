@@ -15,7 +15,7 @@ describe("LandingPage - Lifecycle States", () => {
     expect(
       screen.getByRole("heading", { name: /The Analytics & Operations Platform for Modern Businesses/i })
     ).toBeInTheDocument();
-    expect(screen.getByText(/Real-time insights, smart billing, inventory control/i)).toBeInTheDocument();
+    expect(screen.getByText(/Real-time analytics, smart billing, inventory control/i)).toBeInTheDocument();
   });
 
   it("empty / feature state renders all 6 platform capability cards", () => {

@@ -195,33 +195,21 @@ describe('Dashboard Deep Analytics & Aggregation Suite', () => {
     expect(liveSummary.worker_payments).toBe(2000);
     expect(liveSummary.total_profit).toBe(5000);
 
-    // 6. Add standalone unlinked payment (₹500) + uploaded sales (revenue ₹1,000, cost ₹200 -> profit ₹800)
+    // 6. Add standalone unlinked payment (₹500)
     await request(app)
       .post(`/api/v1/workers/${workerId}/payments`)
       .set('Authorization', `Bearer ${user.token}`)
       .send({ product_name: 'General Helper Work', units_produced: 1, rate_per_unit: 500, amount_paid: 500 })
       .expect(201);
 
-    await request(app)
-      .post('/api/v1/upload/manual')
-      .set('Authorization', `Bearer ${user.token}`)
-      .send({
-        date: new Date().toISOString().slice(0, 10),
-        product: 'Uploaded Scarf',
-        quantity: 2,
-        production_cost: 100,
-        selling_price: 500,
-      })
-      .expect(201);
-
     const sumAfterRes = await request(app)
       .get('/api/v1/dashboard/summary')
       .set('Authorization', `Bearer ${user.token}`);
     expect(sumAfterRes.status).toBe(200);
-    expect(sumAfterRes.body.total_revenue).toBe(11000);
+    expect(sumAfterRes.body.total_revenue).toBe(10000);
     expect(sumAfterRes.body.worker_payments).toBe(2500);
-    // 5000 (bill profit) + 800 (uploaded profit) - 500 (unlinked worker wage) = 5300
-    expect(sumAfterRes.body.total_profit).toBe(5300);
+    // 5000 (bill profit) - 500 (unlinked worker wage) = 4500
+    expect(sumAfterRes.body.total_profit).toBe(4500);
   });
 
   it('FIX 7: counts only current calendar month bills in dashboard overview and calculates MoM change', async () => {
@@ -301,7 +289,7 @@ describe('Dashboard Deep Analytics & Aggregation Suite', () => {
     expect(currentBillRes.body.id).toBeTruthy();
   });
 
-  it('covers dashboard CSV exports (complete_analytics with financial_summaries, business_trends, worker_management, salary_payments) and date-scoped worker payouts', async () => {
+  it('covers dashboard CSV exports (complete_analytics, business_trends, worker_management, salary_payments) and date-scoped worker payouts', async () => {
     const user = await createTestUser({ email: 'dash_exports_cov@example.com' });
     const scope = { companyId: user.companyId };
     const db = getDatabase();
@@ -363,32 +351,6 @@ describe('Dashboard Deep Analytics & Aggregation Suite', () => {
       profit_confirmed_at: now,
       products: [{ name: 'Cotton Bag', quantity: 2, rate: 500 }],
       payments: [{ amount: 1000, date: now.toISOString() }],
-      created_at: now,
-    });
-
-    await db.collection('business_data').insertOne({
-      company_id: user.companyId,
-      date: now,
-      product: 'Uploaded Item',
-      category: 'Bags',
-      quantity: 3,
-      production_cost: 100,
-      selling_price: 250,
-    });
-
-    await db.collection('financial_summaries').insertOne({
-      company_id: user.companyId,
-      timestamp: now,
-      total_revenue: 1750,
-      total_profit: 950,
-      worker_payments: 300,
-      active_workers: 1,
-    });
-
-    await db.collection('insights').insertOne({
-      company_id: user.companyId,
-      title: 'Long Insight',
-      description: 'A'.repeat(120),
       created_at: now,
     });
 

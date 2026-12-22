@@ -5,8 +5,16 @@
     "endpoint": "/api/v1/bills/pakka",
     "method": "POST",
     "payload": {
-      "buyer": { "name": "Buyer Test" },
-      "products": [{ "name": "Item", "quantity": 1, "rate": 100 }]
+      "buyer": {
+        "name": "Buyer Test"
+      },
+      "products": [
+        {
+          "name": "Item",
+          "quantity": 1,
+          "rate": 100
+        }
+      ]
     },
     "expectedStatus": 401,
     "expectedErrorSubstring": "Authentication credentials were not provided",
@@ -17,7 +25,9 @@
     "description": "Attempting to convert an already pakka bill",
     "endpoint": "/api/v1/bills/:pakkaBillId/convert",
     "method": "POST",
-    "payload": { "gst_number": "29ABCDE1234F1Z5" },
+    "payload": {
+      "gst_number": "29ABCDE1234F1Z5"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Bill is already a pakka (formal) bill.",
     "useAuth": true
@@ -28,7 +38,12 @@
     "endpoint": "/api/v1/bills/:kachaBillId/shipments",
     "method": "POST",
     "payload": {
-      "items": [{ "product_name": "Fabric", "quantity": 1 }]
+      "items": [
+        {
+          "product_name": "Fabric",
+          "quantity": 1
+        }
+      ]
     },
     "expectedStatus": 400,
     "expectedErrorSubstring": "only 0 ready to ship",
@@ -40,7 +55,9 @@
     "endpoint": "/api/v1/bills/pakka",
     "method": "POST",
     "payload": {
-      "buyer": { "name": "Buyer Test" },
+      "buyer": {
+        "name": "Buyer Test"
+      },
       "products": []
     },
     "expectedStatus": 400,
@@ -52,7 +69,9 @@
     "description": "Adding transportation cost with non-positive amount",
     "endpoint": "/api/v1/bills/:kachaBillId/transportation-cost",
     "method": "POST",
-    "payload": { "amount": -50 },
+    "payload": {
+      "amount": -50
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Amount must be positive",
     "useAuth": true
@@ -62,7 +81,10 @@
     "description": "Worker missing required name",
     "endpoint": "/api/v1/workers",
     "method": "POST",
-    "payload": { "phone": "9999999999", "address": "Test Addr" },
+    "payload": {
+      "phone": "9999999999",
+      "address": "Test Addr"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Worker name is required",
     "useAuth": true
@@ -82,7 +104,10 @@
     "description": "Worker assignment missing material_name",
     "endpoint": "/api/v1/workers/:workerId/materials",
     "method": "POST",
-    "payload": { "quantity": 10, "price_per_unit": 50 },
+    "payload": {
+      "quantity": 10,
+      "price_per_unit": 50
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Material name is required",
     "useAuth": true
@@ -92,7 +117,11 @@
     "description": "Material assignment with negative quantity",
     "endpoint": "/api/v1/workers/:workerId/materials",
     "method": "POST",
-    "payload": { "material_name": "Wood", "quantity": -10, "price_per_unit": 50 },
+    "payload": {
+      "material_name": "Wood",
+      "quantity": -10,
+      "price_per_unit": 50
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Quantity must be a positive number",
     "useAuth": true
@@ -102,7 +131,11 @@
     "description": "Material assignment with negative price per unit",
     "endpoint": "/api/v1/workers/:workerId/materials",
     "method": "POST",
-    "payload": { "material_name": "Wood", "quantity": 10, "price_per_unit": -5 },
+    "payload": {
+      "material_name": "Wood",
+      "quantity": 10,
+      "price_per_unit": -5
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Price per unit must be a positive number",
     "useAuth": true
@@ -112,7 +145,9 @@
     "description": "Batch returned with negative quantity",
     "endpoint": "/api/v1/workers/materials/:assignmentId/batches",
     "method": "POST",
-    "payload": { "quantity": -5 },
+    "payload": {
+      "quantity": -5
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Batch quantity must be a positive number",
     "useAuth": true
@@ -122,7 +157,9 @@
     "description": "Batch returned with zero quantity",
     "endpoint": "/api/v1/workers/materials/:assignmentId/batches",
     "method": "POST",
-    "payload": { "quantity": 0 },
+    "payload": {
+      "quantity": 0
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Batch quantity must be a positive number",
     "useAuth": true
@@ -132,7 +169,11 @@
     "description": "Inventory item missing required name",
     "endpoint": "/api/v1/inventory/raw",
     "method": "POST",
-    "payload": { "name": "   ", "unit": "pcs", "selling_price": 100 },
+    "payload": {
+      "name": "   ",
+      "unit": "pcs",
+      "selling_price": 100
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Item name is required",
     "useAuth": true
@@ -142,7 +183,9 @@
     "description": "Inventory item retrieval with malformed ObjectId",
     "endpoint": "/api/v1/inventory/finished/invalid_id",
     "method": "PUT",
-    "payload": { "name": "Updated" },
+    "payload": {
+      "name": "Updated"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Invalid id",
     "useAuth": true
@@ -172,7 +215,12 @@
     "description": "User signup with invalid email syntax",
     "endpoint": "/api/v1/auth/signup",
     "method": "POST",
-    "payload": { "name": "Test User", "company": "Test Co", "email": "not-an-email-address", "password": "password123" },
+    "payload": {
+      "name": "Test User",
+      "company": "Test Co",
+      "email": "not-an-email-address",
+      "password": "password123"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Name, email, company, and password are required",
     "useAuth": false
@@ -182,7 +230,12 @@
     "description": "User signup with password less than 6 characters",
     "endpoint": "/api/v1/auth/signup",
     "method": "POST",
-    "payload": { "name": "Test User", "company": "Test Co", "email": "valid@example.com", "password": "123" },
+    "payload": {
+      "name": "Test User",
+      "company": "Test Co",
+      "email": "valid@example.com",
+      "password": "123"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Name, email, company, and password are required",
     "useAuth": false
@@ -192,7 +245,10 @@
     "description": "Recording negative payment amount on bill",
     "endpoint": "/api/v1/bills/:kachaBillId/record-payment",
     "method": "POST",
-    "payload": { "amount": -100, "date": "2026-10-15T00:00:00.000Z" },
+    "payload": {
+      "amount": -100,
+      "date": "2026-10-15T00:00:00.000Z"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Payment amount must be positive",
     "useAuth": true
@@ -202,7 +258,10 @@
     "description": "Recording zero payment amount on bill",
     "endpoint": "/api/v1/bills/:kachaBillId/record-payment",
     "method": "POST",
-    "payload": { "amount": 0, "date": "2026-10-15T00:00:00.000Z" },
+    "payload": {
+      "amount": 0,
+      "date": "2026-10-15T00:00:00.000Z"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Payment amount must be positive",
     "useAuth": true
@@ -212,7 +271,10 @@
     "description": "Login with non-existent account",
     "endpoint": "/api/v1/auth/login",
     "method": "POST",
-    "payload": { "email": "nonexistent@example.com", "password": "wrongpassword" },
+    "payload": {
+      "email": "nonexistent@example.com",
+      "password": "wrongpassword"
+    },
     "expectedStatus": 401,
     "expectedErrorSubstring": "Invalid email or password",
     "useAuth": false
@@ -222,29 +284,12 @@
     "description": "Warehouse creation with empty name",
     "endpoint": "/api/v1/inventory/warehouses",
     "method": "POST",
-    "payload": { "name": "", "location": "Delhi" },
+    "payload": {
+      "name": "",
+      "location": "Delhi"
+    },
     "expectedStatus": 400,
     "expectedErrorSubstring": "Warehouse name is required",
-    "useAuth": true
-  },
-  {
-    "id": "23_empty_csv_upload",
-    "description": "Uploading empty CSV file",
-    "endpoint": "/api/v1/upload/csv",
-    "method": "POST",
-    "payload": {},
-    "expectedStatus": 400,
-    "expectedErrorSubstring": "csv file is required",
-    "useAuth": true
-  },
-  {
-    "id": "24_non_existent_insight_delete",
-    "description": "Deleting insight that does not exist",
-    "endpoint": "/api/v1/insights/670d8a000000000000000099",
-    "method": "DELETE",
-    "payload": {},
-    "expectedStatus": 404,
-    "expectedErrorSubstring": "Insight not found",
     "useAuth": true
   }
 ]

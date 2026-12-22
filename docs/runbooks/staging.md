@@ -37,7 +37,7 @@ Every deployment to staging or production MUST complete and sign off on each ite
   ```bash
   node scripts/apply_indexes_additive.mjs
   ```
-- [ ] Verify that all 18 core indexes across `user`, `company`, `bills`, `inventory_items`, `warehouses`, `workers`, `assignments`, `pay_records`, and `business_data` are confirmed without errors.
+- [ ] Verify that all core indexes across `user`, `company`, `bills`, `inventory_items`, `warehouses`, `workers`, `assignments`, and `pay_records` are confirmed without errors.
 
 ### C. Single Page Application Route Audit
 All user flows are fully handled by the React SPA (`apps/web`) routing directly to Express API endpoints (`apps/api`).

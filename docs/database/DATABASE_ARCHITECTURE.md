@@ -12,7 +12,7 @@
 InsightLoop relies on **MongoDB 7.0+** utilizing the native Node.js MongoDB driver (v6.x) with direct BSON serialization, replica set support, atomic updates, and GridFS binary asset storage.
 
 ### Core Architectural Invariants
-1. **Multi-Tenant Scoping**: All business entity collections (`bills`, `inventory_items`, `workers`, `material_assignments`, `stock_movements`, `pay_records`, `warehouses`, `insights`, `business_data`) enforce compound indexes with `company_id: 1` as the leading key.
+1. **Multi-Tenant Scoping**: All business entity collections (`bills`, `inventory_items`, `workers`, `material_assignments`, `stock_movements`, `pay_records`, `warehouses`) enforce compound indexes with `company_id: 1` as the leading key.
 2. **Atomic State Mutations**: Concurrent operations (e.g. invoice numbering, raw material decrements, batch production additions, shipment dispatch) use single-document atomic update operators (`$inc`, `$set`, `$push`, `$pull`) with conditional query filters.
 3. **Immutable Inventory Ledger**: Physical stock changes are recorded as append-only records in `stock_movements`.
 4. **Schema Migrations**: Schema versioning is tracked in the `schema_migrations` collection and verified at server boot via startup invariant gates.
@@ -28,8 +28,6 @@ erDiagram
     COMPANY ||--o{ INVENTORY_ITEM : stocks
     COMPANY ||--o{ WORKER : engages
     COMPANY ||--o{ BILL : issues
-    COMPANY ||--o{ BUSINESS_DATA : records
-    COMPANY ||--o{ INSIGHT : derives
 
     BILL ||--o{ STOCK_MOVEMENT : tracks
     BILL ||--o{ MATERIAL_ASSIGNMENT : directs
@@ -142,26 +140,6 @@ erDiagram
         boolean paid
         date date
     }
-
-    BUSINESS_DATA {
-        ObjectId _id PK
-        string company_id FK
-        date date
-        string product
-        number quantity
-        number production_cost
-        number selling_price
-    }
-
-    INSIGHT {
-        ObjectId _id PK
-        string company_id FK
-        string title
-        string description
-        array labels
-        array data_points
-        date created_at
-    }
 ```
 
 ---
@@ -271,8 +249,6 @@ The following indexes are built deterministically on database connection via `en
 | `stock_movements` | `{ company_id: 1, bill_id: 1, date: -1 }` | Compound | Order ledger audit trail queries. |
 | `pay_records` | `{ company_id: 1, worker: 1 }` | Compound | Worker payout history queries. |
 | `pay_records` | `{ company_id: 1, date: -1 }` | Compound | Financial dashboard wage aggregation. |
-| `business_data` | `{ company_id: 1, date: 1 }` | Compound | Time-series historical sales analysis. |
-| `insights` | `{ company_id: 1, created_at: -1 }` | Compound | Insight notification delivery queries. |
 
 ---
 

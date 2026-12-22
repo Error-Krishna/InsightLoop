@@ -3,11 +3,6 @@ import { getCollection } from '../../db/mongo.js';
 import type { TenantScope } from '../../types/tenant.js';
 
 export class AiRepository {
-  static async aggregateBusinessData<T extends Document = Document>(scope: TenantScope, pipeline: Document[]): Promise<T[]> {
-    const col = getCollection('business_data');
-    return col.aggregate<T>([{ $match: { company_id: scope.companyId } }, ...pipeline]).toArray();
-  }
-
   static async aggregateBills<T extends Document = Document>(scope: TenantScope, pipeline: Document[]): Promise<T[]> {
     const col = getCollection('bills');
     return col.aggregate<T>([{ $match: { company_id: scope.companyId } }, ...pipeline]).toArray();

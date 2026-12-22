@@ -20,7 +20,6 @@ const FinishedInventoryPage = lazy(() => import("./features/inventory/FinishedIn
 const SemiFinishedInventoryPage = lazy(() => import("./features/inventory/SemiFinishedInventoryPage"));
 const RawInventoryPage = lazy(() => import("./features/inventory/RawInventoryPage"));
 const WarehousesPage = lazy(() => import("./features/inventory/WarehousesPage"));
-const InsightsPage = lazy(() => import("./features/insights/InsightsPage"));
 const LandingPage = lazy(() => import("./features/landing/LandingPage"));
 const ChatPage = lazy(() => import("./features/ai/ChatPage"));
 const ProfilePage = lazy(() => import("./features/profile/ProfilePage"));
@@ -29,7 +28,6 @@ const WhatsAppSettingsPage = lazy(() => import("./features/whatsapp/WhatsAppSett
 const WhatsAppInboxPage = lazy(() => import("./features/whatsapp/WhatsAppInboxPage"));
 const AiNotebookPage = lazy(() => import("./features/notebook/AiNotebookPage"));
 const ApprovalsCenterPage = lazy(() => import("./features/approvals/ApprovalsCenterPage"));
-const UploadPage = lazy(() => import("./features/upload/UploadPage"));
 const WorkersPage = lazy(() => import("./features/workers/WorkersPage"));
 
 function RouteFallback() {
@@ -59,9 +57,7 @@ export default function App() {
               <Route path="/inventory/semi-finished" element={<SemiFinishedInventoryPage />} />
               <Route path="/inventory/raw" element={<RawInventoryPage />} />
               <Route path="/inventory/warehouses" element={<WarehousesPage />} />
-              <Route path="/insights" element={<InsightsPage />} />
               <Route path="/workers" element={<WorkersPage />} />
-              <Route path="/upload" element={<UploadPage />} />
               <Route path="/ai-assistant" element={<ChatPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsPage />} />

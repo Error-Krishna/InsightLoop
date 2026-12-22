@@ -34,10 +34,6 @@ services:
         sync: false
       - key: CORS_ORIGIN
         sync: false
-      - key: UPLOAD_DIR
-        value: ./uploads
-      - key: MAX_FILE_SIZE_MB
-        value: 10
       - key: WHATSAPP_ENABLED
         sync: false
       - key: WHATSAPP_PROVIDER

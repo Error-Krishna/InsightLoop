@@ -274,24 +274,6 @@ const negativeFixtures = [
     expectedStatus: 400,
     expectedErrorSubstring: 'Name is required',
   },
-  {
-    id: '23_empty_csv_upload',
-    description: 'Uploading empty CSV file',
-    endpoint: '/api/v1/upload/csv',
-    method: 'POST',
-    payload: {},
-    expectedStatus: 400,
-    expectedErrorSubstring: 'No CSV file provided',
-  },
-  {
-    id: '24_non_existent_insight_delete',
-    description: 'Deleting insight that does not exist',
-    endpoint: '/api/v1/insights/670d8a000000000000000099',
-    method: 'DELETE',
-    payload: {},
-    expectedStatus: 404,
-    expectedErrorSubstring: 'Insight not found',
-  },
 ];
 
 for (const fix of negativeFixtures) {

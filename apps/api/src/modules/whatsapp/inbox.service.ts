@@ -12,7 +12,7 @@ import { logger } from '../../utils/logger.js';
 import { appMetrics } from '../../utils/metrics.js';
 import { wsEvents } from '../../ws/gateway.js';
 import { BillPdfService } from '../bills/pdf.service.js';
-import { StorageService } from '../upload/storage.service.js';
+import { StorageService } from '../storage/storage.service.js';
 import { MetaApiError, MetaWhatsAppAdapter } from './meta.adapter.js';
 import {
   WhatsAppInboxRepository,

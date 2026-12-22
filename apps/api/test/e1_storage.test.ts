@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { connectMongo, closeMongo, getDb } from '../src/db/mongo.js';
-import { StorageService, GridFSStorageDriver, S3StorageDriver } from '../src/modules/upload/storage.service.js';
+import { StorageService, GridFSStorageDriver, S3StorageDriver } from '../src/modules/storage/storage.service.js';
 import { app } from '../src/app.js';
 
 describe('E1: Storage Abstraction Suite (GridFS fallback + S3 flag + Security)', () => {

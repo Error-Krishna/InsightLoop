@@ -1,6 +1,6 @@
 # InsightLoop
 
-InsightLoop is a modern, high-performance SaaS platform built for make-to-order manufacturers and artisans. It provides real-time operational visibility across inventory, worker material assignments and wages, automated invoicing (with custom PDFKit PDF generation and WhatsApp bill sharing), live dashboard analytics with WebSocket updates, AI assistant query parsing, and CSV data ingestion.
+InsightLoop is a modern, high-performance SaaS platform built for make-to-order manufacturers and artisans. It provides real-time operational visibility across inventory, worker material assignments and wages, automated invoicing (with custom PDFKit PDF generation and WhatsApp bill sharing), live dashboard analytics with WebSocket updates, and AI assistant query parsing.
 
 The project is structured as a TypeScript Turborepo monorepo:
 - **`apps/api`**: Node.js 22 LTS & Express 4.21 API (native MongoDB v6 driver, Zod validation, Pino logging, WebSockets, Nodemailer, PDFKit).

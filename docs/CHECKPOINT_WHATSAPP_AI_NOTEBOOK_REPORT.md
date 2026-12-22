@@ -11,7 +11,7 @@
 InsightLoop is a multi-tenant make-to-order manufacturing SaaS workspace structured as a TypeScript Turborepo monorepo:
 
 - **`packages/shared`** (`@insightloop/shared`): Shared domain constants (`packages/shared/src/constants.ts`), Zod schemas (`packages/shared/src/schemas/`), and Decimal.js banker's-rounding financial math (`packages/shared/src/math.ts`).
-- **`apps/api`** (`@insightloop/api`): Node.js 22 + Express REST API + native `ws` WebSocket gateway (`apps/api/src/ws/gateway.ts`), native `mongodb` v6 driver (`apps/api/src/db/mongo.ts`), optional `ioredis`, PDFKit invoice generation, AES-256-GCM token encryption (`apps/api/src/utils/tokenCrypto.ts`), Pino structured logging, and GridFS/S3/local media persistence (`apps/api/src/modules/upload/storage.service.ts`).
+- **`apps/api`** (`@insightloop/api`): Node.js 22 + Express REST API + native `ws` WebSocket gateway (`apps/api/src/ws/gateway.ts`), native `mongodb` v6 driver (`apps/api/src/db/mongo.ts`), optional `ioredis`, PDFKit invoice generation, AES-256-GCM token encryption (`apps/api/src/utils/tokenCrypto.ts`), Pino structured logging, and GridFS/S3 media persistence (`apps/api/src/modules/storage/storage.service.ts`).
 - **`apps/web`** (`@insightloop/web`): React 19 + React Router 7 SPA (`apps/web/src/App.tsx`), Tailwind CSS v4, Axios token-refresh client (`apps/web/src/lib/api.ts`), and custom auto-reconnecting `WebSocketClient` (`apps/web/src/lib/ws.ts`).
 
 ```mermaid

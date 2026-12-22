@@ -56,8 +56,6 @@ These variables **must** be set in the Render Dashboard (Environment tab) for th
 | `DEFAULT_FROM_EMAIL` | `noreply@insightloop.io` | Default sender email address. |
 | `ADMIN_EMAIL` | `admin@insightloop.io` | Destination address for inbound contact submissions. |
 | `REHASH_PASSWORDS_ON_LOGIN` | `false` | Password rehashing on login flag. |
-| `UPLOAD_DIR` | `./uploads` | Local upload directory if `STORAGE_DRIVER=local`. |
-| `MAX_FILE_SIZE_MB` | `10` | Maximum file size in MB for uploads. |
 | `AUTH_RATE_LIMIT_WINDOW_MS`| `900000` (15 min) | Rate limiter window duration. |
 | `AUTH_RATE_LIMIT_MAX_ATTEMPTS` | `10` | Maximum failed auth attempts per window. |
 

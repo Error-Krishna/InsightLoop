@@ -13,7 +13,7 @@ describe('B3: Timezone and Boundaries', () => {
 
   afterAll(async () => {
     const db = getDb();
-    await db.collection('business_data').deleteMany({ company_id: scope.companyId });
+    await db.collection('bills').deleteMany({ company_id: scope.companyId });
     await closeMongo();
   });
 
@@ -56,36 +56,32 @@ describe('B3: Timezone and Boundaries', () => {
 
   it('groups aggregation dates with timezone: "Asia/Kolkata"', async () => {
     const db = getDb();
-    // Insert business data on 2026-10-31 20:00:00 UTC (which is 2026-11-01 01:30:00 IST)
-    await db.collection('business_data').insertOne({
+    // Insert confirmed bill on 2026-10-31 20:00:00 UTC (which is 2026-11-01 01:30:00 IST)
+    await db.collection('bills').insertOne({
       company_id: scope.companyId,
-      date: new Date('2026-10-31T20:00:00.000Z'),
-      product: 'Boundary Item',
-      category: 'Test',
-      quantity: 1,
-      production_cost: 10,
-      selling_price: 20,
-      region: 'North',
-      customer_type: 'Retail',
+      bill_type: 'kacha',
+      invoice_number: 'INV-TZ-IST-1',
+      profit_confirmed: true,
+      profit_confirmed_amount: 10,
+      profit_confirmed_at: new Date('2026-10-31T20:00:00.000Z'),
+      grand_total: 20,
+      created_at: new Date('2026-10-31T20:00:00.000Z'),
     });
 
     const pipeline = [
       {
         $group: {
           _id: {
-            year: { $year: { date: '$date', timezone: 'Asia/Kolkata' } },
-            month: { $month: { date: '$date', timezone: 'Asia/Kolkata' } },
-            day: { $dayOfMonth: { date: '$date', timezone: 'Asia/Kolkata' } },
+            year: { $year: { date: '$profit_confirmed_at', timezone: 'Asia/Kolkata' } },
+            month: { $month: { date: '$profit_confirmed_at', timezone: 'Asia/Kolkata' } },
+            day: { $dayOfMonth: { date: '$profit_confirmed_at', timezone: 'Asia/Kolkata' } },
           },
           count: { $sum: 1 },
         },
       },
     ];
 
-    const results = await DashboardRepository.aggregateBusinessData<{
-      _id: { year: number; month: number; day: number };
-      count: number;
-    }>(scope, pipeline);
+    const results = await DashboardRepository.aggregateBills(scope, pipeline);
 
     expect(results.length).toBe(1);
     // In Asia/Kolkata, the date is November 1, 2026! (In UTC it would have been October 31)
@@ -116,28 +112,26 @@ describe('B3: Timezone and Boundaries', () => {
     const utcScope: TenantScope = { companyId: utcCompanyId };
 
     try {
-      await db.collection('business_data').insertMany([
+      await db.collection('bills').insertMany([
         {
           company_id: utcCompanyId,
-          date: new Date('2026-10-31T23:59:59.000Z'),
-          product: 'Pre-Midnight',
-          category: 'Test',
-          quantity: 2,
-          production_cost: 10,
-          selling_price: 20,
-          region: 'North',
-          customer_type: 'Retail',
+          bill_type: 'kacha',
+          invoice_number: 'INV-TZ-UTC-1',
+          profit_confirmed: true,
+          profit_confirmed_amount: 20,
+          profit_confirmed_at: new Date('2026-10-31T23:59:59.000Z'),
+          grand_total: 40,
+          created_at: new Date('2026-10-31T23:59:59.000Z'),
         },
         {
           company_id: utcCompanyId,
-          date: new Date('2026-11-01T00:00:01.000Z'),
-          product: 'Post-Midnight',
-          category: 'Test',
-          quantity: 3,
-          production_cost: 15,
-          selling_price: 30,
-          region: 'North',
-          customer_type: 'Retail',
+          bill_type: 'kacha',
+          invoice_number: 'INV-TZ-UTC-2',
+          profit_confirmed: true,
+          profit_confirmed_amount: 45,
+          profit_confirmed_at: new Date('2026-11-01T00:00:01.000Z'),
+          grand_total: 90,
+          created_at: new Date('2026-11-01T00:00:01.000Z'),
         },
       ]);
 
@@ -145,9 +139,9 @@ describe('B3: Timezone and Boundaries', () => {
         {
           $group: {
             _id: {
-              year: { $year: { date: '$date', timezone: 'UTC' } },
-              month: { $month: { date: '$date', timezone: 'UTC' } },
-              day: { $dayOfMonth: { date: '$date', timezone: 'UTC' } },
+              year: { $year: { date: '$profit_confirmed_at', timezone: 'UTC' } },
+              month: { $month: { date: '$profit_confirmed_at', timezone: 'UTC' } },
+              day: { $dayOfMonth: { date: '$profit_confirmed_at', timezone: 'UTC' } },
             },
             count: { $sum: 1 },
           },
@@ -155,10 +149,7 @@ describe('B3: Timezone and Boundaries', () => {
         { $sort: { '_id.month': 1 as const, '_id.day': 1 as const } },
       ];
 
-      const results = await DashboardRepository.aggregateBusinessData<{
-        _id: { year: number; month: number; day: number };
-        count: number;
-      }>(utcScope, pipeline);
+      const results = await DashboardRepository.aggregateBills(utcScope, pipeline);
 
       expect(results.length).toBe(2);
       // First doc: Oct 31, 2026
@@ -173,7 +164,7 @@ describe('B3: Timezone and Boundaries', () => {
       expect(results[1]._id.day).toBe(1);
       expect(results[1].count).toBe(1);
     } finally {
-      await db.collection('business_data').deleteMany({ company_id: utcCompanyId });
+      await db.collection('bills').deleteMany({ company_id: utcCompanyId });
     }
   });
 });

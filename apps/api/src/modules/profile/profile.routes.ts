@@ -4,7 +4,10 @@ import { ProfileController } from './profile.controller.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 
-const upload = multer();
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
 export const profileRouter = Router();
 
 profileRouter.use(requireAuth);

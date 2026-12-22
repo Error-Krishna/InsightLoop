@@ -107,7 +107,6 @@ export async function ensureIndexes(database: Db): Promise<void> {
   await database.collection('pay_records').createIndex({ company_id: 1, worker: 1 });
   await database.collection('pay_records').createIndex({ company_id: 1, worker_id: 1 });
   await database.collection('pay_records').createIndex({ company_id: 1, date: 1 });
-  await database.collection('business_data').createIndex({ company_id: 1, date: 1 });
 
   // Additive indexes for query acceleration (Section 2.2)
   await database.collection('bills').createIndex({ company_id: 1, created_at: -1 });
@@ -116,7 +115,6 @@ export async function ensureIndexes(database: Db): Promise<void> {
   await database.collection('inventory_items').createIndex({ company_id: 1, type: 1, updated_at: -1, _id: -1 });
   await database.collection('warehouses').createIndex({ company_id: 1, name: 1 });
   await database.collection('workers').createIndex({ company_id: 1, created_at: -1 });
-  await database.collection('insights').createIndex({ company_id: 1, created_at: -1 });
   await database.collection('pay_records').createIndex({ company_id: 1, date: -1 });
 
   // Additive WhatsApp Foundation indexes (Milestone M1)

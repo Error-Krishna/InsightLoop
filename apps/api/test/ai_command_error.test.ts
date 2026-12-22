@@ -5,8 +5,8 @@ import type { TenantScope } from '../src/types/tenant.js';
 
 describe('A6: AI Command Error Sanitization', () => {
   it('does not leak internal database errors or connection details to the client', async () => {
-    // Mock AiRepository.aggregateBusinessData to throw internal DB error
-    vi.spyOn(AiRepository, 'aggregateBusinessData').mockRejectedValueOnce(
+    // Mock AiRepository.aggregateBills to throw internal DB error
+    vi.spyOn(AiRepository, 'aggregateBills').mockRejectedValueOnce(
       new Error('MongoNetworkTimeoutError: connection to internal-db.cluster-123.mongodb.net:27017 failed with password=supersecret')
     );
 

@@ -76,8 +76,6 @@ describe('AI Assistant Module Deep Command & Analytics Suite', () => {
     };
 
     await checkNav('go to dashboard', '/dashboard');
-    await checkNav('view insights', '/insights');
-    await checkNav('upload files', '/upload');
     await checkNav('manage workers', '/workers');
     await checkNav('show bills', '/bills/pakka');
     await checkNav('check stock inventory', '/inventory/finished');
@@ -87,14 +85,19 @@ describe('AI Assistant Module Deep Command & Analytics Suite', () => {
     const user = await createTestUser();
     const db = getDatabase();
 
-    // Seed some business data and worker
+    // Seed a confirmed bill and worker
     const today = new Date();
-    await db.collection('business_data').insertOne({
+    await db.collection('bills').insertOne({
       company_id: user.companyId,
-      date: today,
-      quantity: 50,
-      selling_price: 200,
-      production_cost: 120,
+      bill_type: 'pakka',
+      invoice_number: 'INV-AI-1',
+      profit_confirmed: true,
+      profit_confirmed_amount: 4000,
+      profit_confirmed_at: today,
+      products: [{ name: 'Silk Fabric', quantity: 50, rate: 200 }],
+      payments: [{ amount: 10000, date: today.toISOString() }],
+      grand_total: 10000,
+      created_at: today,
     });
 
     const worker = await db.collection('workers').insertOne({
@@ -230,7 +233,7 @@ describe('AI Assistant Module Deep Command & Analytics Suite', () => {
       .send({})
       .expect(200);
 
-    // Revenue trends include confirmed bills even without business_data uploads
+    // Revenue trends include confirmed bills
     const revRes = await request(app)
       .post('/api/v1/ai/command')
       .set('Authorization', `Bearer ${user.token}`)
@@ -250,7 +253,7 @@ describe('AI Assistant Module Deep Command & Analytics Suite', () => {
     expect(workData.data[0].name).toBe('Kailash Weaver');
     expect(workData.data[0].total_units).toBe(6);
 
-    // Complete analytics export populates live summary row when financial_summaries is empty
+    // Complete analytics export populates live summary row from confirmed bills and active workers
     const expAllRes = await request(app)
       .post('/api/v1/ai/command')
       .set('Authorization', `Bearer ${user.token}`)

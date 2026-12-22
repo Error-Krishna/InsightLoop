@@ -10,12 +10,9 @@ import { WorkersRepository, type WorkerDoc } from '../src/modules/workers/worker
 import { WorkersService } from '../src/modules/workers/workers.service.js';
 import { InventoryRepository } from '../src/modules/inventory/inventory.repository.js';
 import { InventoryService } from '../src/modules/inventory/inventory.service.js';
-import { InsightsRepository } from '../src/modules/insights/insights.repository.js';
-import { InsightsService } from '../src/modules/insights/insights.service.js';
 import { AiService } from '../src/modules/ai/ai.service.js';
 import { DashboardService } from '../src/modules/dashboard/dashboard.service.js';
-import { StorageService, validateStoragePath, getMimeType, GridFSStorageDriver } from '../src/modules/upload/storage.service.js';
-import { UploadService } from '../src/modules/upload/upload.service.js';
+import { StorageService, validateStoragePath, getMimeType, GridFSStorageDriver } from '../src/modules/storage/storage.service.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { AuthRepository } from '../src/modules/auth/auth.repository.js';
 import * as redisModule from '../src/db/redis.js';
@@ -71,9 +68,6 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
       await db.collection('workers').deleteMany({ company_id: companyId });
       await db.collection('material_assignments').deleteMany({ company_id: companyId });
       await db.collection('pay_records').deleteMany({ company_id: companyId });
-      await db.collection('insights').deleteMany({ company_id: companyId });
-      await db.collection('business_data').deleteMany({ company_id: companyId });
-      await db.collection('financial_summaries').deleteMany({ company_id: companyId });
       await db.collection('counters').deleteMany({ _id: { $regex: new RegExp(companyId) } });
     }
     await closeMongo();
@@ -346,33 +340,36 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
     });
   });
 
-  describe('5. AiService & InsightsService Branches', () => {
-    it('covers AiService configuration, insight types, and command intents', async () => {
+  describe('5. AiService Branches', () => {
+    it('covers AiService configuration, analytics types, and command intents', async () => {
       const cfg = AiService.getConfig();
       expect(cfg.websocket_path).toBe('/ws/ai-assistant/');
       expect(cfg.starter_prompts.length).toBeGreaterThan(0);
 
-      // Seed business data for insight queries
-      await db.collection('business_data').insertOne({
+      // Seed confirmed bill for analytics queries
+      await db.collection('bills').insertOne({
         company_id: companyId,
-        date: new Date(),
-        product: 'AI Test Product',
-        category: 'Test',
-        quantity: 10,
-        production_cost: 20,
-        selling_price: 50,
+        bill_type: 'pakka',
+        invoice_number: 'INV-BCT-AI-1',
+        profit_confirmed: true,
+        profit_confirmed_amount: 300,
+        profit_confirmed_at: new Date(),
+        products: [{ name: 'AI Test Product', quantity: 10, rate: 50 }],
+        payments: [{ amount: 500, date: new Date().toISOString() }],
+        grand_total: 500,
+        created_at: new Date(),
       });
 
-      const revData = await AiService.getInsightData(scope, 'revenue_trends');
+      const revData = await AiService.getAnalyticsData(scope, 'revenue_trends');
       expect(Array.isArray(revData)).toBe(true);
 
-      const profitData = await AiService.getInsightData(scope, 'profit_analysis');
+      const profitData = await AiService.getAnalyticsData(scope, 'profit_analysis');
       expect(Array.isArray(profitData)).toBe(true);
 
-      const workerPerf = await AiService.getInsightData(scope, 'worker_performance');
+      const workerPerf = await AiService.getAnalyticsData(scope, 'worker_performance');
       expect(Array.isArray(workerPerf)).toBe(true);
 
-      const unknownData = await AiService.getInsightData(scope, 'non_existent_insight');
+      const unknownData = await AiService.getAnalyticsData(scope, 'non_existent_metric');
       expect(unknownData).toEqual([]);
 
       // Process AI Commands: Exports
@@ -395,12 +392,6 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
       const resNavDash = await AiService.processAiCommand(scope, 'user@test.com', 'Go to dashboard overview');
       expect(resNavDash.action).toBe('navigate');
       expect(resNavDash.url).toBe('/dashboard');
-
-      const resNavIns = await AiService.processAiCommand(scope, 'user@test.com', 'Show me insights analysis');
-      expect(resNavIns.action).toBe('navigate');
-
-      const resNavUp = await AiService.processAiCommand(scope, 'user@test.com', 'Go to upload data');
-      expect(resNavUp.action).toBe('navigate');
 
       const resNavW = await AiService.processAiCommand(scope, 'user@test.com', 'Workers list');
       expect(resNavW.action).toBe('navigate');
@@ -427,30 +418,6 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
       // Default unmatched command
       const resGreeting = await AiService.processAiCommand(scope, 'user@test.com', 'Hello there');
       expect(resGreeting.action).toBe('message');
-    });
-
-    it('covers InsightsService CRUD, generation and export', async () => {
-      const insight = await InsightsRepository.insertInsight(scope, {
-        title: 'High Growth Insight',
-        description: 'Revenue exceeded expectations by 40% this quarter.',
-        labels: ['growth', 'revenue'],
-        data_points: [100, 150, 200],
-        note: 'Quarterly review',
-        created_at: new Date(),
-      });
-      expect(insight._id).toBeDefined();
-
-      const all = await InsightsService.listInsights(scope);
-      expect(all.length).toBeGreaterThan(0);
-
-      const exportedCsv = await InsightsService.exportInsight(scope, insight._id.toString());
-      expect(exportedCsv).toContain('High Growth Insight');
-      expect(exportedCsv).toContain('Period,Value');
-
-      await InsightsService.deleteInsight(scope, insight._id.toString());
-
-      await expect(InsightsService.deleteInsight(scope, new ObjectId().toString())).rejects.toThrow(NotFoundError);
-      await expect(InsightsService.exportInsight(scope, new ObjectId().toString())).rejects.toThrow(NotFoundError);
     });
   });
 
@@ -521,48 +488,6 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
 
       const deleted = await driver.delete('does_not_exist.txt');
       expect(deleted).toBe(false);
-    });
-
-    it('covers UploadService CSV validation errors and formula injection detection', async () => {
-      // Path traversal filename
-      await expect(UploadService.csvUpload(scope, Buffer.from('a,b'), '../test.csv')).rejects.toThrow('Invalid or insecure filename.');
-
-      // Non-csv extension
-      await expect(UploadService.csvUpload(scope, Buffer.from('a,b'), 'test.xlsx')).rejects.toThrow('Please upload a valid CSV file.');
-
-      // Empty buffer
-      await expect(UploadService.csvUpload(scope, Buffer.alloc(0), 'empty.csv')).rejects.toThrow('Missing required columns.');
-
-      // BOM empty
-      await expect(UploadService.csvUpload(scope, Buffer.from('\uFEFF   '), 'bom_empty.csv')).rejects.toThrow('Missing required columns.');
-
-      // Header-only csv (accepted with 0 rows matching Django)
-      const headerOnly = Buffer.from('date,product,quantity,production_cost,selling_price,region,customer_type\n');
-      const headerRes = await UploadService.csvUpload(scope, headerOnly, 'header.csv');
-      expect(headerRes.created).toBe(0);
-
-      // Missing columns
-      const missingCols = Buffer.from('date,product\n2026-10-15,Bolt\n');
-      await expect(UploadService.csvUpload(scope, missingCols, 'missing.csv')).rejects.toThrow(/Missing required columns/);
-
-      // Signed values (accepted matching Django)
-      const negVal = Buffer.from('date,product,quantity,production_cost,selling_price,region,customer_type\n2026-10-15,Bolt,-10,5,10,North,Retail\n');
-      const negRes = await UploadService.csvUpload(scope, negVal, 'neg.csv');
-      expect(negRes.created).toBe(1);
-
-      // Formula injection
-      const formulaInjection = Buffer.from('date,product,quantity,production_cost,selling_price,region,customer_type\n2026-10-15,Bolt,=10+5,5,10,North,Retail\n');
-      await expect(UploadService.csvUpload(scope, formulaInjection, 'formula.csv')).rejects.toThrow(/disallowed formula expression|Formula injection/);
-
-      // Manual upload validation errors
-      await expect(UploadService.manualUpload(scope, {} as any)).rejects.toThrow('Missing required fields.');
-      await expect(UploadService.manualUpload(scope, {
-        date: 'invalid-date',
-        product: 'Prod',
-        quantity: 1,
-        production_cost: 1,
-        selling_price: 2,
-      })).rejects.toThrow('Invalid date format. Expected YYYY-MM-DD.');
     });
   });
 
@@ -772,7 +697,7 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
   });
 
   describe('9. ObjectId Invariant Branches Across Repositories', () => {
-    it('exercises ObjectId vs string branches across BillsRepository, InventoryRepository, WorkersRepository, InsightsRepository and Health', async () => {
+    it('exercises ObjectId vs string branches across BillsRepository, InventoryRepository, WorkersRepository and Health', async () => {
       const dummyId = new ObjectId();
 
       // BillsRepository
@@ -806,11 +731,6 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
       expect(await WorkersRepository.addBatchToAssignment(scope, dummyId, { quantity: 1 })).toBeNull();
       expect(await WorkersRepository.findPaymentById(scope, dummyId)).toBeNull();
       expect(await WorkersRepository.updatePayment(scope, dummyId, { paid: true })).toBeNull();
-
-      // InsightsRepository
-      expect(await InsightsRepository.findInsightById(scope, dummyId)).toBeNull();
-      expect(await InsightsRepository.deleteInsight(scope, dummyId)).toBe(false);
-      expect(await InsightsRepository.findInsights(scope, { title: 'Nonexistent Insight' })).toEqual([]);
 
       // HealthRepository Redis check with mocked client
       const spy = vi.spyOn(redisModule, 'getRedisClient').mockReturnValueOnce({
@@ -877,30 +797,16 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
       expect(payments.some((p) => p.name === 'Deleted Worker')).toBe(true);
 
       // 3. Export file types: business_trends, worker_management, salary_payments, complete_analytics
-      await db.collection('business_data').insertOne({
+      await db.collection('bills').insertOne({
         company_id: companyId,
-        date: new Date(),
-        product: 'Product, with "comma" & quotes',
-        category: 'Cat A',
-        quantity: 5,
-        production_cost: 10,
-        selling_price: 20,
-        region: 'North',
-        customer_type: 'B2B',
-      });
-      await db.collection('insights').insertOne({
-        company_id: companyId,
-        title: 'Dashboard Export Insight',
-        description: 'A'.repeat(120), // > 100 chars
+        bill_type: 'kacha',
+        invoice_number: 'INV-BCT-CSV-1',
+        profit_confirmed: true,
+        profit_confirmed_amount: 50,
+        profit_confirmed_at: new Date(),
+        products: [{ name: 'Product, with "comma" & quotes', quantity: 5, rate: 20 }],
+        grand_total: 100,
         created_at: new Date(),
-      });
-      await db.collection('financial_summaries').insertOne({
-        company_id: companyId,
-        timestamp: new Date(),
-        total_revenue: 100,
-        total_profit: 50,
-        worker_payments: 20,
-        active_workers: 1,
       });
 
       const export1 = await DashboardService.generateExportFile(scope, 'business_trends');
@@ -914,47 +820,7 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
     });
   });
 
-  describe('11. UploadService Edge & Validation Branches', () => {
-    it('covers empty business data summaries, manualUpload validation, and CSV row errors', async () => {
-      // 1. generateFinancialSummaries on empty tenant
-      const emptyScope: TenantScope = { companyId: 'empty-' + Date.now() };
-      await UploadService.generateFinancialSummaries(emptyScope);
-
-      // 2. manualUpload validation errors & optional fields
-      await expect(
-        UploadService.manualUpload(scope, {
-          date: 'invalid-date-str',
-          product: 'Prod',
-          quantity: 1,
-          production_cost: 1,
-          selling_price: 2,
-        })
-      ).rejects.toThrow(BadRequestError);
-
-      const manualRes = await UploadService.manualUpload(scope, {
-        date: '2026-07-01',
-        product: 'Manual Item',
-        quantity: 10,
-        production_cost: 5,
-        selling_price: 15,
-      });
-      expect(manualRes.product).toBe('Manual Item');
-
-      // 3. csvUpload with row-level validation errors (collected into warnings)
-      const csvWithRowErrors = `date,product,quantity,production_cost,selling_price,region,customer_type
-bad-date,Prod 1,10,5,10,North,B2B
-2026-07-01,Prod 2,not-a-number,5,10,North,B2B
-2026-07-01,Prod 3,10,not-a-cost,10,North,B2B
-2026-07-01,Prod 4,10,5,not-a-price,North,B2B
-2026-07-01,Prod 5,10,5,10,North,B2B
-`;
-      const uploadRes = await UploadService.csvUpload(scope, Buffer.from(csvWithRowErrors, 'utf8'), 'rows_with_errors.csv');
-      expect(uploadRes.created).toBe(1);
-      expect(uploadRes.warnings.length).toBe(4);
-    });
-  });
-
-  describe('12. BillsService Serialization & Assignments Edge Branches', () => {
+  describe('11. BillsService Serialization & Assignments Edge Branches', () => {
     it('covers getBillAssignments batches, wastage, over_returned, convertToPakka errors, and serialization edges', async () => {
       // 1. convertToPakka validations
       const pakkaBill = await BillsRepository.insertBill(scope, {

@@ -41,9 +41,6 @@ Every feature in InsightLoop has been audited across frontend UI components, API
 | **Workers** | Progressive Batches | **Fully implemented and verified** | `scripts/e2e_order_flow.mjs`, `apps/api/test/workers_deep.test.ts`| Deliver partial output, creates finished stock in real-time. |
 | **Workers** | Wage Calculation | **Fully implemented and verified** | `packages/shared/test/math.test.ts`, `apps/api/test/approved_fixes.test.ts` | Piece-rate calculations, automatically generated pay records. |
 | **Workers** | Partial & Full Pay | **Fully implemented and verified** | `apps/api/test/workers_deep.test.ts` | Partial payment recording and status transitions. |
-| **Insights** | Sales Spike Analysis| **Fully implemented and verified** | `apps/api/test/insights_deep.test.ts`, `apps/web/test/pages/insights.test.tsx` | Statistical anomaly detection, peak sales day isolation. |
-| **Data Ingestion** | Manual Entry | **Fully implemented and verified** | `apps/web/test/pages/upload.test.tsx`, `apps/api/test/b7_upload_rules.test.ts` | Manual sales records with automatic financial rollups. |
-| **Data Ingestion** | CSV File Upload | **Fully implemented and verified** | `apps/api/test/b7_upload_rules.test.ts`, `apps/web/test/pages/upload.test.tsx`| 10MB limit, BOM stripper, column header whitelist. |
 | **AI Assistant** | Natural Language Cmd | **Fully implemented and verified** | `apps/api/test/ai_deep.test.ts`, `apps/web/test/pages/chat.test.tsx` | Command parsing, export triggers, in-app navigation actions. |
 | **Profile & Settings** | Company Profile | **Fully implemented and verified** | `apps/api/test/profile.test.ts`, `apps/web/test/pages/profile.test.tsx` | Branding, GSTIN, Bank details, logo, stamp, signature. |
 | **Profile & Settings** | System Settings | **Fully implemented and verified** | `apps/api/test/profile.test.ts`, `apps/web/test/pages/settings.test.tsx` | Toggle real-time refresh, AI assistant, notifications. |
@@ -54,7 +51,7 @@ Every feature in InsightLoop has been audited across frontend UI components, API
 ## 2. Frontend Comprehensive Audit
 
 ### 2.1 Route & View Lifecycle Verification
-All 19 routed React views have been audited and verified across four essential lifecycle states: `[loading, empty, error, success]`:
+Routed React views have been audited and verified across four essential lifecycle states: `[loading, empty, error, success]`:
 
 1. **`LandingPage` (`/`)**:
    - Renders hero, feature showcase, pricing tier matrix, and contact form.
@@ -104,26 +101,20 @@ All 19 routed React views have been audited and verified across four essential l
 12. **`WarehousesPage` (`/inventory/warehouses`)**:
     - Management of storage locations, capacities, and contact managers.
     - Verified in `apps/web/test/pages/warehouses.test.tsx` (4 tests passing).
-13. **`InsightsPage` (`/insights`)**:
-    - Statistical anomaly detection with spike dates, affected products, and margin variances.
-    - Verified in `apps/web/test/pages/insights.test.tsx` (4 tests passing).
-14. **`WorkersPage` (`/workers`)**:
+13. **`WorkersPage` (`/workers`)**:
     - Worker directory, active/inactive filters, assignment history, and payout ledger.
     - Verified in `apps/web/test/pages/workers.test.tsx` (4 tests passing).
-15. **`UploadPage` (`/upload`)**:
-    - Dual ingestion: manual line entry and drag-and-drop CSV upload with validation error summary.
-    - Verified in `apps/web/test/pages/upload.test.tsx` (4 tests passing).
-16. **`ChatPage` (`/ai-assistant`)**:
+14. **`ChatPage` (`/ai-assistant`)**:
     - Natural language interactive assistant with suggested query pills.
     - Handles WebSocket messages (`command_response`, `error`, `session_status`) and executes in-app triggers (`navigate`, `download`).
     - Verified in `apps/web/test/pages/chat.test.tsx` (4 tests passing).
-17. **`ProfilePage` (`/profile`)**:
+15. **`ProfilePage` (`/profile`)**:
     - Multi-part form for company contact, GSTIN, banking coordinates, and media uploads (logo, stamp, signature).
     - Verified in `apps/web/test/pages/profile.test.tsx` (4 tests passing).
-18. **`SettingsPage` (`/settings`)**:
+16. **`SettingsPage` (`/settings`)**:
     - Workspace preferences (real-time toggle, AI features, email notifications).
     - Verified in `apps/web/test/pages/settings.test.tsx` (4 tests passing).
-19. **`ErrorBoundary`**:
+17. **`ErrorBoundary`**:
     - Global React error boundary with error recovery button and technical detail toggle.
     - Verified in `apps/web/test/pages/error-boundary.test.tsx` (8 tests passing).
 
@@ -194,4 +185,4 @@ During this functional audit, the following functional discrepancies were identi
 4. **Offline Test Port Allocation (`scripts/test_tenancy_security.mjs`, `scripts/test_chaos_resilience.mjs`, `scripts/run_contract_suite.mjs`)**:
    Eliminated rigid dependencies on pre-started servers on port 4000 by introducing dynamic in-process ephemeral server boots with port 0 binding.
 
-All 85 Express routes, 19 React pages, and 17 Make-to-Order lifecycle stages are verified fully functional and ready for production onboarding.
+Core Express routes, routed React pages, and the Make-to-Order lifecycle stages are verified functional and ready for production onboarding.

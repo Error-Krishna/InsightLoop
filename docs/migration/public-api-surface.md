@@ -17,7 +17,7 @@ This document catalogs registered Express API routes that are not directly invok
 ## 2. Media Asset & File Streaming
 | Method | Route | Classification | Justification |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/media/*` | Public Asset | GridFS / S3 file streaming endpoint for company logos, CSV imports, and bill attachments. |
+| `GET` | `/media/*` | Public Asset | GridFS / S3 file streaming endpoint for company logos, CSV exports, and attachments. |
 
 ## 3. Contact & Inbound Hooks
 | Method | Route | Classification | Justification |
@@ -42,7 +42,6 @@ This document catalogs registered Express API routes that are not directly invok
 | `POST` | `/api/v1/bills/:id/reopen-profit` | API Surface | Admin/correction endpoint to reopen confirmed profit calculation. |
 | `GET`  | `/api/v1/dashboard/overview` | API Surface | Consolidated dashboard overview payload for batch consumers. |
 | `GET`  | `/api/v1/dashboard/export/:type` | API Surface | CSV/Excel report streaming download endpoint for dashboard analytics. |
-| `GET`  | `/api/v1/insights` | API Surface | RESTful insights list retrieval. |
 | `GET`  | `/api/v1/inventory/movements` | API Surface | Audit and ledger retrieval endpoint for stock movements (raw issues, returns, production, shipments). |
 | `GET`  | `/api/v1/ai/config` | API Surface | Public capabilities and available model configuration for AI assistant. |
 | `POST` | `/api/v1/ai/command` | API Surface | HTTP REST fallback for AI command execution (alongside WebSocket). |
@@ -61,10 +60,6 @@ These routes are registered in Express to monitor uncataloged legacy traffic. Th
 | `ALL`  | `/login` | Shadow Route | Django legacy server-rendered login view monitor. |
 | `ALL`  | `/dashboard` | Shadow Route | Django legacy server-rendered dashboard HTML view monitor. |
 | `ALL`  | `/dashboard/api/*` | Shadow Route | Django legacy session-based dashboard API endpoints. |
-| `ALL`  | `/insights` | Shadow Route | Django legacy server-rendered insights HTML view monitor. |
-| `ALL`  | `/insights/*` | Shadow Route | Django legacy insights form delete/actions monitor. |
-| `ALL`  | `/upload` | Shadow Route | Django legacy server-rendered upload view monitor. |
-| `ALL`  | `/upload/*` | Shadow Route | Django legacy upload actions monitor. |
 | `ALL`  | `/distribution/*` | Shadow Route | Django legacy pay/material distribution HTML views monitor. |
 | `ALL`  | `/user/*` | Shadow Route | Django legacy user profile/billing/settings HTML views monitor. |
 | `ALL`  | `/aiexport` | Shadow Route | Django legacy server-rendered AI assistant HTML view monitor. |

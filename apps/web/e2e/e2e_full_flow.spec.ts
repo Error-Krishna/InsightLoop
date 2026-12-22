@@ -156,34 +156,7 @@ test.describe('D3: Playwright Dual-Stack End-to-End Enterprise Test Suite', () =
     await expect(page.getByText('E2E High Grade Silk')).toBeVisible({ timeout: 15000 });
   });
 
-  test('Flow 5: Upload CSV / Manual Entry & Dashboard shift', async ({ page, baseURL }) => {
-    await ensureLoggedIn(page, baseURL);
-
-    await page.goto(`${baseURL}/upload`);
-    await expect(page.getByText('Manual Entry')).toBeVisible();
-
-    // Fill manual entry record
-    const productInput = page.getByRole('textbox', { name: /product/i });
-    await productInput.fill('E2E Kashmiri Carpet');
-
-    const qtyInput = page.getByRole('spinbutton', { name: /quantity/i });
-    await qtyInput.fill('5');
-
-    const costInput = page.getByRole('spinbutton', { name: /production cost/i });
-    await costInput.fill('2000');
-
-    const priceInput = page.getByRole('spinbutton', { name: /selling price/i });
-    await priceInput.fill('4500');
-
-    const saveRecordBtn = page.getByRole('button', { name: 'Save Record' });
-    await saveRecordBtn.click();
-
-    // Verify navigation back to dashboard
-    await page.goto(`${baseURL}/dashboard`);
-    await expect(page.getByText('Total Revenue')).toBeVisible();
-  });
-
-  test('Flow 6: Signup → Login → Logout lifecycle flow', async ({ page, baseURL }) => {
+  test('Flow 5: Signup → Login → Logout lifecycle flow', async ({ page, baseURL }) => {
     const uniqueEmail = `e2e_user_${Date.now()}@flowtest.com`;
     await page.goto(`${baseURL}/signup`);
     await expect(page.locator('h1')).toContainText('Start your free trial');
@@ -350,7 +323,7 @@ test.describe('D3: Playwright Dual-Stack End-to-End Enterprise Test Suite', () =
     expect(pdfResponse.status()).toBe(200);
   });
 
-  test('Flow 9: CSV upload → live dashboard update via WebSocket broadcast', async ({ page, baseURL }) => {
+  test('Flow 9: Bill profit confirmation → live dashboard update via WebSocket broadcast', async ({ page, baseURL }) => {
     await ensureLoggedIn(page, baseURL);
 
     // Verify WebSocket connects on dashboard
@@ -366,26 +339,29 @@ test.describe('D3: Playwright Dual-Stack End-to-End Enterprise Test Suite', () =
 
     const nextFramePromise = ws.waitForEvent('framereceived', { timeout: 15000 }).catch(() => null);
 
-    // Post manual record via API
+    // Create a bill and confirm profit via API
     const token = await page.evaluate(() => localStorage.getItem('insightloop_access_token'));
-    const response = await page.request.post(`${baseURL}/api/v1/upload/manual/`, {
+    const billResp = await page.request.post(`${baseURL}/api/v1/bills/kacha`, {
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       data: {
-        date: '2026-10-16',
-        product: 'E2E Realtime Goods',
-        category: 'Apparel',
-        quantity: 10,
-        production_cost: 1000,
-        selling_price: 2500,
-        region: 'North',
-        customer_type: 'Retail',
+        buyer: { name: 'E2E Realtime Buyer' },
+        products: [{ name: 'E2E Realtime Goods', quantity: 10, rate: 2500, unit: 'pcs' }],
       },
-
     });
-    expect(response.status()).toBe(201);
+    expect(billResp.status()).toBe(201);
+    const createdBill = await billResp.json();
+
+    const confirmResp = await page.request.post(`${baseURL}/api/v1/bills/${createdBill.id}/confirm-profit`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      data: {},
+    });
+    expect(confirmResp.status()).toBe(200);
 
     await nextFramePromise;
     expect(frameCount).toBeGreaterThanOrEqual(1);
@@ -437,9 +413,7 @@ test.describe('D3: Playwright Dual-Stack End-to-End Enterprise Test Suite', () =
       '/inventory/semi-finished',
       '/inventory/raw',
       '/inventory/warehouses',
-      '/insights',
       '/workers',
-      '/upload',
       '/ai-assistant',
       '/profile',
       '/settings',

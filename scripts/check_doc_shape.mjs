@@ -59,8 +59,6 @@ const testItemId = new ObjectId();
 const testAssignId = new ObjectId();
 const testPayId = new ObjectId();
 const testBillId = new ObjectId();
-const testUploadId = new ObjectId();
-const testInsightId = new ObjectId();
 const testContactId = new ObjectId();
 
 let checkedDocs = 0;
@@ -263,41 +261,7 @@ try {
     updated_at: new Date(),
   });
 
-  // 9. BusinessData (upload - Django BusinessData has no created_at/updated_at)
-  await db.collection('business_data').insertOne({
-    _id: testUploadId,
-    company_id: testCompanyId,
-    date: new Date(),
-    product: 'Pure Pashmina Shawl',
-    category: 'Apparel',
-    quantity: 5,
-    production_cost: 1800,
-    selling_price: 3500,
-  });
-
-  // 10. FinancialSummary (collection financial_summaries)
-  await db.collection('financial_summaries').insertOne({
-    company_id: testCompanyId,
-    timestamp: new Date(),
-    total_revenue: 17500,
-    total_profit: 8500,
-    worker_payments: 1500,
-    active_workers: 1,
-  });
-
-  // 11. Insight
-  await db.collection('insights').insertOne({
-    _id: testInsightId,
-    company_id: testCompanyId,
-    title: 'Pashmina Margin Optimization',
-    description: 'High unit profit margin on luxury apparel segment.',
-    labels: ['Q1', 'Q2', 'Q3', 'Q4'],
-    data_points: [12000, 15000, 18000, 22000],
-    note: 'Sustained seasonal demand',
-    created_at: new Date(),
-  });
-
-  // 12. ContactMessage
+  // 9. ContactMessage
   await db.collection('contact_message').insertOne({
     _id: testContactId,
     name: 'Enterprise Client',
@@ -482,9 +446,6 @@ try {
   await db.collection('material_assignments').deleteMany({ company_id: testCompanyId });
   await db.collection('pay_records').deleteMany({ company_id: testCompanyId });
   await db.collection('bills').deleteMany({ company_id: testCompanyId });
-  await db.collection('business_data').deleteMany({ company_id: testCompanyId });
-  await db.collection('financial_summaries').deleteMany({ company_id: testCompanyId });
-  await db.collection('insights').deleteMany({ company_id: testCompanyId });
   await db.collection('contact_message').deleteMany({ _id: testContactId });
   await client.close();
 }

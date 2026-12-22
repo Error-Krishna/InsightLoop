@@ -108,9 +108,7 @@ graph TD
     DashLayout --> SemiInv["/inventory/semi-finished (SemiFinishedInventoryPage)"]
     DashLayout --> RawInv["/inventory/raw (RawInventoryPage)"]
     DashLayout --> Warehouses["/inventory/warehouses (WarehousesPage)"]
-    DashLayout --> Insights["/insights (InsightsPage)"]
     DashLayout --> Workers["/workers (WorkersPage)"]
-    DashLayout --> Upload["/upload (UploadPage)"]
     DashLayout --> Chat["/ai-assistant (ChatPage)"]
     DashLayout --> Profile["/profile (ProfilePage)"]
     DashLayout --> Settings["/settings (SettingsPage)"]
@@ -156,9 +154,8 @@ flowchart LR
 | **`inventory`** | Warehouses, stock ledger, raw materials, finished goods, live in-progress WIP view | `mongodb` native driver | `inventory_items`, `warehouses`, `stock_movements` | Stock depletion, duplicate SKU. Handled via atomic `$inc` with conditional filters (`quantity: { $gte: required }`). |
 | **`workers`** | Artisans/workers registry, material assignments, batch deliveries, wage pay records | `shared/math` | `workers`, `material_assignments`, `pay_records` | Over-allocation of orders, duplicate batch submissions. Handled via atomic batch progress updates and immutable completed assignment states. |
 | **`bills`** | Make-to-Order billing (Kacha & Pakka), invoice sequencing, payment tracking, shipments, profit audit | `pdfkit`, `whatsapp`, `shared/math` | `bills`, `counters`, `stock_movements` | Counter race conditions, shipments exceeding produced quantity. Handled via atomic `findAndModify` invoice counters and 2-phase conditional shipment deductions. |
-| **`dashboard`**| Real-time KPIs, revenue/expense summaries, profit trends, worker payouts, CSV export | `shared/math`, `storage` | `bills`, `pay_records`, `business_data` | Date range boundary mismatches. Mitigated via zoned date utility (`timezone.ts`). |
-| **`insights`** | Automated business trend detection, sales spikes, regional top-sellers | `mongodb` aggregation | `insights`, `business_data` | Insufficient data points. Returns safe empty states without unhandled exceptions. |
-| **`upload`** | Manual historical sales ingestion, CSV upload with schema parsing and financial rollups | `csv-parse`, `multer` | `business_data`, `financial_summaries` | Path traversal, corrupted headers, oversized payloads. Handled via 10MB memory buffer limit, BOM stripping, and column header whitelisting. |
+| **`dashboard`**| Real-time KPIs, revenue/expense summaries, profit trends, worker payouts, CSV export | `shared/math`, `storage` | `bills`, `pay_records` | Date range boundary mismatches. Mitigated via zoned date utility (`timezone.ts`). |
+| **`storage`** | Media and CSV export persistence via GridFS or S3 with path traversal validation | `mongodb` GridFS, `@aws-sdk/client-s3` | `app_media.files`, `app_media.chunks` | Path traversal or invalid filenames. Enforced via `validateStoragePath`. |
 | **`ai`** | Natural language operational assistant, direct navigation triggers, on-demand exports | `dashboard.service` | Dynamic read models | Unknown query syntax. Returns structured fallback message with suggested prompts. |
 | **`profile`** | Company branding, bank details, GST credentials, media uploads (logo, stamp, signature) | `multer`, `storage` | `user`, `company` | Upload path traversal. Sanitized via alphanumeric regex filename filtering. |
 | **`health`** | System liveness (`/health`), readiness (`/health/ready`), detailed diagnostics (`/health/detailed`), Prometheus metrics | `os`, `process`, `mongo` | Diagnostic pings | Token verification failure (403), database down (503). |

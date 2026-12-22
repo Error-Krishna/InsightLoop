@@ -4,14 +4,10 @@
   "body": {
     "interval": "monthly",
     "labels": [
-      "Aug 2026",
-      "Sep 2026",
       "Oct 2026"
     ],
     "profit": [
-      80000,
-      150000,
-      75000
+      15000
     ]
   }
 }

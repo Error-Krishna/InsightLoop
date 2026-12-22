@@ -50,14 +50,6 @@
 
 ---
 
-### Issue 6: CSV Upload Rejection: "Missing required columns"
-- **Symptom**: In **Upload -> CSV Upload**, the file is rejected with a list of missing columns.
-- **Cause**: Historical sales CSV files must contain the exact column headers expected by the analytics engine:
-  - `date`, `product`, `category`, `quantity`, `production_cost`, `selling_price`, `region`, `customer_type`.
-- **Resolution**: Download the sample CSV template from the Upload screen, copy your data into the matching column headers, and upload again.
-
----
-
 ## 2. Escalation & Contact Support
 
 If you encounter an issue not resolved above:

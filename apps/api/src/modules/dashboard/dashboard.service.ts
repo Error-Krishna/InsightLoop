@@ -1,6 +1,6 @@
 import { ObjectId, type Document } from 'mongodb';
 import { DashboardRepository } from './dashboard.repository.js';
-import { StorageService } from '../upload/storage.service.js';
+import { StorageService } from '../storage/storage.service.js';
 import { env } from '../../config/env.js';
 import {
   calcChange,
@@ -61,38 +61,6 @@ export class DashboardService {
     return {
       revenue: Math.round(totalRevenue * 100) / 100,
       profit: Math.round(totalProfit * 100) / 100,
-    };
-  }
-
-  static async getUploadedDataFinancials(scope: TenantScope, startDt?: Date, endDt?: Date) {
-    const match: Record<string, unknown> = {};
-
-    if (startDt || endDt) {
-      const dateRange: Record<string, unknown> = {};
-      if (startDt) dateRange.$gte = startDt;
-      if (endDt) dateRange.$lte = endDt;
-      match.date = dateRange;
-    }
-
-    const pipeline = [
-      { $match: match },
-      {
-        $group: {
-          _id: null,
-          total_revenue: { $sum: { $multiply: ['$quantity', '$selling_price'] } },
-          total_cost: { $sum: { $multiply: ['$quantity', '$production_cost'] } },
-        },
-      },
-    ];
-
-    const results = await DashboardRepository.aggregateBusinessData(scope, pipeline);
-    const result = results[0] || {};
-    const totalRevenue = Number(result.total_revenue) || 0;
-    const totalCost = Number(result.total_cost) || 0;
-
-    return {
-      revenue: Math.round(totalRevenue * 100) / 100,
-      profit: Math.round((totalRevenue - totalCost) * 100) / 100,
     };
   }
 
@@ -173,15 +141,14 @@ export class DashboardService {
   }
 
   static async getLiveFinancialSummary(scope: TenantScope) {
-    const [bills, uploaded, workerPaid, unlinkedWorkerPaid] = await Promise.all([
+    const [bills, workerPaid, unlinkedWorkerPaid] = await Promise.all([
       this.getBillFinancials(scope),
-      this.getUploadedDataFinancials(scope),
       this.getWorkerPaymentsPaid(scope),
       this.getUnlinkedWorkerPaymentsPaid(scope),
     ]);
 
-    const totalRevenue = Math.round((bills.revenue + uploaded.revenue) * 100) / 100;
-    const totalProfit = Math.round((bills.profit + uploaded.profit - unlinkedWorkerPaid) * 100) / 100;
+    const totalRevenue = Math.round(bills.revenue * 100) / 100;
+    const totalProfit = Math.round((bills.profit - unlinkedWorkerPaid) * 100) / 100;
 
     return {
       total_revenue: totalRevenue,
@@ -189,7 +156,6 @@ export class DashboardService {
       worker_payments: workerPaid,
       breakdown: {
         bills: { revenue: bills.revenue, profit: bills.profit },
-        uploaded_data: { revenue: uploaded.revenue, profit: uploaded.profit },
       },
     };
   }
@@ -202,21 +168,17 @@ export class DashboardService {
 
     const [
       bills,
-      uploaded,
       workerPaid,
       unlinkedWorkerPaid,
       prevBills,
-      prevUploaded,
       prevUnlinkedWorkerPaid,
       activeWorkers,
       prevWorkers,
     ] = await Promise.all([
       this.getBillFinancials(scope),
-      this.getUploadedDataFinancials(scope),
       this.getWorkerPaymentsPaid(scope),
       this.getUnlinkedWorkerPaymentsPaid(scope),
       this.getBillFinancials(scope, prevMonthStart, prevMonthEnd),
-      this.getUploadedDataFinancials(scope, prevMonthStart, prevMonthEnd),
       this.getUnlinkedWorkerPaymentsPaid(scope, prevMonthStart, prevMonthEnd),
       DashboardRepository.countWorkers(scope, { is_active: true }),
       DashboardRepository.countWorkers(scope, {
@@ -225,11 +187,11 @@ export class DashboardService {
       }),
     ]);
 
-    const liveTotalRevenue = Math.round((bills.revenue + uploaded.revenue) * 100) / 100;
-    const liveTotalProfit = Math.round((bills.profit + uploaded.profit - unlinkedWorkerPaid) * 100) / 100;
+    const liveTotalRevenue = Math.round(bills.revenue * 100) / 100;
+    const liveTotalProfit = Math.round((bills.profit - unlinkedWorkerPaid) * 100) / 100;
 
-    const prevRevenue = Math.round((prevBills.revenue + prevUploaded.revenue) * 100) / 100;
-    const prevProfit = Math.round((prevBills.profit + prevUploaded.profit - prevUnlinkedWorkerPaid) * 100) / 100;
+    const prevRevenue = Math.round(prevBills.revenue * 100) / 100;
+    const prevProfit = Math.round((prevBills.profit - prevUnlinkedWorkerPaid) * 100) / 100;
 
     return {
       total_revenue: liveTotalRevenue,
@@ -237,7 +199,6 @@ export class DashboardService {
       worker_payments: workerPaid,
       breakdown: {
         bills: { revenue: bills.revenue, profit: bills.profit },
-        uploaded_data: { revenue: uploaded.revenue, profit: uploaded.profit },
       },
       active_workers: activeWorkers,
       revenue_change: calcChange(prevRevenue, liveTotalRevenue),
@@ -289,47 +250,9 @@ export class DashboardService {
     preloadedBillSeries?: Record<string, { revenue: number; profit: number }>
   ) {
     const { startDt, endDt } = this.buildDateRange(months);
+    const billSeries = preloadedBillSeries ?? (await this.getBillMonthlySeries(scope, startDt, endDt));
 
-    const pipeline = [
-      {
-        $match: {
-          date: { $gte: startDt, $lte: endDt },
-        },
-      },
-      {
-        $group: {
-          _id: {
-            year: { $year: { date: '$date', timezone: env.APP_TIME_ZONE } },
-            month: { $month: { date: '$date', timezone: env.APP_TIME_ZONE } },
-          },
-          total_revenue: { $sum: { $multiply: ['$quantity', '$selling_price'] } },
-          total_expenses: { $sum: { $multiply: ['$quantity', '$production_cost'] } },
-        },
-      },
-      { $sort: { '_id.year': 1 as const, '_id.month': 1 as const } },
-    ];
-
-    const [bizResults, billSeries] = await Promise.all([
-      DashboardRepository.aggregateBusinessData(scope, pipeline),
-      preloadedBillSeries ? Promise.resolve(preloadedBillSeries) : this.getBillMonthlySeries(scope, startDt, endDt),
-    ]);
-
-    const combined: Record<string, [number, number]> = {};
-    for (const r of bizResults) {
-      const idObj = r._id as { year: number; month: number };
-      const key = `${idObj.year}-${idObj.month}`;
-      combined[key] = [Number(r.total_revenue) || 0, Number(r.total_expenses) || 0];
-    }
-
-    for (const [key, bill] of Object.entries(billSeries)) {
-      if (!combined[key]) {
-        combined[key] = [0.0, 0.0];
-      }
-      combined[key][0] += bill.revenue;
-      combined[key][1] += Math.max(bill.revenue - bill.profit, 0);
-    }
-
-    const sortedKeys = Object.keys(combined).sort((a, b) => {
+    const sortedKeys = Object.keys(billSeries).sort((a, b) => {
       const [y1, m1] = a.split('-').map(Number);
       const [y2, m2] = b.split('-').map(Number);
       return y1 !== y2 ? y1 - y2 : m1 - m2;
@@ -341,9 +264,10 @@ export class DashboardService {
 
     for (const key of sortedKeys) {
       const [year, month] = key.split('-').map(Number);
+      const bill = billSeries[key];
       labels.push(`${MONTH_ABBR[month - 1]} ${year}`);
-      revenue.push(Math.round(combined[key][0] * 100) / 100);
-      expenses.push(Math.round(combined[key][1] * 100) / 100);
+      revenue.push(Math.round(bill.revenue * 100) / 100);
+      expenses.push(Math.round(Math.max(bill.revenue - bill.profit, 0) * 100) / 100);
     }
 
     return { labels, revenue, expenses };
@@ -357,42 +281,54 @@ export class DashboardService {
   ) {
     const { startDt, endDt } = this.buildDateRange(months);
 
-    let groupId: Record<string, unknown>;
-    if (interval === 'daily') {
-      groupId = {
-        year: { $year: { date: '$date', timezone: env.APP_TIME_ZONE } },
-        month: { $month: { date: '$date', timezone: env.APP_TIME_ZONE } },
-        day: { $dayOfMonth: { date: '$date', timezone: env.APP_TIME_ZONE } },
-      };
-    } else if (interval === 'weekly') {
-      groupId = {
-        year: { $year: { date: '$date', timezone: env.APP_TIME_ZONE } },
-        week: { $week: { date: '$date', timezone: env.APP_TIME_ZONE } },
-      };
-    } else {
-      groupId = {
-        year: { $year: { date: '$date', timezone: env.APP_TIME_ZONE } },
-        month: { $month: { date: '$date', timezone: env.APP_TIME_ZONE } },
-      };
+    if (interval === 'monthly') {
+      const billSeries = preloadedBillSeries ?? (await this.getBillMonthlySeries(scope, startDt, endDt));
+      const sortedKeys = Object.keys(billSeries).sort((a, b) => {
+        const [y1, m1] = a.split('-').map(Number);
+        const [y2, m2] = b.split('-').map(Number);
+        return y1 !== y2 ? y1 - y2 : m1 - m2;
+      });
+
+      const labels: string[] = [];
+      const profit: number[] = [];
+
+      for (const key of sortedKeys) {
+        const [year, month] = key.split('-').map(Number);
+        labels.push(`${MONTH_ABBR[month - 1]} ${year}`);
+        profit.push(Math.round(billSeries[key].profit * 100) / 100);
+      }
+
+      return { labels, profit, interval };
     }
 
-    const pipeline = [
+    const groupId =
+      interval === 'daily'
+        ? {
+            year: { $year: { date: '$profit_confirmed_at', timezone: env.APP_TIME_ZONE } },
+            month: { $month: { date: '$profit_confirmed_at', timezone: env.APP_TIME_ZONE } },
+            day: { $dayOfMonth: { date: '$profit_confirmed_at', timezone: env.APP_TIME_ZONE } },
+          }
+        : interval === 'weekly'
+          ? {
+              year: { $year: { date: '$profit_confirmed_at', timezone: env.APP_TIME_ZONE } },
+              week: { $week: { date: '$profit_confirmed_at', timezone: env.APP_TIME_ZONE } },
+            }
+          : {
+              year: { $year: { date: '$profit_confirmed_at', timezone: env.APP_TIME_ZONE } },
+              month: { $month: { date: '$profit_confirmed_at', timezone: env.APP_TIME_ZONE } },
+            };
+
+    const pipeline: Document[] = [
       {
         $match: {
-          date: { $gte: startDt, $lte: endDt },
+          profit_confirmed: true,
+          profit_confirmed_at: { $gte: startDt, $lte: endDt },
         },
       },
       {
         $group: {
           _id: groupId,
-          total_profit: {
-            $sum: {
-              $subtract: [
-                { $multiply: ['$quantity', '$selling_price'] },
-                { $multiply: ['$quantity', '$production_cost'] },
-              ],
-            },
-          },
+          total_profit: { $sum: { $ifNull: ['$profit_confirmed_amount', 0] } },
         },
       },
       {
@@ -405,40 +341,7 @@ export class DashboardService {
       },
     ];
 
-    const results = await DashboardRepository.aggregateBusinessData(scope, pipeline);
-
-    if (interval === 'monthly') {
-      const billSeries = preloadedBillSeries ?? (await this.getBillMonthlySeries(scope, startDt, endDt));
-      const combined: Record<string, number> = {};
-
-      for (const r of results) {
-        const idObj = r._id as { year: number; month: number };
-        const key = `${idObj.year}-${idObj.month}`;
-        combined[key] = Number(r.total_profit) || 0;
-      }
-
-      for (const [key, bill] of Object.entries(billSeries)) {
-        combined[key] = (combined[key] || 0) + bill.profit;
-      }
-
-      const sortedKeys = Object.keys(combined).sort((a, b) => {
-        const [y1, m1] = a.split('-').map(Number);
-        const [y2, m2] = b.split('-').map(Number);
-        return y1 !== y2 ? y1 - y2 : m1 - m2;
-      });
-
-      const labels: string[] = [];
-      const profit: number[] = [];
-
-      for (const key of sortedKeys) {
-        const [year, month] = key.split('-').map(Number);
-        labels.push(`${MONTH_ABBR[month - 1]} ${year}`);
-        profit.push(Math.round(combined[key] * 100) / 100);
-      }
-
-      return { labels, profit, interval };
-    }
-
+    const results = await DashboardRepository.aggregateBills(scope, pipeline);
     const labels: string[] = [];
     const profit: number[] = [];
 
@@ -451,7 +354,7 @@ export class DashboardService {
       } else {
         labels.push(`${MONTH_ABBR[(idObj.month ?? 1) - 1]} ${idObj.year}`);
       }
-      profit.push(Number(r.total_profit) || 0);
+      profit.push(Math.round((Number(r.total_profit) || 0) * 100) / 100);
     }
 
     return { labels, profit, interval };
@@ -631,28 +534,8 @@ export class DashboardService {
     const lines: string[] = [];
 
     if (reportType === 'business_trends') {
-      const [dataList, confirmedBills] = await Promise.all([
-        DashboardRepository.findBusinessData(scope),
-        DashboardRepository.findBills(scope, { profit_confirmed: true }),
-      ]);
+      const confirmedBills = await DashboardRepository.findBills(scope, { profit_confirmed: true });
       lines.push(toCsvRow(['Date', 'Product', 'Category', 'Quantity Sold', 'Production Cost', 'Selling Price', 'Revenue', 'Profit']));
-      for (const d of dataList) {
-        const qty = Number(d.quantity) || 0;
-        const prodCost = Number(d.production_cost) || 0;
-        const sellPrice = Number(d.selling_price) || 0;
-        const rev = qty * sellPrice;
-        const profit = rev - (qty * prodCost);
-        lines.push(toCsvRow([
-          formatDate(d.date),
-          d.product ?? '',
-          d.category ?? '',
-          qty,
-          prodCost,
-          sellPrice,
-          rev,
-          profit,
-        ]));
-      }
       for (const bill of confirmedBills) {
         const bDate = formatDate(bill.profit_confirmed_at ?? bill.created_at);
         const products = Array.isArray(bill.products)
@@ -774,43 +657,16 @@ export class DashboardService {
         ]));
       }
     } else if (reportType === 'complete_analytics') {
-      const [financials, liveSummary, insights] = await Promise.all([
-        DashboardRepository.findFinancialSummaries(scope),
-        this.getSummaryData(scope),
-        DashboardRepository.findInsights(scope),
-      ]);
+      const liveSummary = await this.getSummaryData(scope);
       lines.push('Financial Summary');
       lines.push(toCsvRow(['Timestamp', 'Total Revenue', 'Total Profit', 'Worker Payments', 'Active Workers']));
-      if (financials.length > 0) {
-        for (const fin of financials) {
-          lines.push(toCsvRow([
-            formatDate(fin.timestamp),
-            Number(fin.total_revenue) || 0,
-            Number(fin.total_profit) || 0,
-            Number(fin.worker_payments) || 0,
-            Number(fin.active_workers) || 0,
-          ]));
-        }
-      } else {
-        lines.push(toCsvRow([
-          formatDate(new Date()),
-          liveSummary.total_revenue,
-          liveSummary.total_profit,
-          liveSummary.worker_payments,
-          liveSummary.active_workers,
-        ]));
-      }
-      lines.push('');
-      lines.push('Business Insights');
-      lines.push(toCsvRow(['Title', 'Description', 'Created At']));
-      for (const ins of insights) {
-        const desc = String(ins.description ?? '');
-        lines.push(toCsvRow([
-          ins.title ?? '',
-          desc.length > 100 ? desc.slice(0, 100) + '...' : desc,
-          formatDate(ins.created_at),
-        ]));
-      }
+      lines.push(toCsvRow([
+        formatDate(new Date()),
+        liveSummary.total_revenue,
+        liveSummary.total_profit,
+        liveSummary.worker_payments,
+        liveSummary.active_workers,
+      ]));
     }
 
     const csvContent = lines.join('\n') + '\n';

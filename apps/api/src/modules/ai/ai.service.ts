@@ -17,26 +17,11 @@ export class AiService {
     };
   }
 
-  static async getInsightData(scope: TenantScope, insightType: string) {
+  static async getAnalyticsData(scope: TenantScope, metricType: string) {
     const endDate = new Date();
     const startDate = new Date(endDate.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-    if (insightType === 'revenue_trends') {
-      const bizPipeline = [
-        {
-          $match: {
-            date: { $gte: startDate, $lte: endDate },
-          },
-        },
-        {
-          $group: {
-            _id: { $dateToString: { format: '%Y-%m-%d', date: '$date' } },
-            total_revenue: { $sum: { $multiply: ['$quantity', '$selling_price'] } },
-          },
-        },
-        { $sort: { _id: 1 as const } },
-      ];
-
+    if (metricType === 'revenue_trends') {
       const billPipeline = [
         {
           $match: {
@@ -75,48 +60,20 @@ export class AiService {
         { $sort: { _id: 1 as const } },
       ];
 
-      const [bizResults, billResults] = await Promise.all([
-        AiRepository.aggregateBusinessData<{ _id: string; total_revenue: number }>(scope, bizPipeline),
-        AiRepository.aggregateBills<{ _id: string; total_revenue: number }>(scope, billPipeline),
-      ]);
+      const billResults = await AiRepository.aggregateBills<{ _id: string; total_revenue: number }>(
+        scope,
+        billPipeline
+      );
 
-      const merged = new Map<string, number>();
-      for (const r of [...bizResults, ...billResults]) {
-        if (!r._id) continue;
-        merged.set(r._id, (merged.get(r._id) ?? 0) + (Number(r.total_revenue) || 0));
-      }
-
-      return Array.from(merged.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, revenue]) => ({
-          date,
-          revenue: Math.round(revenue * 100) / 100,
+      return billResults
+        .filter((r) => Boolean(r._id))
+        .map((r) => ({
+          date: r._id,
+          revenue: Math.round((Number(r.total_revenue) || 0) * 100) / 100,
         }));
     }
 
-    if (insightType === 'profit_analysis') {
-      const bizPipeline = [
-        {
-          $match: {
-            date: { $gte: startDate, $lte: endDate },
-          },
-        },
-        {
-          $group: {
-            _id: { $dateToString: { format: '%Y-%m-%d', date: '$date' } },
-            total_profit: {
-              $sum: {
-                $subtract: [
-                  { $multiply: ['$quantity', '$selling_price'] },
-                  { $multiply: ['$quantity', '$production_cost'] },
-                ],
-              },
-            },
-          },
-        },
-        { $sort: { _id: 1 as const } },
-      ];
-
+    if (metricType === 'profit_analysis') {
       const billPipeline = [
         {
           $match: {
@@ -141,26 +98,20 @@ export class AiService {
         { $sort: { _id: 1 as const } },
       ];
 
-      const [bizResults, billResults] = await Promise.all([
-        AiRepository.aggregateBusinessData<{ _id: string; total_profit: number }>(scope, bizPipeline),
-        AiRepository.aggregateBills<{ _id: string; total_profit: number }>(scope, billPipeline),
-      ]);
+      const billResults = await AiRepository.aggregateBills<{ _id: string; total_profit: number }>(
+        scope,
+        billPipeline
+      );
 
-      const merged = new Map<string, number>();
-      for (const r of [...bizResults, ...billResults]) {
-        if (!r._id) continue;
-        merged.set(r._id, (merged.get(r._id) ?? 0) + (Number(r.total_profit) || 0));
-      }
-
-      return Array.from(merged.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, profit]) => ({
-          date,
-          profit: Math.round(profit * 100) / 100,
+      return billResults
+        .filter((r) => Boolean(r._id))
+        .map((r) => ({
+          date: r._id,
+          profit: Math.round((Number(r.total_profit) || 0) * 100) / 100,
         }));
     }
 
-    if (insightType === 'worker_performance') {
+    if (metricType === 'worker_performance') {
       const workers = await AiRepository.findActiveWorkers(scope);
       if (workers.length === 0) return [];
 
@@ -291,12 +242,6 @@ export class AiService {
       } else if (['dashboard', 'home', 'overview'].some((kw) => cmd.includes(kw))) {
         response.action = 'navigate';
         response.url = '/dashboard';
-      } else if (['insight', 'analysis', 'findings'].some((kw) => cmd.includes(kw))) {
-        response.action = 'navigate';
-        response.url = '/insights';
-      } else if (['upload', 'import', 'data'].some((kw) => cmd.includes(kw))) {
-        response.action = 'navigate';
-        response.url = '/upload';
       } else if (['workers', 'staff'].some((kw) => cmd.includes(kw))) {
         response.action = 'navigate';
         response.url = '/workers';
@@ -308,15 +253,15 @@ export class AiService {
         response.url = '/inventory/finished';
       } else if (['show', 'display', 'what is', 'how much'].some((kw) => cmd.includes(kw))) {
         if (['revenue', 'income', 'sales'].some((kw) => cmd.includes(kw))) {
-          const data = await this.getInsightData(scope, 'revenue_trends');
+          const data = await this.getAnalyticsData(scope, 'revenue_trends');
           response.action = 'display';
           response.content = JSON.stringify({ type: 'revenue_trends', data });
         } else if (['profit', 'earnings', 'margin'].some((kw) => cmd.includes(kw))) {
-          const data = await this.getInsightData(scope, 'profit_analysis');
+          const data = await this.getAnalyticsData(scope, 'profit_analysis');
           response.action = 'display';
           response.content = JSON.stringify({ type: 'profit_analysis', data });
         } else if (['worker', 'staff', 'labor', 'productivity'].some((kw) => cmd.includes(kw))) {
-          const data = await this.getInsightData(scope, 'worker_performance');
+          const data = await this.getAnalyticsData(scope, 'worker_performance');
           response.action = 'display';
           response.content = JSON.stringify({ type: 'worker_performance', data });
         } else {
