@@ -24,6 +24,16 @@ services:
         sync: false
       - key: MONGODB_DB_NAME
         sync: false
+      - key: MONGODB_MAX_POOL_SIZE
+        value: 50
+      - key: MONGODB_MIN_POOL_SIZE
+        value: 5
+      - key: MONGODB_SERVER_SELECTION_TIMEOUT_MS
+        value: 5000
+      - key: MONGODB_SOCKET_TIMEOUT_MS
+        value: 30000
+      - key: HTTP_REQUEST_TIMEOUT_MS
+        value: 30000
       - key: JWT_SECRET
         sync: false
       - key: JWT_ACCESS_EXPIRES_IN
@@ -39,7 +49,13 @@ services:
       - key: WHATSAPP_PROVIDER
         sync: false
       - key: REHASH_PASSWORDS_ON_LOGIN
-        value: false
+        value: true
+      - key: ARGON2_MEMORY_COST
+        value: 19456
+      - key: ARGON2_TIME_COST
+        value: 2
+      - key: ARGON2_PARALLELISM
+        value: 1
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: AUTH_RATE_LIMIT_WINDOW_MS

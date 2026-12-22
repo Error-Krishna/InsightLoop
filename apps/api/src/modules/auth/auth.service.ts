@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { AuthRepository, type CompanyDoc } from './auth.repository.js';
-import { hashPassword, verifyPassword } from '../../utils/crypto.js';
+import { hashPasswordAsync, needsPasswordRehash, verifyPasswordAsync } from '../../utils/crypto.js';
+import { getActiveTransactionSession, withOptionalTransaction } from '../../db/transaction.js';
 import { BadRequestError, UnauthorizedError, BadGatewayError } from '../../utils/errors.js';
 import { generateTokens, verifyToken } from '../../utils/jwt.js';
 import { env } from '../../config/env.js';
@@ -10,19 +11,25 @@ import crypto from 'node:crypto';
 
 export class AuthService {
   static async login(input: LoginInput) {
-    const user = await AuthRepository.findUserByEmail(input.email);
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const user = await AuthRepository.findUserByEmail(normalizedEmail);
 
     if (!user?.password) {
       throw new UnauthorizedError('Invalid email or password.');
     }
 
-    const isValid = verifyPassword(input.password, user.password);
+    const isValid = await verifyPasswordAsync(input.password, user.password);
     if (!isValid) {
       throw new UnauthorizedError('Invalid email or password.');
     }
 
-    // Update last login
-    await AuthRepository.updateLastLogin(user._id);
+    let rehashedPassword: string | undefined;
+    if (env.REHASH_PASSWORDS_ON_LOGIN && needsPasswordRehash(user.password)) {
+      rehashedPassword = await hashPasswordAsync(input.password);
+    }
+
+    // Update last login (and gradually upgrade hash to Argon2id when enabled)
+    await AuthRepository.updateLastLogin(user._id, rehashedPassword);
 
     // Fetch associated company
     let company = null;
@@ -54,12 +61,12 @@ export class AuthService {
   }
 
   static async signup(input: SignupInput) {
-    const existing = await AuthRepository.findUserByEmail(input.email);
+    const email = input.email.trim().toLowerCase();
+    const existing = await AuthRepository.findUserByEmail(email);
     if (existing) {
       throw new BadRequestError('Email already registered.');
     }
 
-    const email = input.email.trim().toLowerCase();
     const companyName = (input.company ?? input.company_name ?? `${input.name}'s Company`).trim();
     const companyId = crypto.randomUUID();
 
@@ -78,15 +85,13 @@ export class AuthService {
       },
     };
 
-    const compId = await AuthRepository.createCompany(companyDoc);
-    const hashedPassword = hashPassword(input.password);
+    const hashedPassword = await hashPasswordAsync(input.password);
 
-    const userDoc = {
+    const userDocBase = {
       name: input.name.trim(),
       email,
       username: email.split('@')[0],
       password: hashedPassword,
-      company: compId,
       subscription: 'Pro Plan (₹499/mo)',
       notifications: { comments: true, weekly_summary: false, updates: true },
       created_at: new Date(),
@@ -94,11 +99,20 @@ export class AuthService {
     };
 
     let userId: ObjectId;
+    let nonTxCompanyId: ObjectId | null = null;
     try {
-      userId = await AuthRepository.createUser(userDoc);
+      const { result } = await withOptionalTransaction(async () => {
+        const compId = await AuthRepository.createCompany(companyDoc);
+        if (!getActiveTransactionSession()) {
+          nonTxCompanyId = compId;
+        }
+        return AuthRepository.createUser({ ...userDocBase, company: compId });
+      });
+      userId = result;
     } catch (err: unknown) {
-      // Clean up orphan company if signup fails
-      await AuthRepository.deleteCompanyById(compId);
+      if (nonTxCompanyId) {
+        await AuthRepository.deleteCompanyById(nonTxCompanyId);
+      }
       const isDupKey =
         (err as { code?: number })?.code === 11000 ||
         /E11000|duplicate key/i.test((err as Error)?.message || '');
@@ -199,43 +213,53 @@ export class AuthService {
 
     if (!user) {
       const companyId = crypto.randomUUID();
-      const compId = await AuthRepository.createCompany({
-        company_id: companyId,
-        name: `${name}'s Company`,
-        email,
-        business_type: 'Data & Insights Platform',
-        workspace_settings: {
-          realtime_dashboard_refresh: true,
-          jwt_session_authentication: true,
-          ai_assistant_enabled: true,
-          inventory_workspace_mode: true,
-        },
-        created_at: new Date(),
-        updated_at: new Date(),
-      });
-
-      const randomPassword = hashPassword(crypto.randomBytes(32).toString('hex'));
+      const randomPassword = await hashPasswordAsync(crypto.randomBytes(32).toString('hex'));
+      let nonTxCompId: ObjectId | null = null;
       try {
-        const userId = await AuthRepository.createUser({
-          name,
-          email,
-          username: email.split('@')[0],
-          password: randomPassword,
-          company: compId,
-          subscription: 'Pro Plan (₹499/mo)',
-          notifications: { comments: true, weekly_summary: false, updates: true },
-          created_at: new Date(),
-          last_login: new Date(),
+        const { result } = await withOptionalTransaction(async () => {
+          const compId = await AuthRepository.createCompany({
+            company_id: companyId,
+            name: `${name}'s Company`,
+            email,
+            business_type: 'Data & Insights Platform',
+            workspace_settings: {
+              realtime_dashboard_refresh: true,
+              jwt_session_authentication: true,
+              ai_assistant_enabled: true,
+              inventory_workspace_mode: true,
+            },
+            created_at: new Date(),
+            updated_at: new Date(),
+          });
+          if (!getActiveTransactionSession()) {
+            nonTxCompId = compId;
+          }
+          const userId = await AuthRepository.createUser({
+            name,
+            email,
+            username: email.split('@')[0],
+            password: randomPassword,
+            company: compId,
+            subscription: 'Pro Plan (₹499/mo)',
+            notifications: { comments: true, weekly_summary: false, updates: true },
+            created_at: new Date(),
+            last_login: new Date(),
+          });
+          const createdUser = await AuthRepository.findUserById(userId);
+          const createdCompany = await AuthRepository.findCompany({ _id: compId });
+          return { createdUser, createdCompany };
         });
-
-        user = await AuthRepository.findUserById(userId);
-        company = await AuthRepository.findCompany({ _id: compId });
+        user = result.createdUser;
+        company = result.createdCompany;
       } catch (err: unknown) {
+        if (nonTxCompId) {
+          await AuthRepository.deleteCompanyById(nonTxCompId);
+        }
         // Handle race condition: another concurrent request created the user first
-        const isDup = err && typeof err === 'object' && 'code' in err && (err as { code: number }).code === 11000;
+        const isDup =
+          (err && typeof err === 'object' && 'code' in err && (err as { code: number }).code === 11000) ||
+          /E11000|duplicate key/i.test((err as Error)?.message || '');
         if (isDup) {
-          // Remove duplicate orphan company
-          await AuthRepository.deleteCompanyById(compId);
           user = await AuthRepository.findUserByEmail(email);
           if (user?.company) {
             const companyQuery = ObjectId.isValid(user.company)

@@ -86,51 +86,33 @@ export class InventoryRepository {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
 
     const counterId = `sku_${scope.companyId}`;
-
-    const resyncCounter = async (): Promise<number> => {
-      const lastItem = await itemsCol
-        .find({ company_id: scope.companyId, sku: { $regex: /^SKU-\d+$/ } })
-        .sort({ sku: -1 })
-        .limit(1)
-        .toArray();
-
-      let currentMax = 0;
-      if (lastItem.length > 0 && lastItem[0].sku) {
-        const match = /^SKU-(\d+)$/.exec(lastItem[0].sku);
-        if (match) currentMax = parseInt(match[1], 10);
-      }
-
-      await countersCol.updateOne(
-        { _id: counterId },
-        { $max: { seq: currentMax } },
-        { upsert: true }
-      );
-      return currentMax;
+    const parseSkuNum = (sku?: string): number => {
+      if (!sku) return 0;
+      const match = /^SKU-(\d+)$/.exec(sku);
+      return match ? parseInt(match[1], 10) || 0 : 0;
     };
 
-    const counter = await countersCol.findOne({ _id: counterId });
-    if (!counter || forceResync) {
-      await resyncCounter();
-    } else {
-      const lastItem = await itemsCol
-        .find({ company_id: scope.companyId, sku: { $regex: /^SKU-\d+$/ } })
+    const [counter, lastItems] = await Promise.all([
+      countersCol.findOne({ _id: counterId }),
+      itemsCol
+        .find(
+          { company_id: scope.companyId, sku: { $gte: 'SKU-0', $lt: 'SKU-:' } },
+          { projection: { _id: 0, sku: 1 } }
+        )
         .sort({ sku: -1 })
         .limit(1)
-        .toArray();
-      if (lastItem.length > 0 && lastItem[0].sku) {
-        const match = /^SKU-(\d+)$/.exec(lastItem[0].sku);
-        if (match) {
-          const itemMax = parseInt(match[1], 10);
-          const currentSeq = counter.seq ?? 0;
-          if (itemMax >= currentSeq) {
-            await countersCol.updateOne(
-              { _id: counterId },
-              { $max: { seq: itemMax } },
-              { upsert: true }
-            );
-          }
-        }
-      }
+        .toArray(),
+    ]);
+
+    const itemMax = lastItems.length > 0 ? parseSkuNum(lastItems[0].sku) : 0;
+    const currentSeq = counter?.seq ?? 0;
+
+    if (!counter || forceResync || itemMax >= currentSeq) {
+      await countersCol.updateOne(
+        { _id: counterId },
+        { $max: { seq: itemMax } },
+        { upsert: true }
+      );
     }
 
     const updated = await countersCol.findOneAndUpdate(
@@ -200,8 +182,11 @@ export class InventoryRepository {
   static async updateItem(scope: TenantScope, id: ObjectId | string, update: Partial<InventoryItemDoc>): Promise<InventoryItemDoc | null> {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await itemsCol.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return itemsCol.findOne({ _id: objId, company_id: scope.companyId });
+    return itemsCol.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deleteItem(scope: TenantScope, id: ObjectId | string): Promise<boolean> {
@@ -238,8 +223,11 @@ export class InventoryRepository {
   static async updateWarehouse(scope: TenantScope, id: ObjectId | string, update: Partial<WarehouseDoc>): Promise<WarehouseDoc | null> {
     const col = getCollection<WarehouseDoc>('warehouses');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deleteWarehouse(scope: TenantScope, id: ObjectId | string): Promise<boolean> {
@@ -273,6 +261,16 @@ export class InventoryRepository {
     const billsCol = getCollection<InventoryBillDoc>('bills');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
     return billsCol.findOne({ _id: objId, company_id: scope.companyId } as Document);
+  }
+
+  static async findBillsByIds(scope: TenantScope, ids: (ObjectId | string)[]): Promise<InventoryBillDoc[]> {
+    if (ids.length === 0) return [];
+    const billsCol = getCollection<InventoryBillDoc>('bills');
+    const objIds = ids
+      .filter((id) => typeof id !== 'string' || ObjectId.isValid(id))
+      .map((id) => (typeof id === 'string' ? new ObjectId(id) : id));
+    if (objIds.length === 0) return [];
+    return billsCol.find({ company_id: scope.companyId, _id: { $in: objIds } } as Document).toArray();
   }
 
   static async findItemByNameAndType(scope: TenantScope, name: string, type: string): Promise<InventoryItemDoc | null> {

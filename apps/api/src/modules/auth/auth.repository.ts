@@ -43,11 +43,8 @@ export interface CompanyDoc extends Document {
 export class AuthRepository {
   static async findUserByEmail(email: string): Promise<UserDoc | null> {
     const usersCol = getCollection<UserDoc>('user');
-    const sanitizedEmail = email.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return usersCol.findOne({
-      // eslint-disable-next-line security/detect-non-literal-regexp -- reason: sanitizedEmail is escaped to prevent injection
-      email: { $regex: new RegExp(`^${sanitizedEmail}$`, 'i') },
-    });
+    const normalizedEmail = email.trim().toLowerCase();
+    return usersCol.findOne({ email: normalizedEmail });
   }
 
   static async findUserById(id: string | ObjectId): Promise<UserDoc | null> {
@@ -56,9 +53,13 @@ export class AuthRepository {
     return usersCol.findOne({ _id: objId });
   }
 
-  static async updateLastLogin(id: ObjectId): Promise<void> {
+  static async updateLastLogin(id: ObjectId, newPasswordHash?: string): Promise<void> {
     const usersCol = getCollection<UserDoc>('user');
-    await usersCol.updateOne({ _id: id }, { $set: { last_login: new Date() } });
+    const $set: Partial<UserDoc> = { last_login: new Date() };
+    if (newPasswordHash) {
+      $set.password = newPasswordHash;
+    }
+    await usersCol.updateOne({ _id: id }, { $set });
   }
 
   static async findCompany(query: { _id?: ObjectId; company_id?: string }): Promise<CompanyDoc | null> {

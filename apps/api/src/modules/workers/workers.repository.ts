@@ -101,8 +101,11 @@ export class WorkersRepository {
   static async updateWorker(scope: TenantScope, id: ObjectId | string, update: Partial<WorkerDoc>): Promise<WorkerDoc | null> {
     const col = getCollection<WorkerDoc>('workers');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deleteWorker(scope: TenantScope, id: ObjectId | string): Promise<boolean> {
@@ -145,21 +148,24 @@ export class WorkersRepository {
   static async updateAssignment(scope: TenantScope, id: ObjectId | string, update: Partial<MaterialAssignmentDoc>): Promise<MaterialAssignmentDoc | null> {
     const col = getCollection<MaterialAssignmentDoc>('material_assignments');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async addBatchToAssignment(scope: TenantScope, id: ObjectId | string, batch: Document): Promise<MaterialAssignmentDoc | null> {
     const col = getCollection<MaterialAssignmentDoc>('material_assignments');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne(
+    return col.findOneAndUpdate(
       { _id: objId, company_id: scope.companyId },
       {
         $push: { batches: batch } as Document,
         $set: { updated_at: new Date() },
-      }
+      },
+      { returnDocument: 'after' }
     );
-    return col.findOne({ _id: objId, company_id: scope.companyId });
   }
 
   static async findOpenAssignmentsByWorker(scope: TenantScope, workerId: string): Promise<MaterialAssignmentDoc[]> {
@@ -397,8 +403,11 @@ export class WorkersRepository {
   static async updatePayment(scope: TenantScope, id: ObjectId | string, update: Partial<PayRecordDoc>): Promise<PayRecordDoc | null> {
     const col = getCollection<PayRecordDoc>('pay_records');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deletePaymentsByWorker(scope: TenantScope, workerId: string): Promise<void> {

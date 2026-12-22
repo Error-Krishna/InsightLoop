@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { InventoryService, type ItemInput, type WarehouseInput } from './inventory.service.js';
 import type { TenantScope } from '../../types/tenant.js';
+import { applyPaginationHeaders, parseOptionalPagination } from '../../utils/pagination.js';
 
 export class InventoryController {
   // Warehouses
@@ -41,7 +42,7 @@ export class InventoryController {
   static async listFinished(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const items = await InventoryService.listItems(scope, 'finished');
-    res.status(200).json(items);
+    res.status(200).json(applyPaginationHeaders(res, items, parseOptionalPagination(req)));
   }
 
   static async updateFinished(req: Request, res: Response): Promise<void> {
@@ -70,7 +71,7 @@ export class InventoryController {
   static async listRaw(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const items = await InventoryService.listItems(scope, 'raw');
-    res.status(200).json(items);
+    res.status(200).json(applyPaginationHeaders(res, items, parseOptionalPagination(req)));
   }
 
   static async createRaw(req: Request, res: Response): Promise<void> {

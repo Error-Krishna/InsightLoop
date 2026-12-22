@@ -10,13 +10,14 @@ import {
 } from './workers.service.js';
 import type { TenantScope } from '../../types/tenant.js';
 import { wsEvents } from '../../ws/gateway.js';
+import { applyPaginationHeaders, parseOptionalPagination } from '../../utils/pagination.js';
 
 export class WorkersController {
   // Workers collection
   static async listWorkers(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const list = await WorkersService.listWorkers(scope);
-    res.status(200).json(list);
+    res.status(200).json(applyPaginationHeaders(res, list, parseOptionalPagination(req)));
   }
 
   static async createWorker(req: Request, res: Response): Promise<void> {

@@ -6,6 +6,7 @@ import {
   type WorkerDoc,
 } from './workers.repository.js';
 import { InventoryRepository } from '../inventory/inventory.repository.js';
+import { getActiveTransactionSession, withOptionalTransaction } from '../../db/transaction.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 import { getAssignmentCommittedQuantity, roundPy } from '@insightloop/shared';
@@ -578,102 +579,108 @@ export class WorkersService {
     const issueId = new ObjectId().toString();
 
     return withBillLineLock(`${scope.companyId}:${data.bill_id}:${normLine}`, async () => {
-      const activeAssignments = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
-      let alreadyCommitted = 0;
-      for (const a of activeAssignments) {
-        if ((a.material_name || '').trim().toLowerCase() === normLine) {
-          alreadyCommitted += getAssignmentCommittedQuantity(a);
-        }
-      }
-      const remainingToAssign = Math.max(0, orderedQty - alreadyCommitted);
-      if (qty > remainingToAssign) {
-        throw new ValidationError(
-          `Quantity (${qty}) exceeds remaining unassigned quantity (${remainingToAssign}) for product "${matchedLine.name}".`
-        );
-      }
-
-      let movementId: ObjectId | null = null;
-      if (issueQty > 0) {
-        const success = await InventoryRepository.adjustStockConditional(scope, data.raw_item_id, -issueQty, issueQty);
-        if (!success) {
-          const freshRaw = await InventoryRepository.findItemById(scope, data.raw_item_id);
-          const available = Number(freshRaw?.quantity ?? rawItem.quantity) || 0;
-          const reqStr = Number.isInteger(issueQty) ? `${issueQty}.0` : String(issueQty);
-          const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
-          throw new ValidationError(
-            `Insufficient raw stock: ${rawItem.name}: requested ${reqStr} ${rawItem.unit || 'pcs'}, only ${availStr} ${rawItem.unit || 'pcs'} in stock`
-          );
-        }
-
-        const movement = await InventoryRepository.insertStockMovement(scope, {
-          company_id: scope.companyId,
-          date: issueDateStr,
-          type: 'raw_issue',
-          item_id: data.raw_item_id,
-          item_name: rawItem.name,
-          quantity: issueQty,
-          bill_id: data.bill_id,
-          assignment_id: assignmentId.toString(),
-          worker_id: worker._id.toString(),
-          notes,
-          created_at: new Date(),
-        });
-        movementId = movement._id;
-      }
-
-      try {
-        const created = await WorkersRepository.insertAssignment(scope, {
-          _id: assignmentId,
-          worker: worker._id,
-          bill_id: data.bill_id,
-          material_name: matchedLine.name,
-          quantity: qty,
-          price_per_unit: pricePerUnit,
-          unit: matchedLine.unit || 'pcs',
-          raw_item_id: data.raw_item_id,
-          raw_item_name: rawItem.name,
-          raw_unit: rawItem.unit || 'pcs',
-          raw_per_unit: rawPerUnit,
-          raw_issues: issueQty > 0 ? [{ issue_id: issueId, quantity: issueQty, date: issueDateStr, notes }] : [],
-          raw_issued_quantity: issueQty,
-          raw_returned_quantity: 0,
-          produced_quantity: 0,
-          finished_item_id: null,
-          batches: [],
-          status: 'open',
-          wage_amount: wageAmount,
-          assignment_date: assignmentDate,
-          notes,
-          created_at: new Date(),
-          updated_at: new Date(),
-        });
-
-        // Multi-process concurrency safeguard on order cap: committed capacity must not exceed ordered quantity
-        const activeForLine = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
-        const matching = activeForLine.filter(
-          (a) => (a.material_name || '').trim().toLowerCase() === normLine
-        );
-        const sumCommitted = matching.reduce((sum, a) => sum + getAssignmentCommittedQuantity(a), 0);
-        if (sumCommitted > orderedQty) {
-          await WorkersRepository.deleteAssignmentById(scope, created._id);
-          throw new ValidationError(
-            `Concurrent assignment creation exceeded ordered quantity for product "${matchedLine.name}". Ordered: ${orderedQty}, attempted total: ${sumCommitted}.`
-          );
-        }
-
-        if (bill.workflow === 'order_first') {
-          await WorkersRepository.linkBillWorkerAssignment(scope, data.bill_id, created._id.toString());
-        }
-        return this.serializeAssignment(created, worker);
-      } catch (err) {
-        if (issueQty > 0) {
-          await InventoryRepository.adjustStockById(scope, data.raw_item_id, issueQty);
-          if (movementId) {
-            await InventoryRepository.deleteStockMovementById(scope, movementId);
+      const { result: created } = await withOptionalTransaction(async () => {
+        const activeAssignments = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
+        let alreadyCommitted = 0;
+        for (const a of activeAssignments) {
+          if ((a.material_name || '').trim().toLowerCase() === normLine) {
+            alreadyCommitted += getAssignmentCommittedQuantity(a);
           }
         }
-        throw err;
-      }
+        const remainingToAssign = Math.max(0, orderedQty - alreadyCommitted);
+        if (qty > remainingToAssign) {
+          throw new ValidationError(
+            `Quantity (${qty}) exceeds remaining unassigned quantity (${remainingToAssign}) for product "${matchedLine.name}".`
+          );
+        }
+
+        let movementId: ObjectId | null = null;
+        if (issueQty > 0) {
+          const success = await InventoryRepository.adjustStockConditional(scope, data.raw_item_id, -issueQty, issueQty);
+          if (!success) {
+            const freshRaw = await InventoryRepository.findItemById(scope, data.raw_item_id);
+            const available = Number(freshRaw?.quantity ?? rawItem.quantity) || 0;
+            const reqStr = Number.isInteger(issueQty) ? `${issueQty}.0` : String(issueQty);
+            const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
+            throw new ValidationError(
+              `Insufficient raw stock: ${rawItem.name}: requested ${reqStr} ${rawItem.unit || 'pcs'}, only ${availStr} ${rawItem.unit || 'pcs'} in stock`
+            );
+          }
+
+          const movement = await InventoryRepository.insertStockMovement(scope, {
+            company_id: scope.companyId,
+            date: issueDateStr,
+            type: 'raw_issue',
+            item_id: data.raw_item_id,
+            item_name: rawItem.name,
+            quantity: issueQty,
+            bill_id: data.bill_id,
+            assignment_id: assignmentId.toString(),
+            worker_id: worker._id.toString(),
+            notes,
+            created_at: new Date(),
+          });
+          movementId = movement._id;
+        }
+
+        try {
+          const inserted = await WorkersRepository.insertAssignment(scope, {
+            _id: assignmentId,
+            worker: worker._id,
+            bill_id: data.bill_id,
+            material_name: matchedLine.name,
+            quantity: qty,
+            price_per_unit: pricePerUnit,
+            unit: matchedLine.unit || 'pcs',
+            raw_item_id: data.raw_item_id,
+            raw_item_name: rawItem.name,
+            raw_unit: rawItem.unit || 'pcs',
+            raw_per_unit: rawPerUnit,
+            raw_issues: issueQty > 0 ? [{ issue_id: issueId, quantity: issueQty, date: issueDateStr, notes }] : [],
+            raw_issued_quantity: issueQty,
+            raw_returned_quantity: 0,
+            produced_quantity: 0,
+            finished_item_id: null,
+            batches: [],
+            status: 'open',
+            wage_amount: wageAmount,
+            assignment_date: assignmentDate,
+            notes,
+            created_at: new Date(),
+            updated_at: new Date(),
+          });
+
+          // Multi-process concurrency safeguard on order cap: committed capacity must not exceed ordered quantity
+          const activeForLine = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
+          const matching = activeForLine.filter(
+            (a) => (a.material_name || '').trim().toLowerCase() === normLine
+          );
+          const sumCommitted = matching.reduce((sum, a) => sum + getAssignmentCommittedQuantity(a), 0);
+          if (sumCommitted > orderedQty) {
+            if (!getActiveTransactionSession()) {
+              await WorkersRepository.deleteAssignmentById(scope, inserted._id);
+            }
+            throw new ValidationError(
+              `Concurrent assignment creation exceeded ordered quantity for product "${matchedLine.name}". Ordered: ${orderedQty}, attempted total: ${sumCommitted}.`
+            );
+          }
+
+          if (bill.workflow === 'order_first') {
+            await WorkersRepository.linkBillWorkerAssignment(scope, data.bill_id, inserted._id.toString());
+          }
+          return inserted;
+        } catch (err) {
+          if (issueQty > 0 && !getActiveTransactionSession()) {
+            await InventoryRepository.adjustStockById(scope, data.raw_item_id, issueQty);
+            if (movementId) {
+              await InventoryRepository.deleteStockMovementById(scope, movementId);
+            }
+          }
+          throw err;
+        }
+      });
+
+      return this.serializeAssignment(created, worker);
     });
   }
 
@@ -701,57 +708,64 @@ export class WorkersService {
       throw new ValidationError('Issue quantity must be a positive number.');
     }
 
-    const success = await InventoryRepository.adjustStockConditional(scope, assignment.raw_item_id, -qty, qty);
-    if (!success) {
-      const available = Number(rawItem.quantity) || 0;
-      const reqStr = Number.isInteger(qty) ? `${qty}.0` : String(qty);
-      const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
-      throw new ValidationError(
-        `Insufficient raw stock: ${rawItem.name}: requested ${reqStr} ${rawItem.unit || 'pcs'}, only ${availStr} ${rawItem.unit || 'pcs'} in stock`
-      );
-    }
-
     const issueId = new ObjectId().toString();
     const issueDateStr = data.date ? new Date(data.date).toISOString() : new Date().toISOString();
     const notes = (data.notes ?? '').trim();
+    const rawItemId = assignment.raw_item_id;
 
-    let movement;
-    try {
-      movement = await InventoryRepository.insertStockMovement(scope, {
-        company_id: scope.companyId,
-        date: issueDateStr,
-        type: 'raw_issue',
-        item_id: assignment.raw_item_id,
-        item_name: assignment.raw_item_name || rawItem.name,
-        quantity: qty,
-        bill_id: assignment.bill_id ?? null,
-        assignment_id: assignmentId,
-        worker_id: assignment.worker_id ?? assignment.worker?.toString() ?? null,
-        notes,
-        created_at: new Date(),
-      });
-
-      const updated = await WorkersRepository.addRawIssue(
-        scope,
-        assignmentId,
-        {
-          issue_id: issueId,
-          quantity: qty,
-          date: issueDateStr,
-          notes,
-        },
-        qty
-      );
-
-      if (!updated) throw new NotFoundError('Material assignment not found.');
-      return this.serializeAssignment(updated);
-    } catch (err) {
-      await InventoryRepository.adjustStockById(scope, assignment.raw_item_id, qty);
-      if (movement) {
-        await InventoryRepository.deleteStockMovementById(scope, movement._id);
+    const { result: updated } = await withOptionalTransaction(async () => {
+      const success = await InventoryRepository.adjustStockConditional(scope, rawItemId, -qty, qty);
+      if (!success) {
+        const available = Number(rawItem.quantity) || 0;
+        const reqStr = Number.isInteger(qty) ? `${qty}.0` : String(qty);
+        const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
+        throw new ValidationError(
+          `Insufficient raw stock: ${rawItem.name}: requested ${reqStr} ${rawItem.unit || 'pcs'}, only ${availStr} ${rawItem.unit || 'pcs'} in stock`
+        );
       }
-      throw err;
-    }
+
+      let movement;
+      try {
+        movement = await InventoryRepository.insertStockMovement(scope, {
+          company_id: scope.companyId,
+          date: issueDateStr,
+          type: 'raw_issue',
+          item_id: rawItemId,
+          item_name: assignment.raw_item_name || rawItem.name,
+          quantity: qty,
+          bill_id: assignment.bill_id ?? null,
+          assignment_id: assignmentId,
+          worker_id: assignment.worker_id ?? assignment.worker?.toString() ?? null,
+          notes,
+          created_at: new Date(),
+        });
+
+        const nextAssignment = await WorkersRepository.addRawIssue(
+          scope,
+          assignmentId,
+          {
+            issue_id: issueId,
+            quantity: qty,
+            date: issueDateStr,
+            notes,
+          },
+          qty
+        );
+
+        if (!nextAssignment) throw new NotFoundError('Material assignment not found.');
+        return nextAssignment;
+      } catch (err) {
+        if (!getActiveTransactionSession()) {
+          await InventoryRepository.adjustStockById(scope, rawItemId, qty);
+          if (movement) {
+            await InventoryRepository.deleteStockMovementById(scope, movement._id);
+          }
+        }
+        throw err;
+      }
+    });
+
+    return this.serializeAssignment(updated);
   }
 
   static async addBatch(scope: TenantScope, assignmentId: string, data: BatchInput) {
@@ -875,159 +889,165 @@ export class WorkersService {
 
     const totalReturned = alreadyReturned + rawReturnedReq;
 
-    // Fix 2: Step 1 - Atomically claim the return on the assignment
-    const claimed = await WorkersRepository.claimCompletingAssignment(
-      scope,
-      assignmentId,
-      totalReturned
-    );
-    if (!claimed) {
-      throw new ValidationError('Cannot complete assignment: assignment is not open or is currently being completed.');
-    }
-
-    let rawMovementId: ObjectId | null = null;
-    let rawAdjusted = false;
-
-    try {
-      // Fix 3: Step 2 - Sync any unsynced batches (atomic claim per batch false->true)
-      const batches = claimed.batches ?? [];
-      for (const b of batches) {
-        if (!b.synced_to_inventory && Number(b.quantity) > 0 && b.batch_id) {
-          const batchDateStr = (b.date ? formatDjangoIso(b.date) : null) ?? new Date().toISOString();
-          await this.syncFinishedBatchToInventory(
-            scope,
-            assignmentId,
-            claimed,
-            b.batch_id,
-            Number(b.quantity),
-            batchDateStr,
-            b.notes ?? ''
-          );
-        }
+    const { result: completedAssignment } = await withOptionalTransaction(async () => {
+      // Fix 2: Step 1 - Atomically claim the return on the assignment
+      const claimed = await WorkersRepository.claimCompletingAssignment(
+        scope,
+        assignmentId,
+        totalReturned
+      );
+      if (!claimed) {
+        throw new ValidationError('Cannot complete assignment: assignment is not open or is currently being completed.');
       }
 
-      // Step 3: Handle raw return (R6)
-      if (rawReturnedReq > 0 && claimed.raw_item_id) {
-        await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, rawReturnedReq);
-        rawAdjusted = true;
-        const movement = await InventoryRepository.insertStockMovement(scope, {
-          company_id: scope.companyId,
-          date: new Date().toISOString(),
-          type: 'raw_return',
-          item_id: claimed.raw_item_id,
-          item_name: claimed.raw_item_name || 'Raw material',
-          quantity: rawReturnedReq,
-          bill_id: claimed.bill_id ?? null,
-          assignment_id: assignmentId,
-          worker_id: claimed.worker_id ?? claimed.worker?.toString() ?? null,
-          notes: 'Returned upon assignment completion',
-          created_at: new Date(),
-        });
-        rawMovementId = movement._id;
-      }
+      let rawMovementId: ObjectId | null = null;
+      let rawAdjusted = false;
 
-      // Step 4: Auto pay record (resumable)
-      let payRecordId = claimed.pay_record_id;
-      if (!payRecordId && Number(claimed.wage_amount) > 0) {
-        const rawWorkerId = (claimed.worker_id ?? (claimed.worker as { _id?: unknown })?._id ?? claimed.worker)?.toString();
-        const workerRef = rawWorkerId && ObjectId.isValid(rawWorkerId) ? new ObjectId(rawWorkerId) : (claimed.worker as ObjectId);
-
-        const createdPayRecord = await WorkersRepository.insertPayment(scope, {
-          worker: workerRef,
-          product_name: claimed.material_name,
-          units_produced: 1,
-          rate_per_unit: Number(claimed.wage_amount),
-          amount_paid: 0,
-          paid: false,
-          date: new Date(),
-          bill_id: claimed.bill_id ?? null,
-          source_assignment_id: assignmentId,
-          created_at: new Date(),
-        });
-        payRecordId = createdPayRecord._id.toString();
-        await WorkersRepository.updateAssignment(scope, assignmentId, { pay_record_id: payRecordId });
-      }
-
-      // Step 5: Wastage and completion status
-      const batchSum = batches.reduce((sum, b) => sum + (Number(b.quantity) || 0), 0);
-      const producedQty = Math.max(Number(claimed.produced_quantity) || 0, batchSum);
-      const rawPerUnit = Number(claimed.raw_per_unit) || 1;
-      const expectedQty = Number(claimed.quantity) || 0;
-      const wastageQty = claimed.raw_item_id
-        ? Math.max(0, issuedQty - totalReturned - producedQty * rawPerUnit)
-        : Math.max(0, expectedQty - producedQty);
-
-      const completedAt = new Date();
-      await WorkersRepository.updateAssignment(scope, assignmentId, {
-        status: 'completed',
-        completed_at: completedAt,
-        wastage_quantity: wastageQty,
-        raw_returned_quantity: totalReturned,
-        synced_to_inventory: true,
-        updated_at: completedAt,
-      });
-
-      // Refine finished good unit cost using actual net raw consumed and produced quantity
-      if (producedQty > 0) {
-        const rawUnitCost = await this.resolveRawUnitCost(scope, claimed);
-        const estimatedUnitCost = this.estimateAssignmentUnitCost(rawUnitCost, claimed);
-        const netRaw = claimed.raw_item_id ? Math.max(0, issuedQty - totalReturned) : 0;
-        const wageAmount = Number(claimed.wage_amount) || 0;
-        const actualUnitCost = roundPy(Math.max(0, (netRaw * rawUnitCost + wageAmount) / producedQty), 2);
-        if (actualUnitCost !== estimatedUnitCost) {
-          let finishedItem = null;
-          if (claimed.finished_item_id && ObjectId.isValid(claimed.finished_item_id)) {
-            finishedItem = await InventoryRepository.findItemById(scope, claimed.finished_item_id);
-          }
-          if (!finishedItem) {
-            finishedItem = await InventoryRepository.findItemByNameAndType(scope, claimed.material_name, 'finished');
-          }
-          const currentQty = Number(finishedItem?.quantity) || 0;
-          const currentCost = Number(finishedItem?.cost_price) || 0;
-          const canAutoUpdateCost =
-            Boolean(finishedItem?.cost_auto_calculated) || currentCost === 0;
-          if (finishedItem && currentQty > 0 && canAutoUpdateCost) {
-            const unitsInStock = Math.min(producedQty, currentQty);
-            const adjustedCost = roundPy(
-              Math.max(
-                0,
-                (currentQty * currentCost - unitsInStock * estimatedUnitCost + unitsInStock * actualUnitCost) /
-                  currentQty
-              ),
-              2
+      try {
+        // Fix 3: Step 2 - Sync any unsynced batches (atomic claim per batch false->true)
+        const batches = claimed.batches ?? [];
+        for (const b of batches) {
+          if (!b.synced_to_inventory && Number(b.quantity) > 0 && b.batch_id) {
+            const batchDateStr = (b.date ? formatDjangoIso(b.date) : null) ?? new Date().toISOString();
+            await this.syncFinishedBatchToInventory(
+              scope,
+              assignmentId,
+              claimed,
+              b.batch_id,
+              Number(b.quantity),
+              batchDateStr,
+              b.notes ?? ''
             );
-            await InventoryRepository.updateItem(scope, finishedItem._id, {
-              cost_price: adjustedCost,
-              cost_auto_calculated: true,
-              updated_at: completedAt,
-            });
           }
         }
-      }
 
-      // Step 6: Link to bill if linked
-      if (claimed.bill_id && ObjectId.isValid(claimed.bill_id)) {
-        await WorkersRepository.linkBillWorkerAssignment(scope, claimed.bill_id, assignmentId);
-      }
-
-      const updated = await WorkersRepository.findAssignmentById(scope, assignmentId);
-      if (!updated) throw new NotFoundError('Material assignment not found.');
-      return this.serializeAssignment(updated);
-    } catch (err) {
-      logger.error({ err, assignmentId }, 'Failed to complete assignment, restoring status to open');
-      if (rawAdjusted && claimed.raw_item_id && rawReturnedReq > 0) {
-        await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, -rawReturnedReq);
-        if (rawMovementId) {
-          await InventoryRepository.deleteStockMovementById(scope, rawMovementId);
+        // Step 3: Handle raw return (R6)
+        if (rawReturnedReq > 0 && claimed.raw_item_id) {
+          await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, rawReturnedReq);
+          rawAdjusted = true;
+          const movement = await InventoryRepository.insertStockMovement(scope, {
+            company_id: scope.companyId,
+            date: new Date().toISOString(),
+            type: 'raw_return',
+            item_id: claimed.raw_item_id,
+            item_name: claimed.raw_item_name || 'Raw material',
+            quantity: rawReturnedReq,
+            bill_id: claimed.bill_id ?? null,
+            assignment_id: assignmentId,
+            worker_id: claimed.worker_id ?? claimed.worker?.toString() ?? null,
+            notes: 'Returned upon assignment completion',
+            created_at: new Date(),
+          });
+          rawMovementId = movement._id;
         }
+
+        // Step 4: Auto pay record (resumable)
+        let payRecordId = claimed.pay_record_id;
+        if (!payRecordId && Number(claimed.wage_amount) > 0) {
+          const rawWorkerId = (claimed.worker_id ?? (claimed.worker as { _id?: unknown })?._id ?? claimed.worker)?.toString();
+          const workerRef = rawWorkerId && ObjectId.isValid(rawWorkerId) ? new ObjectId(rawWorkerId) : (claimed.worker as ObjectId);
+
+          const createdPayRecord = await WorkersRepository.insertPayment(scope, {
+            worker: workerRef,
+            product_name: claimed.material_name,
+            units_produced: 1,
+            rate_per_unit: Number(claimed.wage_amount),
+            amount_paid: 0,
+            paid: false,
+            date: new Date(),
+            bill_id: claimed.bill_id ?? null,
+            source_assignment_id: assignmentId,
+            created_at: new Date(),
+          });
+          payRecordId = createdPayRecord._id.toString();
+          await WorkersRepository.updateAssignment(scope, assignmentId, { pay_record_id: payRecordId });
+        }
+
+        // Step 5: Wastage and completion status
+        const batchSum = batches.reduce((sum, b) => sum + (Number(b.quantity) || 0), 0);
+        const producedQty = Math.max(Number(claimed.produced_quantity) || 0, batchSum);
+        const rawPerUnit = Number(claimed.raw_per_unit) || 1;
+        const expectedQty = Number(claimed.quantity) || 0;
+        const wastageQty = claimed.raw_item_id
+          ? Math.max(0, issuedQty - totalReturned - producedQty * rawPerUnit)
+          : Math.max(0, expectedQty - producedQty);
+
+        const completedAt = new Date();
+        await WorkersRepository.updateAssignment(scope, assignmentId, {
+          status: 'completed',
+          completed_at: completedAt,
+          wastage_quantity: wastageQty,
+          raw_returned_quantity: totalReturned,
+          synced_to_inventory: true,
+          updated_at: completedAt,
+        });
+
+        // Refine finished good unit cost using actual net raw consumed and produced quantity
+        if (producedQty > 0) {
+          const rawUnitCost = await this.resolveRawUnitCost(scope, claimed);
+          const estimatedUnitCost = this.estimateAssignmentUnitCost(rawUnitCost, claimed);
+          const netRaw = claimed.raw_item_id ? Math.max(0, issuedQty - totalReturned) : 0;
+          const wageAmount = Number(claimed.wage_amount) || 0;
+          const actualUnitCost = roundPy(Math.max(0, (netRaw * rawUnitCost + wageAmount) / producedQty), 2);
+          if (actualUnitCost !== estimatedUnitCost) {
+            let finishedItem = null;
+            if (claimed.finished_item_id && ObjectId.isValid(claimed.finished_item_id)) {
+              finishedItem = await InventoryRepository.findItemById(scope, claimed.finished_item_id);
+            }
+            if (!finishedItem) {
+              finishedItem = await InventoryRepository.findItemByNameAndType(scope, claimed.material_name, 'finished');
+            }
+            const currentQty = Number(finishedItem?.quantity) || 0;
+            const currentCost = Number(finishedItem?.cost_price) || 0;
+            const canAutoUpdateCost =
+              Boolean(finishedItem?.cost_auto_calculated) || currentCost === 0;
+            if (finishedItem && currentQty > 0 && canAutoUpdateCost) {
+              const unitsInStock = Math.min(producedQty, currentQty);
+              const adjustedCost = roundPy(
+                Math.max(
+                  0,
+                  (currentQty * currentCost - unitsInStock * estimatedUnitCost + unitsInStock * actualUnitCost) /
+                    currentQty
+                ),
+                2
+              );
+              await InventoryRepository.updateItem(scope, finishedItem._id, {
+                cost_price: adjustedCost,
+                cost_auto_calculated: true,
+                updated_at: completedAt,
+              });
+            }
+          }
+        }
+
+        // Step 6: Link to bill if linked
+        if (claimed.bill_id && ObjectId.isValid(claimed.bill_id)) {
+          await WorkersRepository.linkBillWorkerAssignment(scope, claimed.bill_id, assignmentId);
+        }
+
+        const updated = await WorkersRepository.findAssignmentById(scope, assignmentId);
+        if (!updated) throw new NotFoundError('Material assignment not found.');
+        return updated;
+      } catch (err) {
+        logger.error({ err, assignmentId }, 'Failed to complete assignment, restoring status to open');
+        if (!getActiveTransactionSession()) {
+          if (rawAdjusted && claimed.raw_item_id && rawReturnedReq > 0) {
+            await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, -rawReturnedReq);
+            if (rawMovementId) {
+              await InventoryRepository.deleteStockMovementById(scope, rawMovementId);
+            }
+          }
+          await WorkersRepository.updateAssignment(scope, assignmentId, {
+            status: 'open',
+            raw_returned_quantity: alreadyReturned,
+            updated_at: new Date(),
+          });
+        }
+        throw err;
       }
-      await WorkersRepository.updateAssignment(scope, assignmentId, {
-        status: 'open',
-        raw_returned_quantity: alreadyReturned,
-        updated_at: new Date(),
-      });
-      throw err;
-    }
+    });
+
+    return this.serializeAssignment(completedAssignment);
   }
 
   static async cancelAssignment(scope: TenantScope, assignmentId: string) {
@@ -1050,62 +1070,68 @@ export class WorkersService {
     const returned = Number(assignment.raw_returned_quantity) || 0;
     const rawToReturn = Math.max(0, issued - returned);
 
-    // Fix 2: Atomically claim cancellation on the assignment
-    const claimed = await WorkersRepository.claimCancellingAssignment(
-      scope,
-      assignmentId,
-      returned + rawToReturn
-    );
-    if (!claimed) {
-      throw new ValidationError('Only open assignments can be cancelled.');
-    }
-
-    let rawMovementId: ObjectId | null = null;
-    let rawAdjusted = false;
-
-    try {
-      if (rawToReturn > 0 && claimed.raw_item_id) {
-        await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, rawToReturn);
-        rawAdjusted = true;
-        const movement = await InventoryRepository.insertStockMovement(scope, {
-          company_id: scope.companyId,
-          date: new Date().toISOString(),
-          type: 'raw_return',
-          item_id: claimed.raw_item_id,
-          item_name: claimed.raw_item_name || 'Raw material',
-          quantity: rawToReturn,
-          bill_id: claimed.bill_id ?? null,
-          assignment_id: assignmentId,
-          worker_id: claimed.worker_id ?? claimed.worker?.toString() ?? null,
-          notes: 'Returned upon assignment cancellation',
-          created_at: new Date(),
-        });
-        rawMovementId = movement._id;
+    const { result: cancelledAssignment } = await withOptionalTransaction(async () => {
+      // Fix 2: Atomically claim cancellation on the assignment
+      const claimed = await WorkersRepository.claimCancellingAssignment(
+        scope,
+        assignmentId,
+        returned + rawToReturn
+      );
+      if (!claimed) {
+        throw new ValidationError('Only open assignments can be cancelled.');
       }
 
-      const updated = await WorkersRepository.updateAssignment(scope, assignmentId, {
-        status: 'cancelled',
-        raw_returned_quantity: returned + rawToReturn,
-        updated_at: new Date(),
-      });
+      let rawMovementId: ObjectId | null = null;
+      let rawAdjusted = false;
 
-      if (!updated) throw new NotFoundError('Material assignment not found.');
-      return this.serializeAssignment(updated);
-    } catch (err) {
-      logger.error({ err, assignmentId }, 'Failed to cancel assignment, restoring status to open');
-      if (rawAdjusted && claimed.raw_item_id && rawToReturn > 0) {
-        await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, -rawToReturn);
-        if (rawMovementId) {
-          await InventoryRepository.deleteStockMovementById(scope, rawMovementId);
+      try {
+        if (rawToReturn > 0 && claimed.raw_item_id) {
+          await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, rawToReturn);
+          rawAdjusted = true;
+          const movement = await InventoryRepository.insertStockMovement(scope, {
+            company_id: scope.companyId,
+            date: new Date().toISOString(),
+            type: 'raw_return',
+            item_id: claimed.raw_item_id,
+            item_name: claimed.raw_item_name || 'Raw material',
+            quantity: rawToReturn,
+            bill_id: claimed.bill_id ?? null,
+            assignment_id: assignmentId,
+            worker_id: claimed.worker_id ?? claimed.worker?.toString() ?? null,
+            notes: 'Returned upon assignment cancellation',
+            created_at: new Date(),
+          });
+          rawMovementId = movement._id;
         }
+
+        const updated = await WorkersRepository.updateAssignment(scope, assignmentId, {
+          status: 'cancelled',
+          raw_returned_quantity: returned + rawToReturn,
+          updated_at: new Date(),
+        });
+
+        if (!updated) throw new NotFoundError('Material assignment not found.');
+        return updated;
+      } catch (err) {
+        logger.error({ err, assignmentId }, 'Failed to cancel assignment, restoring status to open');
+        if (!getActiveTransactionSession()) {
+          if (rawAdjusted && claimed.raw_item_id && rawToReturn > 0) {
+            await InventoryRepository.adjustStockById(scope, claimed.raw_item_id, -rawToReturn);
+            if (rawMovementId) {
+              await InventoryRepository.deleteStockMovementById(scope, rawMovementId);
+            }
+          }
+          await WorkersRepository.updateAssignment(scope, assignmentId, {
+            status: 'open',
+            raw_returned_quantity: returned,
+            updated_at: new Date(),
+          });
+        }
+        throw err;
       }
-      await WorkersRepository.updateAssignment(scope, assignmentId, {
-        status: 'open',
-        raw_returned_quantity: returned,
-        updated_at: new Date(),
-      });
-      throw err;
-    }
+    });
+
+    return this.serializeAssignment(cancelledAssignment);
   }
 
   static async listPayments(scope: TenantScope, workerId: string) {

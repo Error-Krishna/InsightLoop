@@ -69,6 +69,10 @@ app.use(
       'X-Request-ID',
       'X-RateLimit-Limit',
       'X-RateLimit-Remaining',
+      'X-Total-Count',
+      'X-Page',
+      'X-Limit',
+      'X-Total-Pages',
     ],
   })
 );

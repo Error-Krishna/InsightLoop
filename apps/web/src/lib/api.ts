@@ -18,17 +18,29 @@ const refreshAxios = axios.create({
   baseURL: defaultBaseUrl,
 });
 
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = getAccessToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-
 // Single-flight refresh token mutex
 let isRefreshing = false;
 let refreshPromise: Promise<string> | null = null;
+
+function isTokenExpired(token: string, skewSeconds = 5): boolean {
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    // Non-JWT / mock token in tests: defer validation to server
+    return false;
+  }
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const jsonStr =
+      typeof atob === "function"
+        ? atob(base64)
+        : Buffer.from(base64, "base64").toString("utf-8");
+    const payload = JSON.parse(jsonStr) as { exp?: unknown };
+    if (typeof payload.exp !== "number") return false;
+    return payload.exp * 1000 <= Date.now() + skewSeconds * 1000;
+  } catch {
+    return false;
+  }
+}
 
 async function doRefreshToken(): Promise<string> {
   const refresh = getRefreshToken();
@@ -50,6 +62,17 @@ async function doRefreshToken(): Promise<string> {
   return newAccessToken;
 }
 
+async function getOrStartRefresh(): Promise<string> {
+  if (!isRefreshing || !refreshPromise) {
+    isRefreshing = true;
+    refreshPromise = doRefreshToken().finally(() => {
+      isRefreshing = false;
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
+}
+
 function redirectToLogin() {
   if (typeof window !== "undefined" && window.location) {
     const currentPath = window.location.pathname + window.location.search;
@@ -60,6 +83,37 @@ function redirectToLogin() {
   }
 }
 
+function isPublicAuthUrl(url?: string): boolean {
+  if (!url) return false;
+  return (
+    url.includes("/auth/login") ||
+    url.includes("/auth/signup") ||
+    url.includes("/auth/google") ||
+    url.includes("/auth/refresh")
+  );
+}
+
+api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+  let token = getAccessToken();
+  if (token && !isPublicAuthUrl(config.url) && isTokenExpired(token)) {
+    const refresh = getRefreshToken();
+    if (refresh) {
+      try {
+        token = await getOrStartRefresh();
+      } catch (err) {
+        clearSession();
+        redirectToLogin();
+        return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  }
+
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
@@ -69,17 +123,8 @@ api.interceptors.response.use(
       if (originalRequest && !originalRequest._retry && getRefreshToken()) {
         originalRequest._retry = true;
 
-        if (!isRefreshing) {
-          isRefreshing = true;
-          refreshPromise = doRefreshToken()
-            .finally(() => {
-              isRefreshing = false;
-              refreshPromise = null;
-            });
-        }
-
         try {
-          const newAccessToken = await refreshPromise;
+          const newAccessToken = await getOrStartRefresh();
           if (newAccessToken) {
             originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
             return await api(originalRequest);

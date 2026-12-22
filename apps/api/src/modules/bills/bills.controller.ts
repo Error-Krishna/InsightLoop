@@ -9,6 +9,7 @@ import {
 import type { TenantScope } from '../../types/tenant.js';
 import { ValidationError } from '../../utils/errors.js';
 import { wsEvents } from '../../ws/gateway.js';
+import { applyPaginationHeaders, parseOptionalPagination } from '../../utils/pagination.js';
 
 export class BillsController {
   // Collections & filters
@@ -16,7 +17,7 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const billType = req.query.type as string | undefined;
     const list = await BillsService.listBills(scope, billType);
-    res.status(200).json(list);
+    res.status(200).json(applyPaginationHeaders(res, list, parseOptionalPagination(req)));
   }
 
   static async createBill(req: Request, res: Response): Promise<void> {

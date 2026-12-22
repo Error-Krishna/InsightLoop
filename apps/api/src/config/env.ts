@@ -49,7 +49,16 @@ export function getEnvSchema(isProduction: boolean) {
       : z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
     WHATSAPP_ENABLED: envBoolSchema(false),
     WHATSAPP_PROVIDER: z.enum(['meta', 'openwa']).default('meta'),
-    REHASH_PASSWORDS_ON_LOGIN: envBoolSchema(false),
+    // Allow custom Argon2id / Mongo / HTTP timeout parameters
+    MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(1).max(500).default(50),
+    MONGODB_MIN_POOL_SIZE: z.coerce.number().int().min(0).max(100).default(5),
+    MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.coerce.number().int().min(500).default(5000),
+    MONGODB_SOCKET_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30000),
+    HTTP_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30000),
+    ARGON2_MEMORY_COST: z.coerce.number().int().min(4096).default(19456),
+    ARGON2_TIME_COST: z.coerce.number().int().min(1).default(2),
+    ARGON2_PARALLELISM: z.coerce.number().int().min(1).default(1),
+    REHASH_PASSWORDS_ON_LOGIN: envBoolSchema(true),
     GOOGLE_CLIENT_ID: isProduction
       ? z.string({ message: 'GOOGLE_CLIENT_ID is required in production.' }).min(1, 'GOOGLE_CLIENT_ID is required in production.')
       : z.string().default('mock-google-client-id'),

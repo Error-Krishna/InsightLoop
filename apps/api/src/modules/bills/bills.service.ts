@@ -2,6 +2,7 @@ import { ObjectId, type Document } from 'mongodb';
 import { BillsRepository, type BillDoc } from './bills.repository.js';
 import type { MaterialAssignmentDoc } from '../workers/workers.repository.js';
 import { InventoryRepository, type InventoryItemDoc } from '../inventory/inventory.repository.js';
+import { getActiveTransactionSession, withOptionalTransaction } from '../../db/transaction.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
 import {
   calculateBillDerived,
@@ -427,12 +428,6 @@ export class BillsService {
       phone: data.buyer_phone ?? buyerInput.phone ?? '',
     };
 
-    let appliedStock: { itemId: string; qty: number }[] = [];
-    if (isLegacy) {
-      const deltas = this.getStockDeltas(totals.products);
-      appliedStock = await this.applyStockDeductions(scope, deltas);
-    }
-
     // R1: New bills use workflow: 'order_first', products.inventory_item_id is stored as null,
     // and inventory is never read or written. Legacy bills retain items and deduction.
     const products = isLegacy
@@ -442,41 +437,50 @@ export class BillsService {
           inventory_item_id: null,
         }));
 
-    let created;
-    try {
-      created = await BillsRepository.insertBillWithRetry(scope, (invoiceNumber) => {
-        const doc: Parameters<typeof BillsRepository.insertBillWithRetry>[1] extends (inv: string) => infer R ? R : never = {
-          bill_type: billType,
-          workflow: isLegacy ? undefined : 'order_first',
-          buyer,
-          products,
-          subtotal: totals.subtotal,
-          gst_percentage: totals.gst_percentage,
-          gst_amount: totals.gst_amount,
-          discount: totals.discount,
-          grand_total: totals.grand_total,
-          invoice_number: invoiceNumber,
-          payments: data.payments ?? [],
-          profit_confirmed: false,
-          worker_assignment_ids: [],
-          transportation_costs: [],
-          misc_costs: [],
-          ready_to_deliver: [],
-          shipments: [],
-          shipment_confirmed: false,
-          created_at: now,
-          updated_at: now,
-        };
-        return doc;
-      });
-    } catch (err) {
+    const buildDoc = (invoiceNumber: string) => {
+      const doc: Parameters<typeof BillsRepository.insertBillWithRetry>[1] extends (inv: string) => infer R ? R : never = {
+        bill_type: billType,
+        workflow: isLegacy ? undefined : 'order_first',
+        buyer,
+        products,
+        subtotal: totals.subtotal,
+        gst_percentage: totals.gst_percentage,
+        gst_amount: totals.gst_amount,
+        discount: totals.discount,
+        grand_total: totals.grand_total,
+        invoice_number: invoiceNumber,
+        payments: data.payments ?? [],
+        profit_confirmed: false,
+        worker_assignment_ids: [],
+        transportation_costs: [],
+        misc_costs: [],
+        ready_to_deliver: [],
+        shipments: [],
+        shipment_confirmed: false,
+        created_at: now,
+        updated_at: now,
+      };
+      return doc;
+    };
+
+    const { result: created } = await withOptionalTransaction(async () => {
+      let appliedStock: { itemId: string; qty: number }[] = [];
       if (isLegacy) {
-        for (const roll of appliedStock) {
-          await BillsRepository.adjustInventoryStockById(scope, roll.itemId, roll.qty);
-        }
+        const deltas = this.getStockDeltas(totals.products);
+        appliedStock = await this.applyStockDeductions(scope, deltas);
       }
-      throw err;
-    }
+
+      try {
+        return await BillsRepository.insertBillWithRetry(scope, buildDoc);
+      } catch (err) {
+        if (isLegacy && !getActiveTransactionSession()) {
+          for (const roll of appliedStock) {
+            await BillsRepository.adjustInventoryStockById(scope, roll.itemId, roll.qty);
+          }
+        }
+        throw err;
+      }
+    });
 
     return await this.serializeBill(created, scope);
   }
@@ -613,37 +617,6 @@ export class BillsService {
       await this.validateStockAvailable(scope, positiveNetDeltas);
     }
 
-    // 2. Restore stock for items where quantity decreased
-    for (const [itemId, qtyToRestore] of negativeNetDeltas.entries()) {
-      await BillsRepository.adjustInventoryStockById(scope, itemId, qtyToRestore);
-    }
-
-    // 3. Atomically deduct stock for positive net deltas
-    const appliedIncreases: { itemId: string; qty: number }[] = [];
-    try {
-      for (const [itemId, needed] of positiveNetDeltas.entries()) {
-        const success = await BillsRepository.adjustInventoryStockConditional(scope, itemId, -needed, needed);
-        if (!success) {
-          const item = await BillsRepository.findInventoryItemById(scope, itemId);
-          const available = item ? Number(item.quantity) || 0 : 0;
-          const unit = (item?.unit as string) ?? 'pcs';
-          const name = item ? (item.name as string) : 'Item';
-          const neededStr = Number.isInteger(needed) ? `${needed}.0` : String(needed);
-          const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
-          throw new ValidationError(`Insufficient stock: ${name}: requested ${neededStr} ${unit}, only ${availStr} ${unit} in stock`);
-        }
-        appliedIncreases.push({ itemId, qty: needed });
-      }
-    } catch (err) {
-      for (const roll of appliedIncreases) {
-        await BillsRepository.adjustInventoryStockById(scope, roll.itemId, roll.qty);
-      }
-      for (const [itemId, qtyToRestore] of negativeNetDeltas.entries()) {
-        await BillsRepository.adjustInventoryStockById(scope, itemId, -qtyToRestore);
-      }
-      throw err;
-    }
-
     const buyer = { ...(data.buyer ?? existing.buyer) };
     if (existing.bill_type === 'pakka') {
       const gstNum = data.gst_number ?? (data.buyer?.gst_number || existing.buyer?.gst_number);
@@ -663,19 +636,49 @@ export class BillsService {
       updated_at: new Date(),
     };
 
-    try {
-      const updated = await BillsRepository.updateBill(scope, id, updateDoc);
-      if (!updated) throw new NotFoundError('Bill not found.');
-      return await this.serializeBill(updated, scope);
-    } catch (err) {
-      for (const roll of appliedIncreases) {
-        await BillsRepository.adjustInventoryStockById(scope, roll.itemId, roll.qty);
-      }
+    const { result: updated } = await withOptionalTransaction(async () => {
+      // 2. Restore stock for items where quantity decreased
       for (const [itemId, qtyToRestore] of negativeNetDeltas.entries()) {
-        await BillsRepository.adjustInventoryStockById(scope, itemId, -qtyToRestore);
+        await BillsRepository.adjustInventoryStockById(scope, itemId, qtyToRestore);
       }
-      throw err;
-    }
+
+      // 3. Atomically deduct stock for positive net deltas
+      const appliedIncreases: { itemId: string; qty: number }[] = [];
+      const rollbackStock = async () => {
+        if (getActiveTransactionSession()) return;
+        for (const roll of appliedIncreases) {
+          await BillsRepository.adjustInventoryStockById(scope, roll.itemId, roll.qty);
+        }
+        for (const [itemId, qtyToRestore] of negativeNetDeltas.entries()) {
+          await BillsRepository.adjustInventoryStockById(scope, itemId, -qtyToRestore);
+        }
+      };
+
+      try {
+        for (const [itemId, needed] of positiveNetDeltas.entries()) {
+          const success = await BillsRepository.adjustInventoryStockConditional(scope, itemId, -needed, needed);
+          if (!success) {
+            const item = await BillsRepository.findInventoryItemById(scope, itemId);
+            const available = item ? Number(item.quantity) || 0 : 0;
+            const unit = (item?.unit as string) ?? 'pcs';
+            const name = item ? (item.name as string) : 'Item';
+            const neededStr = Number.isInteger(needed) ? `${needed}.0` : String(needed);
+            const availStr = Number.isInteger(available) ? `${available}.0` : String(available);
+            throw new ValidationError(`Insufficient stock: ${name}: requested ${neededStr} ${unit}, only ${availStr} ${unit} in stock`);
+          }
+          appliedIncreases.push({ itemId, qty: needed });
+        }
+
+        const updatedBill = await BillsRepository.updateBill(scope, id, updateDoc);
+        if (!updatedBill) throw new NotFoundError('Bill not found.');
+        return updatedBill;
+      } catch (err) {
+        await rollbackStock();
+        throw err;
+      }
+    });
+
+    return await this.serializeBill(updated, scope);
   }
 
   static async deleteBill(scope: TenantScope, id: string) {
@@ -697,14 +700,16 @@ export class BillsService {
       return;
     }
 
-    // LEGACY PATH: restore stock
-    const deleted = await BillsRepository.deleteBill(scope, id);
-    if (deleted) {
-      const deltas = this.getStockDeltas(existing.products ?? []);
-      for (const [itemId, qty] of deltas.entries()) {
-        await BillsRepository.adjustInventoryStockById(scope, itemId, qty);
+    // LEGACY PATH: restore stock atomically with deletion
+    await withOptionalTransaction(async () => {
+      const deleted = await BillsRepository.deleteBill(scope, id);
+      if (deleted) {
+        const deltas = this.getStockDeltas(existing.products ?? []);
+        for (const [itemId, qty] of deltas.entries()) {
+          await BillsRepository.adjustInventoryStockById(scope, itemId, qty);
+        }
       }
-    }
+    });
   }
 
   static async convertToPakka(
@@ -1172,91 +1177,97 @@ export class BillsService {
       }
     }
 
-    const appliedDeductions: { itemId: string; qty: number; movementId?: ObjectId }[] = [];
     const shipmentDate = data.date ? new Date(data.date).toISOString() : new Date().toISOString();
-    const finalShipmentItems: { product_name: string; quantity: number; finished_item_id: string }[] = [];
+    const { result: updated } = await withOptionalTransaction(async () => {
+      const appliedDeductions: { itemId: string; qty: number; movementId?: ObjectId }[] = [];
+      const finalShipmentItems: { product_name: string; quantity: number; finished_item_id: string }[] = [];
 
-    try {
-      for (const shipItem of itemsToShip) {
-        let finishedItem: InventoryItemDoc | null = null;
-        if (shipItem.finished_item_id && ObjectId.isValid(shipItem.finished_item_id)) {
-          finishedItem = (await BillsRepository.findInventoryItemById(scope, shipItem.finished_item_id)) as InventoryItemDoc | null;
-        }
-        if (!finishedItem) {
-          finishedItem = await InventoryRepository.findItemByNameAndType(scope, shipItem.product_name, 'finished');
-        }
+      try {
+        for (const shipItem of itemsToShip) {
+          let finishedItem: InventoryItemDoc | null = null;
+          if (shipItem.finished_item_id && ObjectId.isValid(shipItem.finished_item_id)) {
+            finishedItem = (await BillsRepository.findInventoryItemById(scope, shipItem.finished_item_id)) as InventoryItemDoc | null;
+          }
+          if (!finishedItem) {
+            finishedItem = await InventoryRepository.findItemByNameAndType(scope, shipItem.product_name, 'finished');
+          }
 
-        if (!finishedItem) {
-          throw new ValidationError(
-            `Finished inventory item for "${shipItem.product_name}" not found in stock.`
+          if (!finishedItem) {
+            throw new ValidationError(
+              `Finished inventory item for "${shipItem.product_name}" not found in stock.`
+            );
+          }
+
+          const finishedItemId = finishedItem._id.toString();
+          const success = await BillsRepository.adjustInventoryStockConditional(
+            scope,
+            finishedItemId,
+            -shipItem.quantity,
+            shipItem.quantity
           );
+
+          if (!success) {
+            const currentQty = Number(finishedItem.quantity) || 0;
+            throw new ValidationError(
+              `Insufficient finished stock for "${shipItem.product_name}": requested ${shipItem.quantity}, available ${currentQty}.`
+            );
+          }
+
+          const movement = await InventoryRepository.insertStockMovement(scope, {
+            company_id: scope.companyId,
+            date: shipmentDate,
+            type: 'shipment_out',
+            item_id: finishedItemId,
+            item_name: finishedItem.name || shipItem.product_name,
+            quantity: shipItem.quantity,
+            bill_id: id,
+            assignment_id: null,
+            worker_id: null,
+            notes: data.notes ?? '',
+            created_at: new Date(),
+          });
+
+          appliedDeductions.push({
+            itemId: finishedItemId,
+            qty: shipItem.quantity,
+            movementId: movement._id,
+          });
+
+          finalShipmentItems.push({
+            product_name: shipItem.product_name,
+            quantity: shipItem.quantity,
+            finished_item_id: finishedItemId,
+          });
         }
 
-        const finishedItemId = finishedItem._id.toString();
-        const success = await BillsRepository.adjustInventoryStockConditional(
-          scope,
-          finishedItemId,
-          -shipItem.quantity,
-          shipItem.quantity
-        );
-
-        if (!success) {
-          const currentQty = Number(finishedItem.quantity) || 0;
-          throw new ValidationError(
-            `Insufficient finished stock for "${shipItem.product_name}": requested ${shipItem.quantity}, available ${currentQty}.`
-          );
-        }
-
-        const movement = await InventoryRepository.insertStockMovement(scope, {
-          company_id: scope.companyId,
+        const shipmentRecord = {
+          shipment_id: new ObjectId().toString(),
           date: shipmentDate,
-          type: 'shipment_out',
-          item_id: finishedItemId,
-          item_name: finishedItem.name || shipItem.product_name,
-          quantity: shipItem.quantity,
-          bill_id: id,
-          assignment_id: null,
-          worker_id: null,
-          notes: data.notes ?? '',
-          created_at: new Date(),
+          notes: (data.notes ?? '').trim(),
+          items: finalShipmentItems,
+        };
+
+        const updatedBill = await BillsRepository.updateBillRaw(scope, id, {
+          $push: { shipments: shipmentRecord } as Document,
+          $set: { updated_at: new Date() },
         });
 
-        appliedDeductions.push({
-          itemId: finishedItemId,
-          qty: shipItem.quantity,
-          movementId: movement._id,
-        });
-
-        finalShipmentItems.push({
-          product_name: shipItem.product_name,
-          quantity: shipItem.quantity,
-          finished_item_id: finishedItemId,
-        });
-      }
-
-      const shipmentRecord = {
-        shipment_id: new ObjectId().toString(),
-        date: shipmentDate,
-        notes: (data.notes ?? '').trim(),
-        items: finalShipmentItems,
-      };
-
-      const updated = await BillsRepository.updateBillRaw(scope, id, {
-        $push: { shipments: shipmentRecord } as Document,
-        $set: { updated_at: new Date() },
-      });
-
-      if (!updated) throw new NotFoundError('Bill not found.');
-      return await this.serializeBill(updated, scope);
-    } catch (err) {
-      for (const d of appliedDeductions) {
-        await BillsRepository.adjustInventoryStockById(scope, d.itemId, d.qty);
-        if (d.movementId) {
-          await InventoryRepository.deleteStockMovementById(scope, d.movementId);
+        if (!updatedBill) throw new NotFoundError('Bill not found.');
+        return updatedBill;
+      } catch (err) {
+        if (!getActiveTransactionSession()) {
+          for (const d of appliedDeductions) {
+            await BillsRepository.adjustInventoryStockById(scope, d.itemId, d.qty);
+            if (d.movementId) {
+              await InventoryRepository.deleteStockMovementById(scope, d.movementId);
+            }
+          }
         }
+        throw err;
       }
-      throw err;
-    }
+    });
+
+    return await this.serializeBill(updated, scope);
   }
 
   static async getBillAssignments(scope: TenantScope, id: string) {

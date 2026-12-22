@@ -8,6 +8,9 @@ import { assertStartupInvariants } from './config/startupInvariants.js';
 import { logger } from './utils/logger.js';
 
 const server = http.createServer(app);
+server.requestTimeout = env.HTTP_REQUEST_TIMEOUT_MS;
+server.headersTimeout = env.HTTP_REQUEST_TIMEOUT_MS + 5000;
+server.keepAliveTimeout = 65000;
 
 // Attach WebSocket gateway
 setupWebSocketGateway(server);
