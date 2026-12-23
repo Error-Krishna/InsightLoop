@@ -62,9 +62,32 @@ export function getRefreshToken(): string | null {
   return localStorage.getItem(REFRESH_KEY);
 }
 
+function decodeTokenRole(token: string | null): string | undefined {
+  if (!token) return undefined;
+  const parts = token.split(".");
+  if (parts.length !== 3) return undefined;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const json = typeof atob === "function" ? atob(base64) : Buffer.from(base64, "base64").toString("utf-8");
+    const payload = JSON.parse(json) as { role?: unknown };
+    return typeof payload.role === "string" ? payload.role : undefined;
+  } catch {
+    // SILENT-FALLBACK-REASON: Malformed or non-JWT test tokens default gracefully without throwing
+    return undefined;
+  }
+}
+
 export function getCurrentUser(): User | null {
   try {
-    return JSON.parse(localStorage.getItem(USER_KEY) ?? "null") as User | null;
+    const parsed = JSON.parse(localStorage.getItem(USER_KEY) ?? "null") as User | null;
+    if (!parsed) return null;
+    if (!parsed.role) {
+      const tokenRole = decodeTokenRole(getAccessToken());
+      if (tokenRole) {
+        return { ...parsed, role: tokenRole };
+      }
+    }
+    return parsed;
   } catch {
     return null;
   }

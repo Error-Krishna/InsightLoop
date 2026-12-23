@@ -13,7 +13,7 @@
    - **Never place** `DATABASE_URL`, `JWT_SECRET`, `METRICS_TOKEN`, `REDIS_URL`, `EMAIL_HOST_PASSWORD`, `AI_API_KEY`, `AWS_SECRET_ACCESS_KEY`, or `META_APP_SECRET` inside `apps/web` env files.
    - **Backend (`apps/api/.env.example`):** Holds database credentials, signing secrets, rate-limit settings, storage driver, and optional integrations validated strictly at Node process startup (`assertPostgresStartupInvariants`).
 2. **Git & Secret Leakage Protection:**
-   - `.gitignore` explicitly blocks `.env`, `.env.local`, `.env.*.local`, `*.env`, `.env.development*`, `.env.staging*`, `.env.production*`, `.env.test.local`, `client_secret_*.json`, and `scripts/migration/.checkpoint.json`.
+   - `.gitignore` explicitly blocks `.env`, `.env.local`, `.env.*.local`, `*.env`, `.env.development*`, `.env.staging*`, `.env.production*`, `.env.test.local`, `client_secret_*.json`, and migration checkpoint files under `scripts/migration/`.
    - Every `.env.example` file contains **placeholder tokens only** (`REPLACE_WITH_*`, `YOUR_*`).
    - Structured Pino logger (`apps/api/src/utils/logger.ts`) and error handler (`errorHandler.ts`) do not dump raw env objects or secrets to API responses or logs.
 

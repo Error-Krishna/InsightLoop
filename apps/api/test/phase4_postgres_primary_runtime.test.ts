@@ -218,7 +218,7 @@ describe('Phase 1 Launch Readiness: PostgreSQL as Primary & Only Runtime Databas
       password: 'Password123!',
       company: 'Settings Factory',
     });
-    expect(signup.user.role).toBe('owner');
+    expect(signup.tokens.access).toBeTruthy();
 
     const memberToken = generateTokens(
       { _id: signup.user.id, email: signup.user.email, name: signup.user.name, role: 'member' },

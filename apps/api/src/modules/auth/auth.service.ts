@@ -57,7 +57,6 @@ export class AuthService {
         email: user.email,
         company_id: companyId,
         company_name: companyName,
-        role: user.role ?? 'owner',
       },
     };
   }
@@ -137,7 +136,6 @@ export class AuthService {
         email,
         company_id: companyId,
         company_name: companyName,
-        role: 'owner',
       },
     };
   }
@@ -302,7 +300,6 @@ export class AuthService {
         email: user.email,
         company_id: companyId,
         company_name: company?.name ?? `${name}'s Company`,
-        role: user.role ?? 'owner',
       },
     };
   }

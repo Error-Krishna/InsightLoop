@@ -186,6 +186,7 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
       try {
         pgDbName = new URL(parsed.DATABASE_URL).pathname.replace(/^\/+/, '');
       } catch {
+        // SILENT-FALLBACK-REASON: Fallback string split handles non-standard connection URI formats cleanly
         pgDbName = parsed.DATABASE_URL.split('/').pop()?.split('?')[0] ?? '';
       }
       if (pgDbName.endsWith('_test')) {
