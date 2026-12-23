@@ -1,16 +1,18 @@
 services:
-  mongodb:
-    image: mongo:7.0
-    container_name: insightloop-mongodb
-    restart: always
+  postgres:
+    image: postgres:17-alpine
+    container_name: insightloop-postgres
+    restart: unless-stopped
     ports:
-      - '27017:27017'
+      - '5432:5432'
     volumes:
-      - mongo_data:/data/db
+      - postgres_data:/var/lib/postgresql/data
     environment:
-      MONGO_INITDB_DATABASE: InsightLoop
+      POSTGRES_DB: insightloop
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: insightloop_local_dev_pw
     healthcheck:
-      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping')"]
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d insightloop']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -19,7 +21,9 @@ services:
   redis:
     image: redis:7.2-alpine
     container_name: insightloop-redis
-    restart: always
+    profiles:
+      - with-redis
+    restart: unless-stopped
     ports:
       - '6379:6379'
     volumes:
@@ -31,20 +35,20 @@ services:
       retries: 5
       start_period: 5s
 
-  postgres:
-    image: postgres:17-alpine
-    container_name: insightloop-postgres
-    restart: always
+  mongodb:
+    image: mongo:7.0
+    container_name: insightloop-mongodb
+    profiles:
+      - legacy-migration
+    restart: unless-stopped
     ports:
-      - '5432:5432'
+      - '27017:27017'
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - mongo_data:/data/db
     environment:
-      POSTGRES_DB: insightloop
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: insightloop_local_dev_pw
+      MONGO_INITDB_DATABASE: InsightLoop
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres -d insightloop']
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping')"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -61,20 +65,21 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4000
-      MONGODB_URI: mongodb://mongodb:27017/InsightLoop
-      MONGODB_DB_NAME: InsightLoop
       DATABASE_URL: postgresql://postgres:insightloop_local_dev_pw@postgres:5432/insightloop
-      DB_BACKEND: ${DB_BACKEND:-mongo}
+      DB_BACKEND: ${DB_BACKEND:-postgres}
       PG_MODULES: ${PG_MODULES:-}
-      REDIS_URL: redis://redis:6379/0
-      QUEUE_ENABLED: 'true'
-      RUN_EMBEDDED_WORKERS: 'false'
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-postgres}
+      STORAGE_MAX_FILE_MB: ${STORAGE_MAX_FILE_MB:-5}
+      REDIS_URL: ${REDIS_URL:-}
+      QUEUE_ENABLED: ${QUEUE_ENABLED:-false}
+      RUN_EMBEDDED_WORKERS: ${RUN_EMBEDDED_WORKERS:-false}
+      JWT_SECRET: ${JWT_SECRET:-replace-this-with-a-32-character-random-secret-key}
+      METRICS_TOKEN: ${METRICS_TOKEN:-replace-this-with-a-32-character-metrics-secret}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-local-dev-google-client-id.apps.googleusercontent.com}
     depends_on:
-      mongodb:
-        condition: service_healthy
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
 
   worker:
@@ -82,26 +87,24 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     container_name: insightloop-worker
+    profiles:
+      - with-redis
     restart: unless-stopped
     command: ['node', 'apps/api/dist/worker.js']
     environment:
       NODE_ENV: production
-      MONGODB_URI: mongodb://mongodb:27017/InsightLoop
-      MONGODB_DB_NAME: InsightLoop
       DATABASE_URL: postgresql://postgres:insightloop_local_dev_pw@postgres:5432/insightloop
-      DB_BACKEND: ${DB_BACKEND:-mongo}
-      PG_MODULES: ${PG_MODULES:-}
+      DB_BACKEND: ${DB_BACKEND:-postgres}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-postgres}
       REDIS_URL: redis://redis:6379/0
       QUEUE_ENABLED: 'true'
     depends_on:
-      mongodb:
-        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
 
 volumes:
-  mongo_data:
-  redis_data:
   postgres_data:
+  redis_data:
+  mongo_data:
