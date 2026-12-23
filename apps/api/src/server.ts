@@ -1,11 +1,12 @@
+import type { Db } from 'mongodb';
 import http from 'node:http';
 import { app } from './app.js';
 import { env } from './config/env.js';
 import { connectMongo, closeMongo } from './db/mongo.js';
-import { closePostgres, connectPostgres } from './db/postgres.js';
+import { closePostgres, connectPostgres, isPgConfigured } from './db/postgres.js';
 import { closeRedis } from './db/redis.js';
 import { setupWebSocketGateway, closeWebSockets } from './ws/gateway.js';
-import { assertStartupInvariants } from './config/startupInvariants.js';
+import { assertRuntimeStartupInvariants } from './config/startupInvariants.js';
 import { ensureRedisReady } from './db/redis.js';
 import { isQueueSystemEnabled, startBullMqWorkers, stopQueuesAndWorkers } from './queues/queue.config.js';
 import { logger } from './utils/logger.js';
@@ -89,15 +90,20 @@ process.on('SIGINT', () => {
 });
 
 async function start() {
-  const db = await connectMongo();
-  await assertStartupInvariants(db);
-  await connectPostgres();
+  let mongoDb: Db | null = null;
+  if (env.DB_BACKEND !== 'postgres') {
+    mongoDb = await connectMongo();
+  }
+  if (env.DB_BACKEND === 'postgres' || isPgConfigured()) {
+    await connectPostgres();
+  }
+  await assertRuntimeStartupInvariants(mongoDb);
   await ensureRedisReady();
   if (env.RUN_EMBEDDED_WORKERS && isQueueSystemEnabled()) {
     startBullMqWorkers();
   }
   server.listen(env.PORT, env.HOST, () => {
-    logger.info({ host: env.HOST, port: env.PORT }, 'InsightLoop Node API listening');
+    logger.info({ host: env.HOST, port: env.PORT, dbBackend: env.DB_BACKEND }, 'InsightLoop Node API listening');
   });
 }
 

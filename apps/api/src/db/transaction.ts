@@ -54,13 +54,18 @@ export async function withOptionalTransaction<T>(fn: () => Promise<T>): Promise<
   result: T;
   usedTransaction: boolean;
 }> {
+  const usePgTx = isPgConfigured() && (env.DB_BACKEND === 'postgres' || Boolean((env.PG_MODULES || '').trim()));
+  const execWithOptionalPg = async (): Promise<T> => (usePgTx ? withPgTransaction(() => fn()) : fn());
+
+  // When PostgreSQL is the primary runtime database, execute solely inside ACID PG transaction
+  if (env.DB_BACKEND === 'postgres' && isPgConfigured()) {
+    return { result: await withPgTransaction(() => fn()), usedTransaction: true };
+  }
+
   const existingSession = transactionSessionStorage.getStore();
   if (existingSession) {
     return { result: await fn(), usedTransaction: true };
   }
-
-  const usePgTx = isPgConfigured() && (env.DB_BACKEND === 'postgres' || Boolean((env.PG_MODULES || '').trim()));
-  const execWithOptionalPg = async (): Promise<T> => (usePgTx ? withPgTransaction(() => fn()) : fn());
 
   const client = getClient();
   const useTx = Boolean(client) && (await supportsMongoTransactions());

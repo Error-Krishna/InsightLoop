@@ -27,26 +27,37 @@ export function envBoolSchema(defaultValue = false) {
   return z.preprocess((val) => parseEnvBool(val, defaultValue), z.boolean());
 }
 
-export function getEnvSchema(isProduction: boolean) {
+export function getEnvSchema(
+  isProduction: boolean,
+  effectiveBackend: 'mongo' | 'dual_shadow' | 'postgres' = 'postgres'
+) {
+  const requiresMongo = effectiveBackend === 'mongo' || effectiveBackend === 'dual_shadow';
+  const requiresPostgres = effectiveBackend === 'postgres' || effectiveBackend === 'dual_shadow';
+
   return z.object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     PORT: z.coerce.number().default(4000),
     HOST: z.string().default('0.0.0.0'),
-    MONGODB_URI: isProduction
-      ? z.string({ message: 'MONGODB_URI is required in production.' }).min(1, 'MONGODB_URI is required in production.')
-      : z.string().default('mongodb://localhost:27017/InsightLoop_test'),
-    MONGODB_DB_NAME: isProduction
-      ? z.string({ message: 'MONGODB_DB_NAME is required in production.' }).min(1, 'MONGODB_DB_NAME is required in production.')
-      : z.string().default('InsightLoop_test'),
+    MONGODB_URI:
+      isProduction && requiresMongo
+        ? z.string({ message: 'MONGODB_URI is required when DB_BACKEND uses MongoDB.' }).min(1, 'MONGODB_URI is required when DB_BACKEND uses MongoDB.')
+        : z.string().default(requiresMongo ? 'mongodb://localhost:27017/InsightLoop_test' : ''),
+    MONGODB_DB_NAME:
+      isProduction && requiresMongo
+        ? z.string({ message: 'MONGODB_DB_NAME is required when DB_BACKEND uses MongoDB.' }).min(1, 'MONGODB_DB_NAME is required when DB_BACKEND uses MongoDB.')
+        : z.string().default(requiresMongo ? 'InsightLoop_test' : ''),
     JWT_SECRET: isProduction
       ? z.string({ message: 'JWT_SECRET is required in production.' }).min(1, 'JWT_SECRET is required in production.')
       : z.string().default('test-secret-key-must-be-long-enough-32-chars'),
     JWT_ACCESS_EXPIRES_IN: z.string().default('1h'),
     JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
     REDIS_URL: z.string().optional().default(''),
-    DATABASE_URL: z.string().optional().default(''),
-    PG_POOL_MAX: z.coerce.number().int().min(1).max(200).default(20),
-    DB_BACKEND: z.enum(['mongo', 'dual_shadow', 'postgres']).default('mongo'),
+    DATABASE_URL:
+      isProduction && requiresPostgres
+        ? z.string({ message: 'DATABASE_URL is required in production when DB_BACKEND=postgres.' }).min(1, 'DATABASE_URL is required in production when DB_BACKEND=postgres.')
+        : z.string().optional().default(''),
+    PG_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
+    DB_BACKEND: z.enum(['mongo', 'dual_shadow', 'postgres']).default(effectiveBackend),
     PG_MODULES: z.string().optional().default(''),
     DASHBOARD_CACHE_TTL_SEC: z.coerce.number().int().min(0).max(3600).default(30),
     QUEUE_ENABLED: envBoolSchema(false),
@@ -74,11 +85,11 @@ export function getEnvSchema(isProduction: boolean) {
     AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().default(15 * 60 * 1000),
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().default(10),
     TRUST_PROXY: z.string().default('1'),
-    STORAGE_DRIVER: z.enum(['gridfs', 's3', 'local']).default('gridfs'),
+    STORAGE_DRIVER: z.enum(['postgres', 's3', 'gridfs', 'local']).default(effectiveBackend === 'postgres' ? 'postgres' : 'gridfs'),
     S3_BUCKET_NAME: z.string().optional().default(''),
     S3_ENDPOINT: z.string().optional().default(''),
     S3_FORCE_PATH_STYLE: envBoolSchema(false),
-    STORAGE_MAX_FILE_MB: z.coerce.number().int().min(1).max(100).default(15),
+    STORAGE_MAX_FILE_MB: z.coerce.number().int().min(1).max(100).default(5),
     AWS_REGION: z.string().optional().default(''),
     AWS_ACCESS_KEY_ID: z.string().optional().default(''),
     AWS_SECRET_ACCESS_KEY: z.string().optional().default(''),
@@ -126,9 +137,22 @@ const WHATSAPP_PLACEHOLDER_VALUES = new Set([
 
 export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
   const isProd = raw.NODE_ENV === 'production';
+  const isTest = raw.NODE_ENV === 'test' || Boolean(raw.VITEST);
+  const rawBackend = typeof raw.DB_BACKEND === 'string' ? raw.DB_BACKEND.trim() : '';
+
+  let effectiveBackend: 'mongo' | 'dual_shadow' | 'postgres' = 'postgres';
+  if (rawBackend === 'mongo' || rawBackend === 'dual_shadow' || rawBackend === 'postgres') {
+    effectiveBackend = rawBackend;
+  } else if (isTest && !(raw.DATABASE_URL || '').trim()) {
+    // Preserve Vitest MongoMemoryReplSet unit suite compatibility when DATABASE_URL is absent
+    effectiveBackend = 'mongo';
+  } else if ((raw.MONGODB_URI || '').trim() && !(raw.DATABASE_URL || '').trim()) {
+    effectiveBackend = 'mongo';
+  }
 
   const mappedRaw: Record<string, unknown> = {
     ...raw,
+    DB_BACKEND: effectiveBackend,
   };
 
   // WhatsApp provider and enabled status configuration
@@ -143,7 +167,7 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
     mappedRaw.WHATSAPP_PROVIDER = isMetaConfigured ? 'meta' : 'openwa';
   }
 
-  const schema = getEnvSchema(isProd);
+  const schema = getEnvSchema(isProd, effectiveBackend);
   const parsed = schema.parse(mappedRaw);
 
   if (isProd) {
@@ -152,10 +176,23 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
         `CRITICAL SECURITY VIOLATION: Refusing to boot in production with default/insecure JWT_SECRET.`
       );
     }
-    if (parsed.MONGODB_DB_NAME.endsWith('_test')) {
+    if (parsed.MONGODB_DB_NAME?.endsWith('_test')) {
       throw new Error(
         `CRITICAL SAFETY VIOLATION: Production database name cannot end with '_test'. Got: ${parsed.MONGODB_DB_NAME}`
       );
+    }
+    if (parsed.DATABASE_URL) {
+      let pgDbName: string;
+      try {
+        pgDbName = new URL(parsed.DATABASE_URL).pathname.replace(/^\/+/, '');
+      } catch {
+        pgDbName = parsed.DATABASE_URL.split('/').pop()?.split('?')[0] ?? '';
+      }
+      if (pgDbName.endsWith('_test')) {
+        throw new Error(
+          `CRITICAL SAFETY VIOLATION: Production database name cannot end with '_test'. Got: ${pgDbName}`
+        );
+      }
     }
     if (!parsed.CORS_ORIGIN) {
       throw new Error('CRITICAL CONFIGURATION ERROR: CORS_ORIGIN is required in production.');
@@ -169,8 +206,8 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
   }
 
   // Runtime safety guards enforcing Non-Negotiable Rule 3 in test mode
-  if (parsed.NODE_ENV === 'test' || raw.VITEST || raw.NODE_ENV === 'test') {
-    if (!parsed.MONGODB_DB_NAME.endsWith('_test')) {
+  if (isTest) {
+    if ((effectiveBackend === 'mongo' || effectiveBackend === 'dual_shadow') && parsed.MONGODB_DB_NAME && !parsed.MONGODB_DB_NAME.endsWith('_test')) {
       /* v8 ignore start */
       throw new Error(
         `CRITICAL SAFETY VIOLATION: Test database name must end with '_test'. Got: ${parsed.MONGODB_DB_NAME}`
@@ -178,6 +215,8 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
       /* v8 ignore stop */
     }
     if (
+      (effectiveBackend === 'mongo' || effectiveBackend === 'dual_shadow') &&
+      parsed.MONGODB_URI &&
       !parsed.MONGODB_URI.includes('localhost') &&
       !parsed.MONGODB_URI.includes('127.0.0.1') &&
       !parsed.MONGODB_URI.includes('host.docker.internal')

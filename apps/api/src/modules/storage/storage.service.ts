@@ -9,7 +9,12 @@ import {
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { and, eq } from 'drizzle-orm';
 import { StorageRepository } from './storage.repository.js';
+import { storageObjects } from '../../db/schema/index.js';
+import { isPgConfigured, withSystemBypassRls } from '../../db/postgres.js';
+import { resolveCompanyPgUuid } from '../../db/migration/idMap.js';
+import { getClient } from '../../db/mongo.js';
 import { BadRequestError } from '../../utils/errors.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../utils/logger.js';
@@ -202,19 +207,108 @@ export class GridFSStorageDriver implements StorageDriver {
   }
 }
 
+export class PgStorageDriver implements StorageDriver {
+  private async resolveOptionalCompanyUuid(filePath: string): Promise<string | null> {
+    const parts = filePath.split('/');
+    if (parts.length < 3 || !parts[1]) return null;
+    try {
+      return await resolveCompanyPgUuid(parts[1]);
+    } catch {
+      // SILENT-FALLBACK-REASON: System/test exports or pre-company paths store null company reference safely
+      return null;
+    }
+  }
+
+  async save(filePath: string, buffer: Buffer, mimeType?: string): Promise<string> {
+    validateStoragePath(filePath);
+    const detectedMime = mimeType ?? getMimeType(filePath);
+    validateUploadPayload(buffer, detectedMime);
+
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    const companyUuid = await this.resolveOptionalCompanyUuid(filePath);
+    const now = new Date();
+
+    await withSystemBypassRls(async (tx) => {
+      await tx
+        .insert(storageObjects)
+        .values({
+          companyId: companyUuid,
+          storageKey: filePath,
+          mimeType: detectedMime,
+          sizeBytes: buffer.length,
+          sha256,
+          data: buffer,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: storageObjects.storageKey,
+          set: {
+            companyId: companyUuid,
+            mimeType: detectedMime,
+            sizeBytes: buffer.length,
+            sha256,
+            data: buffer,
+            updatedAt: now,
+          },
+        });
+    });
+
+    return `/media/${filePath}`;
+  }
+
+  async read(filePath: string): Promise<Buffer | null> {
+    validateStoragePath(filePath);
+    const rows = await withSystemBypassRls((tx) =>
+      tx
+        .select({ data: storageObjects.data })
+        .from(storageObjects)
+        .where(eq(storageObjects.storageKey, filePath))
+        .limit(1)
+    );
+    if (rows.length === 0) return null;
+    return Buffer.isBuffer(rows[0].data) ? rows[0].data : Buffer.from(rows[0].data);
+  }
+
+  async delete(filePath: string): Promise<boolean> {
+    validateStoragePath(filePath);
+    const deleted = await withSystemBypassRls((tx) =>
+      tx
+        .delete(storageObjects)
+        .where(eq(storageObjects.storageKey, filePath))
+        .returning({ id: storageObjects.id })
+    );
+    return deleted.length > 0;
+  }
+
+  async exists(filePath: string): Promise<boolean> {
+    validateStoragePath(filePath);
+    const rows = await withSystemBypassRls((tx) =>
+      tx
+        .select({ id: storageObjects.id })
+        .from(storageObjects)
+        .where(and(eq(storageObjects.storageKey, filePath)))
+        .limit(1)
+    );
+    return rows.length > 0;
+  }
+}
+
 export interface S3DriverOptions {
   client?: S3Client;
   bucketName?: string;
 }
 
 export class S3StorageDriver implements StorageDriver {
-  private fallbackDriver: GridFSStorageDriver;
+  private pgFallbackDriver: PgStorageDriver;
+  private gridFsFallbackDriver: GridFSStorageDriver;
   private client: S3Client | null;
   private bucketName: string;
   private isConfigured: boolean;
 
   constructor(options: S3DriverOptions = {}) {
-    this.fallbackDriver = new GridFSStorageDriver();
+    this.pgFallbackDriver = new PgStorageDriver();
+    this.gridFsFallbackDriver = new GridFSStorageDriver();
     this.bucketName = options.bucketName ?? env.S3_BUCKET_NAME;
 
     if (options.client && this.bucketName) {
@@ -240,14 +334,20 @@ export class S3StorageDriver implements StorageDriver {
     }
   }
 
+  private getFallbackDriver(): StorageDriver {
+    if (env.DB_BACKEND === 'postgres' || (isPgConfigured() && !getClient())) {
+      return this.pgFallbackDriver;
+    }
+    return this.gridFsFallbackDriver;
+  }
+
   async save(filePath: string, buffer: Buffer, mimeType?: string): Promise<string> {
     validateStoragePath(filePath);
     const detectedMime = mimeType ?? getMimeType(filePath);
     validateUploadPayload(buffer, detectedMime);
 
     if (!this.isConfigured || !this.client) {
-      // Graceful approved fallback to GridFS when S3/R2 is unconfigured
-      return this.fallbackDriver.save(filePath, buffer, detectedMime);
+      return this.getFallbackDriver().save(filePath, buffer, detectedMime);
     }
 
     const digestHex = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -272,7 +372,7 @@ export class S3StorageDriver implements StorageDriver {
   async read(filePath: string): Promise<Buffer | null> {
     validateStoragePath(filePath);
     if (!this.isConfigured || !this.client) {
-      return this.fallbackDriver.read(filePath);
+      return this.getFallbackDriver().read(filePath);
     }
 
     try {
@@ -289,8 +389,8 @@ export class S3StorageDriver implements StorageDriver {
       return null;
     } catch (err: unknown) {
       if (isS3NotFoundError(err)) {
-        // Dual-read GridFS compatibility while migrating historical assets to R2
-        return this.fallbackDriver.read(filePath);
+        // Dual-read PG/GridFS fallback for migrated assets when object is not yet in S3
+        return this.getFallbackDriver().read(filePath);
       }
       logger.error({ err, key: filePath }, 'Error reading object from S3/R2');
       throw err;
@@ -300,7 +400,7 @@ export class S3StorageDriver implements StorageDriver {
   async delete(filePath: string): Promise<boolean> {
     validateStoragePath(filePath);
     if (!this.isConfigured || !this.client) {
-      return this.fallbackDriver.delete(filePath);
+      return this.getFallbackDriver().delete(filePath);
     }
 
     let s3Deleted = false;
@@ -317,14 +417,14 @@ export class S3StorageDriver implements StorageDriver {
         throw err;
       }
     }
-    const gridFsDeleted = await this.fallbackDriver.delete(filePath);
-    return s3Deleted || gridFsDeleted;
+    const fallbackDeleted = await this.getFallbackDriver().delete(filePath);
+    return s3Deleted || fallbackDeleted;
   }
 
   async exists(filePath: string): Promise<boolean> {
     validateStoragePath(filePath);
     if (!this.isConfigured || !this.client) {
-      return this.fallbackDriver.exists(filePath);
+      return this.getFallbackDriver().exists(filePath);
     }
 
     try {
@@ -337,7 +437,7 @@ export class S3StorageDriver implements StorageDriver {
       return true;
     } catch (err: unknown) {
       if (isS3NotFoundError(err)) {
-        return this.fallbackDriver.exists(filePath);
+        return this.getFallbackDriver().exists(filePath);
       }
       throw err;
     }
@@ -388,6 +488,8 @@ export class StorageService {
       const driverType = env.STORAGE_DRIVER;
       if (driverType === 's3') {
         this.instance = new S3StorageDriver();
+      } else if (driverType === 'postgres' || (driverType === 'local' && env.DB_BACKEND === 'postgres')) {
+        this.instance = new PgStorageDriver();
       } else {
         this.instance = new GridFSStorageDriver();
       }

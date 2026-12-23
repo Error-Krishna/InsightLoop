@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
-import { ObjectId } from 'mongodb';
 import { eq, or } from 'drizzle-orm';
 import { migrationIdMappings, companies } from '../schema/index.js';
 import { getPgDb } from '../postgres.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HEX24_REGEX = /^[0-9a-f]{24}$/i;
 
 // Fixed RFC-4122 namespace UUID derived specifically for deterministic InsightLoop ETL ID mapping
 const INSIGHTLOOP_NAMESPACE_BYTES = Buffer.from('7a9e6c14d3b84a1f9c2d5e8a1b4c7f01', 'hex');
@@ -16,11 +16,17 @@ export function isUuid(value: string | null | undefined): boolean {
   return Boolean(value && UUID_REGEX.test(value.trim()));
 }
 
+export function isHexObjectId(value: string | null | undefined): boolean {
+  return Boolean(value && HEX24_REGEX.test(value.trim()));
+}
+
 export function isValidEntityId(value: unknown): boolean {
-  if (value instanceof ObjectId) return true;
+  if (typeof value === 'object' && value !== null && '_bsontype' in value) {
+    return (value as { _bsontype?: string })._bsontype === 'ObjectId';
+  }
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
-  return ObjectId.isValid(trimmed) || UUID_REGEX.test(trimmed);
+  return HEX24_REGEX.test(trimmed) || UUID_REGEX.test(trimmed);
 }
 
 /**

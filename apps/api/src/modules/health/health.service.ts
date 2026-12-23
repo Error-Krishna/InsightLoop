@@ -37,11 +37,16 @@ export class HealthService {
 
     const mem = process.memoryUsage();
     const primaryUp = env.DB_BACKEND === 'postgres' ? postgresql.status === 'up' : mongo.status === 'up';
-    const isHealthy = primaryUp && postgresql.status !== 'down' && redis.status !== 'down';
+    const isHealthy =
+      primaryUp &&
+      postgresql.status !== 'down' &&
+      (env.DB_BACKEND === 'postgres' || mongo.status !== 'down') &&
+      redis.status !== 'down';
 
     return {
       status: isHealthy ? 'healthy' : 'degraded',
       ready: primaryUp,
+      db_backend: env.DB_BACKEND,
       uptime_seconds: Number(process.uptime().toFixed(2)),
       timestamp: new Date().toISOString(),
       event_loop_lag_ms,
@@ -74,9 +79,9 @@ export class HealthService {
       '# HELP nodejs_memory_heap_used_bytes Heap used memory',
       '# TYPE nodejs_memory_heap_used_bytes gauge',
       `nodejs_memory_heap_used_bytes ${detailed.memory.heap_used_bytes}`,
-      '# HELP mongodb_up MongoDB connection status (1 = up, 0 = down)',
+      '# HELP mongodb_up MongoDB connection status (1 = up, 0 = down, -1 = disabled)',
       '# TYPE mongodb_up gauge',
-      `mongodb_up ${detailed.checks.mongodb.status === 'up' ? 1 : 0}`,
+      `mongodb_up ${detailed.checks.mongodb.status === 'up' ? 1 : detailed.checks.mongodb.status === 'down' ? 0 : -1}`,
       '# HELP mongodb_ping_latency_ms MongoDB ping latency in milliseconds',
       '# TYPE mongodb_ping_latency_ms gauge',
       `mongodb_ping_latency_ms ${Math.max(detailed.checks.mongodb.latency_ms, 0)}`,

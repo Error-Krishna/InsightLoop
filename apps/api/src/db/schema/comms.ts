@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  customType,
   index,
   integer,
   jsonb,
@@ -13,6 +14,18 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType() {
+    return 'bytea';
+  },
+  toDriver(value: Buffer): Buffer {
+    return value;
+  },
+  fromDriver(value: Buffer | Uint8Array): Buffer {
+    return Buffer.isBuffer(value) ? value : Buffer.from(value);
+  },
+});
 import { companies } from './tenants.js';
 import { bills, workers } from './operations.js';
 
@@ -305,6 +318,25 @@ export const mediaAssets = pgTable(
   (t) => [
     uniqueIndex('media_assets_storage_key_uidx').on(t.storageKey),
     index('media_assets_company_idx').on(t.companyId),
+  ]
+);
+
+export const storageObjects = pgTable(
+  'storage_objects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'set null' }),
+    storageKey: text('storage_key').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull().default(0),
+    sha256: text('sha256').notNull(),
+    data: bytea('data').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('storage_objects_storage_key_uidx').on(t.storageKey),
+    index('storage_objects_company_idx').on(t.companyId),
   ]
 );
 

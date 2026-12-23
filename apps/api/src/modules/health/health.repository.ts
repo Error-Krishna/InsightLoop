@@ -1,9 +1,11 @@
 import { getDb, getClient } from '../../db/mongo.js';
 import { getPgClient } from '../../db/postgres.js';
 import { getRedisClient } from '../../db/redis.js';
+import { env } from '../../config/env.js';
 
 export interface MongoHealthCheck {
-  status: 'up' | 'down';
+  configured?: boolean;
+  status: 'up' | 'down' | 'disabled';
   latency_ms: number;
   pool: {
     maxPoolSize: number;
@@ -26,6 +28,9 @@ export interface PostgresHealthCheck {
 export class HealthRepository {
   static async checkMongo(): Promise<MongoHealthCheck> {
     const client = getClient();
+    if (!client && env.DB_BACKEND === 'postgres') {
+      return { configured: false, status: 'disabled', latency_ms: -1, pool: { maxPoolSize: 0, minPoolSize: 0 } };
+    }
     const maxPoolSize = client?.options?.maxPoolSize ?? 100;
     const minPoolSize = client?.options?.minPoolSize ?? 0;
     try {
@@ -33,10 +38,10 @@ export class HealthRepository {
       const start = performance.now();
       await db.command({ ping: 1 });
       const latency_ms = Number((performance.now() - start).toFixed(2));
-      return { status: 'up', latency_ms, pool: { maxPoolSize, minPoolSize } };
+      return { configured: true, status: 'up', latency_ms, pool: { maxPoolSize, minPoolSize } };
     } catch {
       // SILENT-FALLBACK-REASON: Health probe returns down status without throwing to allow readiness check evaluation
-      return { status: 'down', latency_ms: -1, pool: { maxPoolSize, minPoolSize } };
+      return { configured: true, status: 'down', latency_ms: -1, pool: { maxPoolSize, minPoolSize } };
     }
   }
 
