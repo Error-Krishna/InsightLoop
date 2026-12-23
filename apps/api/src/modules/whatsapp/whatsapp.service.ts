@@ -21,6 +21,11 @@ import { WhatsAppInboxRepository } from './inbox.repository.js';
 import { WhatsAppInboxService } from './inbox.service.js';
 import { wsEvents } from '../../ws/gateway.js';
 import { appMetrics } from '../../utils/metrics.js';
+import {
+  enqueueWhatsAppMediaJob,
+  enqueueWhatsAppMessageJob,
+  isQueueSystemEnabled,
+} from '../../queues/queue.config.js';
 
 type PostIngestMessageHook = (
   scope: TenantScope,
@@ -636,18 +641,37 @@ export class WhatsAppFoundationService {
             messageId: storedMsg._id.toString(),
           });
 
-          if (msg.mediaId && mediaCreds) {
-            await WhatsAppInboxService.downloadAndStoreInboundMedia(scope, mediaCreds, storedMsg);
-          }
-          if (postIngestHook) {
-            setImmediate(() => {
-              void postIngestHook?.(scope, storedMsg, connection.display_number).catch((hookErr: unknown) => {
-                logger.error(
-                  { err: hookErr, companyId: scope.companyId, messageId: storedMsg._id.toString() },
-                  'Async post-ingest AI processing failed'
-                );
+          if (isQueueSystemEnabled()) {
+            const tenantCompanyId = scope.companyId ?? connection.company_id;
+            if (msg.mediaId && mediaCreds) {
+              await enqueueWhatsAppMediaJob({
+                companyId: tenantCompanyId,
+                messageId: storedMsg._id.toString(),
+                creds: mediaCreds,
               });
-            });
+            }
+            if (postIngestHook) {
+              await enqueueWhatsAppMessageJob({
+                companyId: tenantCompanyId,
+                messageId: storedMsg._id.toString(),
+                conversationId,
+                connectionDisplayNumber: connection.display_number,
+              });
+            }
+          } else {
+            if (msg.mediaId && mediaCreds) {
+              await WhatsAppInboxService.downloadAndStoreInboundMedia(scope, mediaCreds, storedMsg);
+            }
+            if (postIngestHook) {
+              setImmediate(() => {
+                void postIngestHook?.(scope, storedMsg, connection.display_number).catch((hookErr: unknown) => {
+                  logger.error(
+                    { err: hookErr, companyId: scope.companyId, messageId: storedMsg._id.toString() },
+                    'Async post-ingest AI processing failed'
+                  );
+                });
+              });
+            }
           }
         }
       }

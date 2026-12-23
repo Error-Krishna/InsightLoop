@@ -8,31 +8,13 @@ import {
 import { InventoryRepository } from '../inventory/inventory.repository.js';
 import { getActiveTransactionSession, withOptionalTransaction } from '../../db/transaction.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
+import { withDistributedLock } from '../../utils/distributedLock.js';
 import { logger } from '../../utils/logger.js';
 import { getAssignmentCommittedQuantity, roundPy } from '@insightloop/shared';
 import { formatDjangoIso } from '../../utils/timezone.js';
 import type { TenantScope } from '../../types/tenant.js';
 
-const billLineMutexMap = new Map<string, Promise<void>>();
-
-async function withBillLineLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = billLineMutexMap.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const chained = prev.then(() => current);
-  billLineMutexMap.set(key, chained);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (billLineMutexMap.get(key) === chained) {
-      billLineMutexMap.delete(key);
-    }
-  }
-}
+// Distributed per-bill-line lock coordinates atomic material assignments across instances
 
 export interface WorkerInput {
   name?: string;
@@ -578,7 +560,7 @@ export class WorkersService {
     const issueDateStr = assignmentDate.toISOString();
     const issueId = new ObjectId().toString();
 
-    return withBillLineLock(`${scope.companyId}:${data.bill_id}:${normLine}`, async () => {
+    return withDistributedLock(`bill-line:${scope.companyId}:${data.bill_id}:${normLine}`, async () => {
       const { result: created } = await withOptionalTransaction(async () => {
         const activeAssignments = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
         let alreadyCommitted = 0;

@@ -8,9 +8,32 @@ import { AiService } from '../modules/ai/ai.service.js';
 import { DashboardService } from '../modules/dashboard/dashboard.service.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { logger } from '../utils/logger.js';
+import { publishWsCoordinationEvent, subscribeWsCoordinationEvents } from '../db/redis.js';
+import { CacheService } from '../services/cache.service.js';
 import type { TenantScope } from '../types/tenant.js';
 
 export const wsEvents = new EventEmitter();
+
+let coordinationRegistered = false;
+function registerWsCacheListeners(): void {
+  if (coordinationRegistered) return;
+  coordinationRegistered = true;
+
+  wsEvents.on('dashboard.update', (event: { companyId?: string; _fromRedis?: boolean }) => {
+    if (!event?.companyId) return;
+    void CacheService.invalidateCompanyNamespace(event.companyId, 'dashboard');
+    if (!event._fromRedis) {
+      void publishWsCoordinationEvent('dashboard.update', event);
+    }
+  });
+
+  wsEvents.on('whatsapp.event', (event: { companyId?: string; _fromRedis?: boolean }) => {
+    if (!event?.companyId || event._fromRedis) return;
+    void publishWsCoordinationEvent('whatsapp.event', event);
+  });
+}
+
+registerWsCacheListeners();
 
 let globalWss: WebSocketServer | null = null;
 
@@ -25,6 +48,11 @@ export function closeWebSockets(code = 1001, reason = 'Server shutting down'): v
 }
 
 export function setupWebSocketGateway(server: Server): WebSocketServer {
+  void subscribeWsCoordinationEvents((event, payload) => {
+    wsEvents.emit(event, { ...payload, _fromRedis: true });
+  }).catch(() => {
+    // SILENT-FALLBACK-REASON: Cross-instance Redis WS coordination degrades to local single-node EventEmitter
+  });
   const wss = new WebSocketServer({ noServer: true });
   globalWss = wss;
 
@@ -122,7 +150,8 @@ export function setupWebSocketGateway(server: Server): WebSocketServer {
             if (event.data) {
               ws.send(JSON.stringify(event.data));
             } else {
-              DashboardService.getDashboardData(scope)
+              CacheService.invalidateCompanyNamespace(companyId, 'dashboard')
+                .then(() => DashboardService.getDashboardData(scope))
                 .then((freshData) => {
                   if (ws.readyState === WebSocket.OPEN) {
                     ws.send(JSON.stringify(freshData));

@@ -6,6 +6,7 @@ allowBuilds:
   argon2: true
   esbuild: true
   mongodb-memory-server: true
+  msgpackr-extract: false
   unrs-resolver: true
 
 overrides:

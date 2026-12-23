@@ -44,6 +44,11 @@ export class HealthRepository {
       return { configured: false, status: 'disabled' };
     }
     try {
+      if (client.status === 'wait' && typeof client.connect === 'function') {
+        await client.connect();
+      } else if (client.status !== undefined && client.status !== 'ready') {
+        return { configured: true, status: 'down', latency_ms: -1 };
+      }
       const start = performance.now();
       await client.ping();
       const latency_ms = Number((performance.now() - start).toFixed(2));

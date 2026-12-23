@@ -44,6 +44,10 @@ export function getEnvSchema(isProduction: boolean) {
     JWT_ACCESS_EXPIRES_IN: z.string().default('1h'),
     JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
     REDIS_URL: z.string().optional().default(''),
+    DASHBOARD_CACHE_TTL_SEC: z.coerce.number().int().min(0).max(3600).default(30),
+    QUEUE_ENABLED: envBoolSchema(false),
+    RUN_EMBEDDED_WORKERS: envBoolSchema(false),
+    QUEUE_JOB_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(4),
     CORS_ORIGIN: isProduction
       ? z.string({ message: 'CORS_ORIGIN is required in production.' }).min(1, 'CORS_ORIGIN is required in production.')
       : z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
@@ -68,6 +72,9 @@ export function getEnvSchema(isProduction: boolean) {
     TRUST_PROXY: z.string().default('1'),
     STORAGE_DRIVER: z.enum(['gridfs', 's3', 'local']).default('gridfs'),
     S3_BUCKET_NAME: z.string().optional().default(''),
+    S3_ENDPOINT: z.string().optional().default(''),
+    S3_FORCE_PATH_STYLE: envBoolSchema(false),
+    STORAGE_MAX_FILE_MB: z.coerce.number().int().min(1).max(100).default(15),
     AWS_REGION: z.string().optional().default(''),
     AWS_ACCESS_KEY_ID: z.string().optional().default(''),
     AWS_SECRET_ACCESS_KEY: z.string().optional().default(''),

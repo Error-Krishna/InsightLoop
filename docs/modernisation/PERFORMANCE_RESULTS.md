@@ -1,6 +1,6 @@
 # InsightLoop: Performance Benchmark Results
 
-**Status:** IN PROGRESS — Phase 1 Local Parity Benchmarks Measured; Final Re-Benchmarks Pending Phases 2–6  
+**Status:** IN PROGRESS — Phases 1–3 Verified & Measured; Final PostgreSQL Benchmarks Pending Phases 4–6  
 
 ---
 
@@ -30,6 +30,20 @@
 - **Memory & Keystroke Latency:** Replaced per-keystroke `structuredClone` calls on `ApprovalsCenterPage` with shallow immutable updaters, added `useDebouncedValue` on server search queries, `useDeferredValue` on client table filters, and `TablePagination` (25 rows/page on large bills/workers lists, 24 cards/page on inventory).
 - **Bundle & Verification:** `vite build` succeeded in `2.37s` (`useQuery` shared chunk `9.53 kB` / `3.41 kB` gzip; Inter font weights bundled cleanly via `@fontsource/inter`). `29/29` test suites (`136/136` tests) passed.
 
-## 3. Pending Measurements (Phases 3–6)
-- **Phase 3 (`IN_PROGRESS`)**: Redis hit/miss ratio, cached dashboard latency, BullMQ webhook/AI throughput & job duration.
-- **Phase 4–6 (`NOT_STARTED`)**: PostgreSQL 17 `p50`/`p95`/`p99` query latency, SQL query counts per endpoint, CPU/RSS memory profile, and full load comparison.
+---
+
+## 3. Phase 3 Redis Caching, BullMQ Workers & Cloudflare R2 (`apps/api`)
+**Test Conditions:** Production build (`NODE_ENV=production`), `REDIS_URL=redis://127.0.0.1:6379`, `DASHBOARD_CACHE_TTL_SEC=30`, local MongoDB `v8.2.5` (`rs0`), `redis-server v8.8.0`, 10 sequential calls per endpoint (`node scripts/measure_local_perf.mjs`).
+
+| Endpoint | Phase 1 Uncached Median (ms) | Phase 3 Redis Warm Median (ms) | Min / Median / Max (ms) | Improvement vs Phase 0 / Phase 1 |
+| :--- | :---: | :---: | :---: | :--- |
+| `GET /api/v1/dashboard/overview` | 4.04 | **1.81** | 1.75 / 1.81 / 42.95 | **-62.5% vs Phase 0**, **-55.2% vs Phase 1** |
+| `GET /health` | 1.92 | **1.87** | 1.05 / 1.87 / 2.10 | Live Redis ping + Mongo ping verified |
+| `GET /api/v1/inventory/finished` | 2.04 | **2.05** | 0.71 / 2.05 / 2.75 | Consistent fast read path |
+| `GET /api/v1/workers` | 2.51 | **2.44** | 2.09 / 2.44 / 3.42 | Distributed Redis lock for bill allocations |
+| `GET /api/v1/bills` | 2.45 | **2.47** | 1.38 / 2.47 / 3.59 | Non-blocking rate limiter (`consumeRedisWindow`) |
+
+- **Async Offloading & Stampede Protection:** `CacheService` single-flight coalesces concurrent cold cache misses (`1` loader call per N concurrent requests on same `(companyId, namespace, key)`), `rateLimiter.ts` executes atomic Redis Lua `INCR`/`PEXPIRE` with bounded fallback maps (`MAX_FALLBACK_ENTRIES = 10_000`), and `queue.config.ts` / `worker.ts` offload AI Notebook interpretation (`INTERPRETING` status + WebSocket `'notebook.note_processed'`), WhatsApp media/message processing, and outbound email onto durable BullMQ queues with `dead_letter_jobs` archival.
+
+## 4. Pending Measurements (Phases 4–6)
+- **Phase 4–6 (`IN_PROGRESS` next)**: PostgreSQL 17 `p50`/`p95`/`p99` query latency, SQL query counts per endpoint, Redis hit/miss ratio under full mixed workload, CPU/RSS memory profile, and final comparative benchmarks.

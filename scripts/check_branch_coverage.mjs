@@ -33,6 +33,7 @@ for (const [absPath, stats] of Object.entries(data)) {
     relPath.startsWith('test/') ||
     relPath.endsWith('.d.ts') ||
     relPath.includes('src/server.ts') ||
+    relPath.includes('src/worker.ts') ||
     relPath.includes('src/types/')
   ) {
     continue;

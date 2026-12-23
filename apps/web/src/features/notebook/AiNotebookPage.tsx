@@ -16,6 +16,7 @@ import Card from "../../components/Card";
 import api from "../../lib/api";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import { useDebouncedValue } from "../../lib/useDebouncedValue";
+import { useTenantWsEvent } from "../../lib/wsHub";
 
 export interface BusinessNoteItem {
   id: string;
@@ -82,6 +83,13 @@ function AiNotebookPage() {
     await queryClient.invalidateQueries({ queryKey: queryKeys.notebook.all(tenantKey) });
   }
 
+  useTenantWsEvent("whatsapp", (payload) => {
+    if (payload.type === "notebook.note_processed") {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notebook.all(tenantKey) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.approvals.all(tenantKey) });
+    }
+  });
+
   async function handleCreateNote(e: React.FormEvent) {
     e.preventDefault();
     if (!noteText.trim()) {
@@ -98,6 +106,8 @@ function AiNotebookPage() {
       setNoteText("");
       if (res.data?.note?.interpretation_status === "FAILED") {
         toast.info("Note saved safely; AI interpretation unavailable for retry");
+      } else if (res.data?.note?.interpretation_status === "INTERPRETING") {
+        toast.info("Note saved; AI interpretation running in background");
       } else {
         toast.success("Note recorded and AI proposal queued for approval");
       }
@@ -205,6 +215,7 @@ function AiNotebookPage() {
             className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700"
           >
             <option value="">All statuses</option>
+            <option value="INTERPRETING">INTERPRETING</option>
             <option value="PROPOSAL_CREATED">PROPOSAL_CREATED</option>
             <option value="NEEDS_CLARIFICATION">NEEDS_CLARIFICATION</option>
             <option value="FAILED">FAILED</option>
@@ -268,6 +279,8 @@ function AiNotebookPage() {
                           ? "bg-rose-100 text-rose-800"
                           : n.interpretation_status === "NEEDS_CLARIFICATION"
                           ? "bg-amber-100 text-amber-800"
+                          : n.interpretation_status === "INTERPRETING" || n.interpretation_status === "RECEIVED"
+                          ? "bg-indigo-100 text-indigo-800"
                           : "bg-emerald-100 text-emerald-800"
                       }`}
                     >

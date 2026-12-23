@@ -1,6 +1,7 @@
 import { ObjectId, type Document } from 'mongodb';
 import { DashboardRepository } from './dashboard.repository.js';
 import { StorageService } from '../storage/storage.service.js';
+import { CacheService } from '../../services/cache.service.js';
 import { env } from '../../config/env.js';
 import {
   calcChange,
@@ -9,7 +10,7 @@ import {
   getZonedDateParts,
   formatDjangoIso,
 } from '../../utils/timezone.js';
-import type { TenantScope } from '../../types/tenant.js';
+import { getScopeCompanyId, type TenantScope } from '../../types/tenant.js';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -253,37 +254,44 @@ export class DashboardService {
     };
   }
 
+  static async invalidateCompanyCache(companyId: string): Promise<number> {
+    return CacheService.invalidateCompanyNamespace(companyId, 'dashboard');
+  }
+
   static async getSummaryData(scope: TenantScope) {
-    const { currentMonthStart, prevMonthStart, prevMonthEnd } = getMonthBoundaries(
-      new Date(),
-      env.APP_TIME_ZONE
-    );
+    const companyId = getScopeCompanyId(scope);
+    return CacheService.getOrSet(companyId, 'dashboard', 'summary', env.DASHBOARD_CACHE_TTL_SEC, async () => {
+      const { currentMonthStart, prevMonthStart, prevMonthEnd } = getMonthBoundaries(
+        new Date(),
+        env.APP_TIME_ZONE
+      );
 
-    const agg = await this.getCombinedSummaryAggregates(
-      scope,
-      currentMonthStart,
-      prevMonthStart,
-      prevMonthEnd
-    );
+      const agg = await this.getCombinedSummaryAggregates(
+        scope,
+        currentMonthStart,
+        prevMonthStart,
+        prevMonthEnd
+      );
 
-    const liveTotalRevenue = Math.round(agg.billsRevenue * 100) / 100;
-    const liveTotalProfit = Math.round((agg.billsProfit - agg.unlinkedWorkerPaid) * 100) / 100;
+      const liveTotalRevenue = Math.round(agg.billsRevenue * 100) / 100;
+      const liveTotalProfit = Math.round((agg.billsProfit - agg.unlinkedWorkerPaid) * 100) / 100;
 
-    const prevRevenue = Math.round(agg.prevBillsRevenue * 100) / 100;
-    const prevProfit = Math.round((agg.prevBillsProfit - agg.prevUnlinkedWorkerPaid) * 100) / 100;
+      const prevRevenue = Math.round(agg.prevBillsRevenue * 100) / 100;
+      const prevProfit = Math.round((agg.prevBillsProfit - agg.prevUnlinkedWorkerPaid) * 100) / 100;
 
-    return {
-      total_revenue: liveTotalRevenue,
-      total_profit: liveTotalProfit,
-      worker_payments: agg.workerPaid,
-      breakdown: {
-        bills: { revenue: agg.billsRevenue, profit: agg.billsProfit },
-      },
-      active_workers: agg.activeWorkers,
-      revenue_change: calcChange(prevRevenue, liveTotalRevenue),
-      profit_change: calcChange(prevProfit, liveTotalProfit),
-      workers_change: calcChange(agg.prevWorkers, agg.activeWorkers),
-    };
+      return {
+        total_revenue: liveTotalRevenue,
+        total_profit: liveTotalProfit,
+        worker_payments: agg.workerPaid,
+        breakdown: {
+          bills: { revenue: agg.billsRevenue, profit: agg.billsProfit },
+        },
+        active_workers: agg.activeWorkers,
+        revenue_change: calcChange(prevRevenue, liveTotalRevenue),
+        profit_change: calcChange(prevProfit, liveTotalProfit),
+        workers_change: calcChange(agg.prevWorkers, agg.activeWorkers),
+      };
+    });
   }
 
   private static buildDateRange(months: number) {
@@ -547,61 +555,64 @@ export class DashboardService {
   }
 
   static async getDashboardData(scope: TenantScope) {
-    const { startDt, endDt } = this.buildDateRange(6);
-    const { currentMonthStart, prevMonthStart, prevMonthEnd } = getMonthBoundaries(
-      new Date(),
-      env.APP_TIME_ZONE
-    );
-    const billSeriesPromise = this.getBillMonthlySeries(scope, startDt, endDt);
-    const billCountsPromise = DashboardRepository.aggregateBills(scope, [
-      { $match: { created_at: { $gte: prevMonthStart } } },
-      {
-        $group: {
-          _id: null,
-          currentCount: {
-            $sum: { $cond: [{ $gte: ['$created_at', currentMonthStart] }, 1, 0] },
-          },
-          prevCount: {
-            $sum: {
-              $cond: [
-                { $and: [{ $gte: ['$created_at', prevMonthStart] }, { $lte: ['$created_at', prevMonthEnd] }] },
-                1,
-                0,
-              ],
+    const companyId = getScopeCompanyId(scope);
+    return CacheService.getOrSet(companyId, 'dashboard', 'overview', env.DASHBOARD_CACHE_TTL_SEC, async () => {
+      const { startDt, endDt } = this.buildDateRange(6);
+      const { currentMonthStart, prevMonthStart, prevMonthEnd } = getMonthBoundaries(
+        new Date(),
+        env.APP_TIME_ZONE
+      );
+      const billSeriesPromise = this.getBillMonthlySeries(scope, startDt, endDt);
+      const billCountsPromise = DashboardRepository.aggregateBills(scope, [
+        { $match: { created_at: { $gte: prevMonthStart } } },
+        {
+          $group: {
+            _id: null,
+            currentCount: {
+              $sum: { $cond: [{ $gte: ['$created_at', currentMonthStart] }, 1, 0] },
+            },
+            prevCount: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $gte: ['$created_at', prevMonthStart] }, { $lte: ['$created_at', prevMonthEnd] }] },
+                  1,
+                  0,
+                ],
+              },
             },
           },
         },
-      },
-    ]);
+      ]);
 
-    const [summary, billSeries, workers, topWorkers, billCountsRes] = await Promise.all([
-      this.getSummaryData(scope),
-      billSeriesPromise,
-      this.getWorkerPayments(scope),
-      this.getTopWorkers(scope),
-      billCountsPromise,
-    ]);
+      const [summary, billSeries, workers, topWorkers, billCountsRes] = await Promise.all([
+        this.getSummaryData(scope),
+        billSeriesPromise,
+        this.getWorkerPayments(scope),
+        this.getTopWorkers(scope),
+        billCountsPromise,
+      ]);
 
-    const countRow = (billCountsRes[0] ?? {}) as { currentCount?: number; prevCount?: number };
-    const billsCount = Number(countRow.currentCount) || 0;
-    const prevMonthBillsCount = Number(countRow.prevCount) || 0;
+      const countRow = (billCountsRes[0] ?? {}) as { currentCount?: number; prevCount?: number };
+      const billsCount = Number(countRow.currentCount) || 0;
+      const prevMonthBillsCount = Number(countRow.prevCount) || 0;
 
-    const [revExp, profitTrends] = await Promise.all([
-      this.getRevExpData(scope, 6, billSeries),
-      this.getProfitTrends(scope, 6, 'monthly', billSeries),
-    ]);
+      const [revExp, profitTrends] = await Promise.all([
+        this.getRevExpData(scope, 6, billSeries),
+        this.getProfitTrends(scope, 6, 'monthly', billSeries),
+      ]);
 
-    const billsChange = prevMonthBillsCount > 0 ? calcChange(prevMonthBillsCount, billsCount) : null;
+      const billsChange = prevMonthBillsCount > 0 ? calcChange(prevMonthBillsCount, billsCount) : null;
 
-    return {
-      summary,
-      revExp,
-      profitTrends,
-      workers,
-      topWorkers,
-      billsCount,
-      billsChange,
-    };
+      return {
+        summary,
+        revExp,
+        profitTrends,
+        workers,
+        topWorkers,
+        billsCount,
+        billsChange,
+      };
+    });
   }
 
   static async generateExportFile(scope: TenantScope, reportType: string): Promise<string> {
