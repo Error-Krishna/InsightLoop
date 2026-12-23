@@ -1,37 +1,53 @@
-# InsightLoop: Target Architecture Specification
+# InsightLoop: Target Architecture & Express vs Fastify v5 Evaluation
 
-**Status:** IN PROGRESS (Phase 1 Implemented/Tested Locally; Phases 2–6 Planned/In Execution)  
-**Target Stack:** React 19 + TanStack Query v5 | Node.js 22+ API & Dedicated Worker | Redis (Caching, Rate Limit, Locks, Pub/Sub, BullMQ) | Cloudflare R2 (`@aws-sdk/client-s3`) | PostgreSQL 17 + Drizzle ORM  
-
----
-
-## 1. Hosting & Co-Location Strategy (Phase 1.1)
-
-| Layer | Legacy Setup | Target Production Setup | Region / Co-Location Rationale |
-| :--- | :--- | :--- | :--- |
-| **API Web Service** | Render Free/Single service (`render-blueprint.yaml`) | Always-on paid compute (`plan: standard`, zero sleep-to-zero) in **Mumbai (`ap-south-1` / Railway/ECS Mumbai)** or closest Render region (**`singapore`**) | Historical `perf_live.txt` cold-start was 26.8s–43.2s. Always-on hosting in `ap-south-1` / `singapore` co-located with primary DB eliminates sleep-to-zero and cross-continent RTT. |
-| **Background Worker** | In-memory `setImmediate` inside web process | Dedicated always-on Worker process running BullMQ consumers | Prevents WhatsApp media downloads, AI LLM calls, PDF/email tasks from competing with synchronous ERP API event loop or losing queued jobs on deploy restarts. |
-| **Primary Database** | MongoDB Atlas (transitional replica set) | Managed PostgreSQL 17 (`ap-south-1`) with Drizzle ORM & Row-Level Security | Strong ACID foreign keys, `NUMERIC(14,2)` financial precision, SQL aggregations, zero mixed `ObjectId`/string references. |
-| **Cache & Queue** | Unused `ioredis` stub | Managed Redis (`ap-south-1`) | Company-scoped read caching, sliding/distributed rate limiters, WS pub/sub fan-out, distributed locks, BullMQ broker. |
-| **Object Storage** | MongoDB GridFS `app_media` | Cloudflare R2 via `@aws-sdk/client-s3` + presigned URLs (GridFS read fallback during migration) | Offloads binary assets from database storage and leverages R2 edge egress without Mongo document bloat. |
-| **Frontend SPA** | Vercel (`vercel.json`) | Vercel Edge CDN + TanStack Query v5 client cache + targeted WS invalidation | Keeps layout/sidebar mounted permanently (`App.tsx`), eliminates redundant dashboard polling and full-page reloads. |
-
-*(Production cloud plan/region moves and credential provisioning remain deployment actions requiring explicit human approval.)*
+**Status:** TESTED Locally (API, Worker, Frontend, Redis, R2/GridFS, and PostgreSQL 17 Verified; Cloud Hosting Cutover Pending Human Approval)  
+**Target Region:** Mumbai (`ap-south-1` / Render Mumbai / managed PostgreSQL 17 co-located with API & Redis)
 
 ---
 
-## 2. Backend & Data Architecture Targets
+## 1. High-Level System Topology
 
-1. **Async Authentication (`apps/api/src/utils/crypto.ts`, `apps/api/src/modules/auth/`) — TESTED LOCALLY**:
-   - New passwords & gradual login upgrades use async Argon2id (`argon2`, `m=19456, t=2, p=1`, configurable via `env.ts`), freeing the Node event loop.
-   - Legacy Django/Node `pbkdf2_sha256$...` hashes verify asynchronously via `crypto.pbkdf2` + `timingSafeEqual` and transparently rehash on successful login when `REHASH_PASSWORDS_ON_LOGIN=true`.
-   - Indexed exact lowercase email lookup replaces unindexed regex scans.
-2. **ACID Transaction Propagation (`apps/api/src/db/transaction.ts`, `apps/api/src/db/mongo.ts`) — TESTED LOCALLY**:
-   - Transitional Mongo phase propagates `ClientSession` automatically across `AsyncLocalStorage` into `getCollection()` proxies (`bills.service.ts`, `workers.service.ts`, `approvals.service.ts`, `auth.service.ts`).
-   - Phase 4 target replaces Mongo sessions with PostgreSQL transactions (`db.transaction(...)`) and double-entry `NUMERIC(14,2)` checks (`Total Debits = Total Credits`).
-3. **Resilience & Observability (`apps/api/src/server.ts`, `apps/api/src/db/mongo.ts`) — IMPLEMENTED**:
-   - Explicit pool bounds (`MONGODB_MAX_POOL_SIZE=50`, `MONGODB_MIN_POOL_SIZE=5`), selection/socket timeouts, deduplicated parallel `ensureIndexes()`, and bounded HTTP `requestTimeout` / `headersTimeout` / `keepAliveTimeout`.
-4. **Caching, Queues & Object Storage (Phase 3 — NOT_STARTED)**:
-   - Redis-backed company-isolated cache + stampede guard, distributed rate limiters, distributed `withBillLineLock`, BullMQ webhook/AI/notebook/email queues, real S3/R2 storage driver.
-5. **Frontend State & Performance Architecture (Phase 2 — NOT_STARTED)**:
-   - TanStack Query v5 (`QueryClient` keyed by `(companyId, userId)`), single `/dashboard/overview` consumption + targeted WS invalidation/patching, persistent layout/sidebar outside nested `<Suspense>`, debounced searches, valid Tailwind palette tokens, and Inter webfont loading.
+```mermaid
+flowchart LR
+  Web["apps/web (React 19, Vite 6, TanStack Query v5, RHF+Zod)"] -->|HTTPS JSON + JWT| API["apps/api (Hardened Express 4.21, Node 24)"]
+  Web -->|Coalesced WS Hub /ws/dashboard & /ws/whatsapp| API
+  API -->|Primary or Phased Cutover: DB_BACKEND| PG["PostgreSQL 17 (Drizzle ORM, 31 tables, FORCE RLS)"]
+  API -->|Rollback Source / Pre-Cutover| Mongo["MongoDB (Replica Set rs0)"]
+  API -->|Read Cache, Lua Locks, Sliding Rate Limit, WS Pub/Sub| Redis["Redis (ioredis + BullMQ)"]
+  API -->|Enqueue Slow/Retryable Work| Worker["apps/api/src/worker.ts (BullMQ Worker Process)"]
+  Worker -->|WhatsApp, AI Order/Note, SMTP| PG
+  Worker -->|Media Fetch / Presigned URLs| R2["Cloudflare R2 (S3 SDK) + GridFS Fallback"]
+  API -->|Media Uploads / PDF Streaming| R2
+```
+
+---
+
+## 2. Backend Framework Evaluation: Retain Express vs Migrate to Fastify v5
+
+Per Phase 5 architectural requirements, Fastify v5 was evaluated against the live Express 4.21 codebase (`apps/api/src/app.ts`) based on measured operational impact and migration risk:
+
+### Findings from Code & Benchmark Analysis
+
+1. **Surface Area & Middleware Coupling:**
+   - `105` registered Express route endpoints across `14` modules rely on `Router` middleware stacks, `req.companyId` / `req.user` augmentations, `multer` streaming uploads (`apps/api/src/modules/profile/profile.routes.ts`), raw HTTP body signature capture (`verify` hook on `/api/v1/webhooks/whatsapp` in `apps/api/src/app.ts`), `helmet`, `compression`, `cors`, and WebSocket `upgrade` interception on Node `http.Server` (`apps/api/src/server.ts`).
+   - All `71` backend integration test suites (`431` tests), static contract audits (`scripts/check_wiring.mjs`, `scripts/run_contract_suite.mjs`), and `@insightloop/shared` Zod middleware (`apps/api/src/middleware/validate.ts`) bind directly to Express `app`.
+2. **Performance Reality vs Rewrite Risk:**
+   - Measured cached `/api/v1/dashboard/overview` median latency on hardened Express + Redis is `1.81 ms` (Phase 3 measurement; full Phase 6 comparative benchmark suite covers both MongoDB and PostgreSQL 17).
+   - Replacing Express with Fastify v5 would require rewriting `105` route definitions, `@fastify/multipart` upload handling, webhook raw body buffering, custom rate limiter/error handlers, and test harness adapters (`supertest`) primarily for synthetic framework serialization gains (~`0.05–0.15 ms` per request), while risking regressions across financial mutations, raw HMAC webhooks, and error envelopes (`errorHandler.ts`).
+
+### Engineering Decision
+
+- **Decision:** **Retain hardened Express (`4.21.2`)** with strict layered module separation (`routes -> controller -> service -> repository`), Zod schema validation (`packages/shared/src/schemas/` + `apps/api/src/middleware/validate.ts`), and clean `mongodb@^7.10.1` / `axios@^1.23.0` / `vite@^6.4.6` security upgrades (`0` high/critical `pnpm audit` vulnerabilities).
+- **Re-evaluation Trigger:** Revisit Fastify v5 only if per-pod synthetic HTTP JSON serialization headroom becomes a measured CPU bottleneck after database queries, PDF rendering, and LLM calls are already horizontally scaled.
+
+---
+
+## 3. Target Data, Caching, Worker & Storage Layers
+
+| Layer | Technology & Implementation | Key Operational Properties |
+| :--- | :--- | :--- |
+| **Database (Target)** | PostgreSQL 17 + Drizzle ORM (`apps/api/src/db/postgres.ts`, `apps/api/src/db/pg/router.ts`) | `31` normalized tables, `BigInt` minor-unit money math (`apps/api/src/utils/decimal.ts`), `AsyncLocalStorage<PgTx>` ACID transactions, `27`-table `FORCE ROW LEVEL SECURITY`, module-by-module routing via `DB_BACKEND` & `PG_MODULES` |
+| **Caching & Coordination** | `ioredis` (`apps/api/src/db/redis.ts`, `apps/api/src/services/cache.service.ts`) | Tenant-scoped cache keys with single-flight stampede protection, atomic Lua sliding-window rate limits, distributed bill-line locks, cross-instance WS fanout pub/sub |
+| **Async Workers** | BullMQ (`apps/api/src/queues/queue.config.ts`, `apps/api/src/worker.ts`) | Independent restartable worker daemon for WhatsApp webhooks/media (per-conversation distributed lock), AI extraction, AI Notebook (`INTERPRETING` -> WS event), SMTP email, and `dead_letter_jobs` tracking |
+| **Object Storage** | Cloudflare R2 `@aws-sdk/client-s3` (`apps/api/src/modules/storage/storage.service.ts`) | Presigned GET/PUT URLs, SHA-256 verification, MIME/size guards, non-destructive `scripts/migrate_gridfs_to_r2.mjs` migration with GridFS dual-read fallback |
+| **Frontend State** | React 19 + TanStack Query v5 + RHF (`apps/web/src/lib/queryClient.tsx`, `apps/web/src/lib/wsHub.ts`) | `(userId, companyId)` isolated query cache, single-flight `/dashboard/overview`, coalesced reference-counted WebSocket invalidation, persistent `DashboardLayout` shell |

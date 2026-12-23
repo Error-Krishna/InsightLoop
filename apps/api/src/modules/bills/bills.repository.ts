@@ -90,7 +90,7 @@ export interface BillDoc {
 class MongoBillsRepository {
   static async getNextInvoiceNumber(scope: TenantScope, forceResync = false): Promise<string> {
     const year = new Date().getFullYear();
-    const countersCol = getCollection('counters');
+    const countersCol = getCollection<{ _id: string; seq?: number }>('counters');
     const billsCol = getCollection<BillDoc>('bills');
 
     const counterId = `invoice_${scope.companyId}_${year}`;
@@ -106,34 +106,32 @@ class MongoBillsRepository {
       return /^\d+$/.test(numPart) ? parseInt(numPart, 10) || 0 : 0;
     };
 
-    const [counter, lastBills] = await Promise.all([
-      countersCol.findOne({ _id: counterId as unknown as ObjectId }),
-      billsCol
-        .find(rangeFilter, { projection: { _id: 0, invoice_number: 1 } })
-        .sort({ invoice_number: -1 })
-        .limit(1)
-        .toArray(),
-    ]);
+    const counter = await countersCol.findOne({ _id: counterId });
+    const lastBills = await billsCol
+      .find(rangeFilter, { projection: { _id: 0, invoice_number: 1 } })
+      .sort({ invoice_number: -1 })
+      .limit(1)
+      .toArray();
 
     const billMax = lastBills.length > 0 ? parseNumericSuffix(lastBills[0].invoice_number) : 0;
-    const currentSeq = (counter as { seq?: number } | null)?.seq ?? 0;
+    const currentSeq = counter?.seq ?? 0;
 
     if (!counter || forceResync || billMax >= currentSeq) {
       const targetMax = billMax;
       await countersCol.updateOne(
-        { _id: counterId as unknown as ObjectId },
+        { _id: counterId },
         { $max: { seq: targetMax } },
         { upsert: true }
       );
     }
 
     const updated = await countersCol.findOneAndUpdate(
-      { _id: counterId as unknown as ObjectId },
+      { _id: counterId },
       { $inc: { seq: 1 } },
       { returnDocument: 'after', upsert: true }
     );
 
-    const seq = (updated as { seq?: number } | null)?.seq ?? 1;
+    const seq = updated?.seq ?? 1;
     return `INV-${year}-${String(seq).padStart(5, '0')}`;
   }
 

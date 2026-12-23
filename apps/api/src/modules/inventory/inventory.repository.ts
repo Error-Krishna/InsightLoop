@@ -95,17 +95,15 @@ class MongoInventoryRepository {
       return match ? parseInt(match[1], 10) || 0 : 0;
     };
 
-    const [counter, lastItems] = await Promise.all([
-      countersCol.findOne({ _id: counterId }),
-      itemsCol
-        .find(
-          { company_id: scope.companyId, sku: { $gte: 'SKU-0', $lt: 'SKU-:' } },
-          { projection: { _id: 0, sku: 1 } }
-        )
-        .sort({ sku: -1 })
-        .limit(1)
-        .toArray(),
-    ]);
+    const counter = await countersCol.findOne({ _id: counterId });
+    const lastItems = await itemsCol
+      .find(
+        { company_id: scope.companyId, sku: { $gte: 'SKU-0', $lt: 'SKU-:' } },
+        { projection: { _id: 0, sku: 1 } }
+      )
+      .sort({ sku: -1 })
+      .limit(1)
+      .toArray();
 
     const itemMax = lastItems.length > 0 ? parseSkuNum(lastItems[0].sku) : 0;
     const currentSeq = counter?.seq ?? 0;

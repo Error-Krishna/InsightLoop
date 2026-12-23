@@ -2,34 +2,26 @@
 
 **Last Updated:** 2026-12-23  
 **Branch:** `feat/modernisation-postgres` (branched from `main` @ `ab5d2347dc865efddf489199ce6b9e3860b78470`)  
-**Current Phase:** Phase 4 Verified & Tested -> Starting Phase 5 (Backend/API Cleanup & Fastify Evaluation)
+**Current Phase:** Phase 5 Verified & Tested -> Starting Phase 6 (Full System Verification, Benchmarking & Final Docs)
 
 ## Phase Status Summary
 - **Phase 0 (Discovery & Baselines):** TESTED (`67` API suites / `406` tests passed, `89.3%` branch coverage, `5` Phase 0 docs committed at `5c5baff`)
 - **Phase 1 (Infra, Auth, Query Opts & Transactions):** TESTED (`68` API suites / `413` tests passed, `88.9%` total branch coverage / `check_branch_coverage.mjs` PASS, committed at `4d86870`)
 - **Phase 2 (Frontend TanStack Query & UI Modernisation):** TESTED (`29` Web suites / `136` tests passed, `typecheck`, `eslint`, `vite build`, committed at `8d10838`)
 - **Phase 3 (Redis, BullMQ Workers & Cloudflare R2):** TESTED (`69` API suites / `423` tests passed, `88.5%` total branch coverage, `check_branch_coverage.mjs` PASS, committed at `ad0c1f3`)
-- **Phase 4 (PostgreSQL 17 Schema, ETL & Phased Cutover):** TESTED (`71` API suites / `431` tests passed, `93.1%` lines, `86.71%` functions, `81.9%` branches `5457/6662`, `check_branch_coverage.mjs` PASS, `29` Web suites / `136` tests PASS, `2` Shared suites / `9` tests PASS, `74/74` env parity, `0` silent-error/wiring/citation violations; production cutover awaiting explicit approval)
-- **Phase 5 (Backend & API Cleanup / Fastify Evaluation):** IN_PROGRESS
-- **Phase 6 (Complete Testing, Re-Benchmarking & Documentation):** NOT_STARTED
+- **Phase 4 (PostgreSQL 17 Schema, ETL & Phased Cutover):** TESTED (`71` API suites / `431` tests passed, `check_branch_coverage.mjs` PASS, `74/74` env parity, `MIGRATION_RUNBOOK.md` & `ROLLBACK_RUNBOOK.md`, committed at `65a6162`)
+- **Phase 5 (Backend & API Cleanup / Fastify Evaluation):** TESTED (`0` high/critical security vulnerabilities across `pnpm audit`, `0` unused deps/files, hardened Express 4.21 retained vs Fastify v5 in `TARGET_ARCHITECTURE.md`, shared Zod middleware wired on `profile.routes.ts`, MongoDB 7.10.1 transaction concurrency fix across counters, `71/71` API `431/431` tests PASS, `29/29` Web `136/136` tests PASS, `2/2` Shared `9/9` tests PASS, `check_branch_coverage.mjs` PASS)
+- **Phase 6 (Complete Testing, Re-Benchmarking & Documentation):** IN_PROGRESS
 
 ## Completed Tasks
-1. **Phase 0 Baseline (`5c5baff`)**: Verified local toolchain (`Node v24.19.0`, `pnpm 11.25.0`, `mongod v8.2.5`, `redis-server v8.8.0`), started temporary local `rs0` replica set on `127.0.0.1:27017`, recorded Phase 0 latency/coverage/E2E/tenancy/chaos baselines, and committed Phase 0 specs.
-2. **Phase 1 Backend Infra, Auth, Query Opts & Transactions (`4d86870`)**: Configured MongoDB pool & parallel deduplicated `ensureIndexes()`, async `argon2id` + legacy PBKDF2 verify + gradual rehash + indexed exact lowercase email lookup, proactive client JWT expiry pre-checks, query/counter/N+1/dashboard optimizations + optional pagination headers, and `AsyncLocalStorage<ClientSession>` ACID multi-collection transaction propagation.
-3. **Phase 2 Frontend State & UI Modernisation (`8d10838`)**: Added `@tanstack/react-query` v5 (`apps/web/src/lib/queryClient.tsx`) with `(userId, companyId)` cache isolation, consolidated `/dashboard` down from 6 requests to 1 `/dashboard/overview/` query + reference-counted WS hub (`apps/web/src/lib/wsHub.ts`), persistent `DashboardLayout`, `@fontsource/inter`, RHF+Zod validation, immutable `ApprovalsCenterPage` edits, `useDebouncedValue`/`TablePagination`, and valid Tailwind classes.
-4. **Phase 3 Redis Caching, BullMQ Workers & Cloudflare R2 (`ad0c1f3`)**:
-   - Hardened `apps/api/src/db/redis.ts`, added single-flight `CacheService`, Redis Lua `withDistributedLock`, atomic sliding-window rate limiters, durable BullMQ queues + standalone `src/worker.ts`, and complete `@aws-sdk/client-s3` Cloudflare R2 storage driver + `scripts/migrate_gridfs_to_r2.mjs`.
-5. **Phase 4 PostgreSQL 17 Schema, RLS, PG Repositories & Mongo->PG ETL**:
-   - Designed & migrated `31`-table relational schema (`apps/api/src/db/schema/{tenants,operations,financial,comms}.ts`, Drizzle migrations `0000`–`0002`) with UUID PKs, FKs, `NUMERIC(14,2)`/`(14,4)`, `TIMESTAMPTZ`, `CHECK` constraints, and `FORCE ROW LEVEL SECURITY` (`0001_enable_rls.sql`) across `27` tenant/nullable-tenant tables enforced by non-superuser role `insightloop_app`.
-   - Added fixed-point minor-unit `BigInt` arithmetic (`apps/api/src/utils/decimal.ts`), `AsyncLocalStorage<PgTx>` + tenant `app.current_company_id` session context (`apps/api/src/db/postgres.ts`, `transaction.ts`), `executeWithShadowRead` comparator (`apps/api/src/db/dualRead.ts`), deterministic UUIDv5 ID mapping (`apps/api/src/db/migration/idMap.ts`), and `createModuleRepoProxy` across all `14` repositories (`apps/api/src/db/pg/*.ts`).
-   - Built cursor-batched, checkpointed, idempotent Mongo->PG ETL & paisa financial reconciliation (`apps/api/src/db/migration/etl.ts`, `scripts/migration/{migrate,reconcile}.ts`).
-   - Verified end-to-end PostgreSQL 17 functionality across all 22+ domains (`apps/api/test/phase4_postgres_migration.test.ts` and `apps/api/test/phase4_postgres_modules.test.ts`), RLS isolation (`42501`), SQL `23514` constraints, mid-transaction ACID rollbacks, 22-collection backfill + clean reconciliation, and documented `MIGRATION_RUNBOOK.md`, `ROLLBACK_RUNBOOK.md`, and updated `DATABASE_MAPPING.md`.
+1. **Phase 0–4**: Discovery, Infra/Auth/Query/Tx (`4d86870`), Frontend TanStack Query/WS Hub (`8d10838`), Redis/BullMQ/R2 (`ad0c1f3`), PostgreSQL 17 Schema/RLS/PG Repos/ETL (`65a6162`).
+2. **Phase 5 Architecture & Dependency Modernisation**:
+   - Evaluated Express 4.21 vs Fastify v5 in `docs/modernisation/TARGET_ARCHITECTURE.md` and retained hardened Express to preserve `105` verified route contracts, raw HMAC webhooks, Multer uploads, and `1.81 ms` cached latency without rewrite regressions.
+   - Patched security advisories (`mongodb@^7.10.1`, `axios@^1.23.0`, `vite@^6.4.6`, plus `pnpm-workspace.yaml` overrides for `parse5@>=8.1.1` & `es-toolkit@>=1.54.0`), passing `node scripts/check_dependencies_and_dead_code.mjs` with `0` high/critical CVEs, `0` unused dependencies, and `0` orphaned files.
+   - Resolved MongoDB 7 transaction spec strictness (`Promise.all` parallel reads at transaction start) in `bills.repository.ts` (`getNextInvoiceNumber`) and `inventory.repository.ts` (`getNextSku`).
+   - Added `ProfileUpdateSchema.passthrough()` and `WorkspaceSettingsSchema.passthrough()` route validation in `apps/api/src/modules/profile/profile.routes.ts` and removed redundant `as unknown as` casts in `workers.repository.ts` & `bills.repository.ts`.
 
-## Next Immediate Actions
-1. **Commit Phase 4** cleanly on `feat/modernisation-postgres`.
-2. **Execute Phase 5 (Backend & API Architecture Cleanup + Fastify v5 Evaluation)**:
-   - Evaluate Express vs Fastify v5 migration risk/benefit (`docs/modernisation/TARGET_ARCHITECTURE.md`).
-   - Audit dependencies (`scripts/check_dependencies_and_dead_code.mjs`, `pnpm audit`), enforce shared Zod validation, remove dead code/redundant casts across `apps/api` and `apps/web`, and re-verify full test/coverage/build gates.
-3. **Execute Phase 6 (Complete Testing, Dual-Backend E2E, Benchmarks & Final Docs)**:
-   - Run standalone contract, E2E, tenancy security, chaos resilience, and benchmark suites against both Mongo + Redis and PostgreSQL 17 + Redis.
-   - Finalize all 11 required deliverables in `docs/modernisation/`, commit Phase 5/6, stop temporary scratch daemons, and deliver final verification report.
+## Next Immediate Actions (Phase 6)
+1. Execute standalone `scripts/run_contract_suite.mjs --assert`, `scripts/e2e_order_flow.mjs`, `scripts/test_tenancy_security.mjs`, and `scripts/test_chaos_resilience.mjs` against both MongoDB + Redis AND PostgreSQL 17 + Redis (`DB_BACKEND=postgres`).
+2. Capture comprehensive Phase 6 benchmarks (`docs/modernisation/PERFORMANCE_RESULTS.md`): cold start, warm `/health`, login, signup, dashboard, bills, workers, inventory, PDF generation, p50/p95/p99 percentiles, RSS/heap memory, CPU %, Redis hit/miss ratio, and BullMQ job processing timing across MongoDB+Redis vs PostgreSQL 17+Redis.
+3. Finalize `docs/modernisation/{SECURITY_CHECKLIST,TESTING_REPORT,IMPLEMENTATION_CHANGELOG,MASTER_IMPLEMENTATION_PLAN,API_COMPATIBILITY_MATRIX,EXECUTION_STATE}.md`, verify zero check failures, cleanly stop scratch background daemons, and deliver final report.

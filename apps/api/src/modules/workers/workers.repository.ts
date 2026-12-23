@@ -275,7 +275,7 @@ class MongoWorkersRepository {
       { _id: objId, company_id: scope.companyId, status: 'open' },
       {
         $set: {
-          status: 'completing' as unknown as 'open',
+          status: 'completing',
           raw_returned_quantity: rawReturnedQuantity,
           updated_at: new Date(),
         },
@@ -295,7 +295,7 @@ class MongoWorkersRepository {
       { _id: objId, company_id: scope.companyId, status: 'open' },
       {
         $set: {
-          status: 'cancelling' as unknown as 'open',
+          status: 'cancelling',
           raw_returned_quantity: rawReturnedQuantity,
           updated_at: new Date(),
         },
