@@ -44,6 +44,10 @@ export function getEnvSchema(isProduction: boolean) {
     JWT_ACCESS_EXPIRES_IN: z.string().default('1h'),
     JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
     REDIS_URL: z.string().optional().default(''),
+    DATABASE_URL: z.string().optional().default(''),
+    PG_POOL_MAX: z.coerce.number().int().min(1).max(200).default(20),
+    DB_BACKEND: z.enum(['mongo', 'dual_shadow', 'postgres']).default('mongo'),
+    PG_MODULES: z.string().optional().default(''),
     DASHBOARD_CACHE_TTL_SEC: z.coerce.number().int().min(0).max(3600).default(30),
     QUEUE_ENABLED: envBoolSchema(false),
     RUN_EMBEDDED_WORKERS: envBoolSchema(false),
@@ -183,6 +187,23 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
         `CRITICAL SAFETY VIOLATION: Test database host must be local. Got: ${parsed.MONGODB_URI}`
       );
       /* v8 ignore stop */
+    }
+    if (parsed.DATABASE_URL) {
+      const pgUrl = parsed.DATABASE_URL;
+      if (!pgUrl.endsWith('_test') && !pgUrl.includes('_test?')) {
+        /* v8 ignore start */
+        throw new Error(
+          `CRITICAL SAFETY VIOLATION: Test PostgreSQL database name must end with '_test'. Got: ${pgUrl}`
+        );
+        /* v8 ignore stop */
+      }
+      if (!pgUrl.includes('localhost') && !pgUrl.includes('127.0.0.1') && !pgUrl.includes('host.docker.internal')) {
+        /* v8 ignore start */
+        throw new Error(
+          `CRITICAL SAFETY VIOLATION: Test PostgreSQL host must be local. Got: ${pgUrl}`
+        );
+        /* v8 ignore stop */
+      }
     }
   }
 

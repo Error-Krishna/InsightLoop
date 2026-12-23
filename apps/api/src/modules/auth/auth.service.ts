@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { AuthRepository, type CompanyDoc } from './auth.repository.js';
+import { isPgErrorCode } from '../../db/pg/compat.js';
 import { hashPasswordAsync, needsPasswordRehash, verifyPasswordAsync } from '../../utils/crypto.js';
 import { getActiveTransactionSession, withOptionalTransaction } from '../../db/transaction.js';
 import { BadRequestError, UnauthorizedError, BadGatewayError } from '../../utils/errors.js';
@@ -115,6 +116,7 @@ export class AuthService {
       }
       const isDupKey =
         (err as { code?: number })?.code === 11000 ||
+        isPgErrorCode(err, '23505') ||
         /E11000|duplicate key/i.test((err as Error)?.message || '');
       if (isDupKey) {
         throw new BadRequestError('Email already registered.');
@@ -258,6 +260,7 @@ export class AuthService {
         // Handle race condition: another concurrent request created the user first
         const isDup =
           (err && typeof err === 'object' && 'code' in err && (err as { code: number }).code === 11000) ||
+          isPgErrorCode(err, '23505') ||
           /E11000|duplicate key/i.test((err as Error)?.message || '');
         if (isDup) {
           user = await AuthRepository.findUserByEmail(email);

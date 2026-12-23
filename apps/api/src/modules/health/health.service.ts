@@ -1,4 +1,5 @@
 import { HealthRepository } from './health.repository.js';
+import { env } from '../../config/env.js';
 import { appMetrics } from '../../utils/metrics.js';
 
 export class HealthService {
@@ -7,14 +8,18 @@ export class HealthService {
   }
 
   static async getReadiness() {
-    const mongo = await HealthRepository.checkMongo();
-    const ready = mongo.status === 'up';
+    const [mongo, postgresql] = await Promise.all([
+      HealthRepository.checkMongo(),
+      HealthRepository.checkPostgres(),
+    ]);
+    const ready = env.DB_BACKEND === 'postgres' ? postgresql.status === 'up' : mongo.status === 'up';
 
     return {
       status: ready ? 'ready' : 'unhealthy',
       ready,
       checks: {
         mongodb: mongo.status,
+        postgresql: postgresql.status,
       },
     };
   }
@@ -24,17 +29,19 @@ export class HealthService {
     await new Promise((resolve) => setImmediate(resolve));
     const event_loop_lag_ms = Number((performance.now() - startLag).toFixed(3));
 
-    const [mongo, redis] = await Promise.all([
+    const [mongo, postgresql, redis] = await Promise.all([
       HealthRepository.checkMongo(),
+      HealthRepository.checkPostgres(),
       HealthRepository.checkRedis(),
     ]);
 
     const mem = process.memoryUsage();
-    const isHealthy = mongo.status === 'up' && redis.status !== 'down';
+    const primaryUp = env.DB_BACKEND === 'postgres' ? postgresql.status === 'up' : mongo.status === 'up';
+    const isHealthy = primaryUp && postgresql.status !== 'down' && redis.status !== 'down';
 
     return {
       status: isHealthy ? 'healthy' : 'degraded',
-      ready: mongo.status === 'up',
+      ready: primaryUp,
       uptime_seconds: Number(process.uptime().toFixed(2)),
       timestamp: new Date().toISOString(),
       event_loop_lag_ms,
@@ -46,6 +53,7 @@ export class HealthService {
       },
       checks: {
         mongodb: mongo,
+        postgresql,
         redis,
       },
     };
@@ -105,6 +113,12 @@ export class HealthService {
       '# HELP insightloop_ledger_reconciliation_exceptions_total Total ledger reconciliation mismatches detected',
       '# TYPE insightloop_ledger_reconciliation_exceptions_total counter',
       `insightloop_ledger_reconciliation_exceptions_total ${appMetrics.ledgerReconciliationExceptionsTotal}`,
+      '# HELP postgres_up PostgreSQL connection status (1 = up, 0 = down, -1 = disabled)',
+      '# TYPE postgres_up gauge',
+      `postgres_up ${detailed.checks.postgresql.status === 'up' ? 1 : detailed.checks.postgresql.status === 'down' ? 0 : -1}`,
+      '# HELP insightloop_pg_shadow_mismatches_total Total dual-shadow MongoDB vs PostgreSQL read mismatches',
+      '# TYPE insightloop_pg_shadow_mismatches_total counter',
+      `insightloop_pg_shadow_mismatches_total ${appMetrics.pgShadowMismatchesTotal}`,
       '# HELP insightloop_redis_hits_total Total Redis cache hits',
       '# TYPE insightloop_redis_hits_total counter',
       `insightloop_redis_hits_total ${appMetrics.redisHitsTotal}`,

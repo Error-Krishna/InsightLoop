@@ -1,8 +1,10 @@
-import { ObjectId, type Document } from 'mongodb';
+import { ObjectId } from 'mongodb';
 import type { UserRole } from '@insightloop/shared';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgAuthRepository } from '../../db/pg/tenants.pg.js';
 
-export interface UserDoc extends Document {
+export interface UserDoc {
   _id: ObjectId;
   name?: string;
   email: string;
@@ -20,7 +22,7 @@ export interface UserDoc extends Document {
   last_login?: Date;
 }
 
-export interface CompanyDoc extends Document {
+export interface CompanyDoc {
   _id: ObjectId;
   company_id: string;
   name: string;
@@ -38,9 +40,10 @@ export interface CompanyDoc extends Document {
   ifsc_code?: string;
   bank_name?: string;
   branch_name?: string;
+  updated_at?: Date;
 }
 
-export class AuthRepository {
+class MongoAuthRepository {
   static async findUserByEmail(email: string): Promise<UserDoc | null> {
     const usersCol = getCollection<UserDoc>('user');
     const normalizedEmail = email.trim().toLowerCase();
@@ -84,3 +87,5 @@ export class AuthRepository {
     await companiesCol.deleteOne({ _id: id });
   }
 }
+
+export const AuthRepository = createModuleRepoProxy('auth', MongoAuthRepository, PgAuthRepository);

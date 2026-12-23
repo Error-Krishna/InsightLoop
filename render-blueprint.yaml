@@ -34,6 +34,14 @@ services:
         value: 30000
       - key: HTTP_REQUEST_TIMEOUT_MS
         value: 30000
+      - key: DATABASE_URL
+        sync: false
+      - key: PG_POOL_MAX
+        value: 20
+      - key: DB_BACKEND
+        value: mongo
+      - key: PG_MODULES
+        value: ""
       - key: JWT_SECRET
         sync: false
       - key: JWT_ACCESS_EXPIRES_IN

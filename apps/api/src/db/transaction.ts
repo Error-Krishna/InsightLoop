@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ClientSession } from 'mongodb';
 import { getClient, getDb } from './mongo.js';
+import { isPgConfigured, withPgTransaction } from './postgres.js';
+import { env } from '../config/env.js';
 
 let cachedSupportsTransactions: boolean | null = null;
 const transactionSessionStorage = new AsyncLocalStorage<ClientSession>();
@@ -57,17 +59,20 @@ export async function withOptionalTransaction<T>(fn: () => Promise<T>): Promise<
     return { result: await fn(), usedTransaction: true };
   }
 
+  const usePgTx = isPgConfigured() && (env.DB_BACKEND === 'postgres' || Boolean((env.PG_MODULES || '').trim()));
+  const execWithOptionalPg = async (): Promise<T> => (usePgTx ? withPgTransaction(() => fn()) : fn());
+
   const client = getClient();
   const useTx = Boolean(client) && (await supportsMongoTransactions());
   if (!useTx || !client) {
-    return { result: await fn(), usedTransaction: false };
+    return { result: await execWithOptionalPg(), usedTransaction: usePgTx };
   }
 
   const session = client.startSession();
   try {
     let output!: T;
     await session.withTransaction(async () => {
-      output = await transactionSessionStorage.run(session, fn);
+      output = await transactionSessionStorage.run(session, execWithOptionalPg);
     });
     return { result: output, usedTransaction: true };
   } finally {

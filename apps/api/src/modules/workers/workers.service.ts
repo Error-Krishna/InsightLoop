@@ -1,4 +1,5 @@
 import { ObjectId, type Document } from 'mongodb';
+import { isValidEntityId } from '../../db/migration/idMap.js';
 import {
   WorkersRepository,
   type MaterialAssignmentDoc,
@@ -71,7 +72,7 @@ export class WorkersService {
   private static async resolveRawUnitCost(scope: TenantScope, assignment: MaterialAssignmentDoc): Promise<number> {
     const explicit = Number(assignment.price_per_unit) || 0;
     if (explicit > 0) return explicit;
-    if (assignment.raw_item_id && ObjectId.isValid(assignment.raw_item_id)) {
+    if (assignment.raw_item_id && isValidEntityId(assignment.raw_item_id)) {
       const rawItem = await InventoryRepository.findItemById(scope, assignment.raw_item_id);
       return Number(rawItem?.cost_price) || 0;
     }
@@ -99,7 +100,7 @@ export class WorkersService {
     const batchUnitCost = this.estimateAssignmentUnitCost(rawUnitCost, assignment);
 
     let finishedItem = null;
-    if (assignment.finished_item_id && ObjectId.isValid(assignment.finished_item_id)) {
+    if (assignment.finished_item_id && isValidEntityId(assignment.finished_item_id)) {
       finishedItem = await InventoryRepository.findItemById(scope, assignment.finished_item_id);
     }
     if (!finishedItem) {
@@ -388,7 +389,7 @@ export class WorkersService {
   }
 
   static async getWorker(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid worker id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid worker id.');
 
     const worker = await WorkersRepository.findWorkerById(scope, id);
     if (!worker) throw new NotFoundError('Worker not found.');
@@ -425,7 +426,7 @@ export class WorkersService {
   }
 
   static async updateWorker(scope: TenantScope, id: string, data: WorkerInput) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid worker id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid worker id.');
 
     const existing = await WorkersRepository.findWorkerById(scope, id);
     if (!existing) throw new NotFoundError('Worker not found.');
@@ -451,7 +452,7 @@ export class WorkersService {
   }
 
   static async deleteWorker(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid worker id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid worker id.');
 
     const existing = await WorkersRepository.findWorkerById(scope, id);
     if (!existing) throw new NotFoundError('Worker not found.');
@@ -467,7 +468,7 @@ export class WorkersService {
   }
 
   static async listMaterials(scope: TenantScope, workerId: string) {
-    if (!ObjectId.isValid(workerId)) throw new ValidationError('Invalid worker id.');
+    if (!isValidEntityId(workerId)) throw new ValidationError('Invalid worker id.');
     const worker = await WorkersRepository.findWorkerById(scope, workerId);
     if (!worker) throw new NotFoundError('Worker not found.');
 
@@ -476,7 +477,7 @@ export class WorkersService {
   }
 
   static async createMaterial(scope: TenantScope, workerId: string, data: MaterialInput) {
-    if (!ObjectId.isValid(workerId)) throw new ValidationError('Invalid worker id.');
+    if (!isValidEntityId(workerId)) throw new ValidationError('Invalid worker id.');
 
     const worker = await WorkersRepository.findWorkerById(scope, workerId);
     if (!worker) throw new NotFoundError('Worker not found.');
@@ -508,7 +509,7 @@ export class WorkersService {
     if (!data.bill_id) {
       throw new ValidationError('Valid bill_id is required.');
     }
-    if (!ObjectId.isValid(data.bill_id)) {
+    if (!isValidEntityId(data.bill_id)) {
       throw new ValidationError('Invalid bill id.');
     }
     const bill = await WorkersRepository.findBillById(scope, data.bill_id);
@@ -528,7 +529,7 @@ export class WorkersService {
     const orderedQty = Number(matchedLine.quantity) || 0;
 
     // R3: raw_item_id required, inventory item of type raw
-    if (!data.raw_item_id || !ObjectId.isValid(data.raw_item_id)) {
+    if (!data.raw_item_id || !isValidEntityId(data.raw_item_id)) {
       throw new ValidationError('Valid raw_item_id is required.');
     }
     const rawItem = await InventoryRepository.findItemById(scope, data.raw_item_id);
@@ -577,6 +578,7 @@ export class WorkersService {
         }
 
         let movementId: ObjectId | null = null;
+        let createdAssignmentId: ObjectId | null = null;
         if (issueQty > 0) {
           const success = await InventoryRepository.adjustStockConditional(scope, data.raw_item_id, -issueQty, issueQty);
           if (!success) {
@@ -588,24 +590,10 @@ export class WorkersService {
               `Insufficient raw stock: ${rawItem.name}: requested ${reqStr} ${rawItem.unit || 'pcs'}, only ${availStr} ${rawItem.unit || 'pcs'} in stock`
             );
           }
-
-          const movement = await InventoryRepository.insertStockMovement(scope, {
-            company_id: scope.companyId,
-            date: issueDateStr,
-            type: 'raw_issue',
-            item_id: data.raw_item_id,
-            item_name: rawItem.name,
-            quantity: issueQty,
-            bill_id: data.bill_id,
-            assignment_id: assignmentId.toString(),
-            worker_id: worker._id.toString(),
-            notes,
-            created_at: new Date(),
-          });
-          movementId = movement._id;
         }
 
         try {
+          // Persist parent material_assignment before stock_movement so relational FK constraints always hold
           const inserted = await WorkersRepository.insertAssignment(scope, {
             _id: assignmentId,
             worker: worker._id,
@@ -631,6 +619,24 @@ export class WorkersService {
             created_at: new Date(),
             updated_at: new Date(),
           });
+          createdAssignmentId = inserted._id;
+
+          if (issueQty > 0) {
+            const movement = await InventoryRepository.insertStockMovement(scope, {
+              company_id: scope.companyId,
+              date: issueDateStr,
+              type: 'raw_issue',
+              item_id: data.raw_item_id,
+              item_name: rawItem.name,
+              quantity: issueQty,
+              bill_id: data.bill_id,
+              assignment_id: inserted._id.toString(),
+              worker_id: worker._id.toString(),
+              notes,
+              created_at: new Date(),
+            });
+            movementId = movement._id;
+          }
 
           // Multi-process concurrency safeguard on order cap: committed capacity must not exceed ordered quantity
           const activeForLine = await WorkersRepository.findActiveAssignmentsForBill(scope, data.bill_id);
@@ -639,9 +645,6 @@ export class WorkersService {
           );
           const sumCommitted = matching.reduce((sum, a) => sum + getAssignmentCommittedQuantity(a), 0);
           if (sumCommitted > orderedQty) {
-            if (!getActiveTransactionSession()) {
-              await WorkersRepository.deleteAssignmentById(scope, inserted._id);
-            }
             throw new ValidationError(
               `Concurrent assignment creation exceeded ordered quantity for product "${matchedLine.name}". Ordered: ${orderedQty}, attempted total: ${sumCommitted}.`
             );
@@ -652,10 +655,15 @@ export class WorkersService {
           }
           return inserted;
         } catch (err) {
-          if (issueQty > 0 && !getActiveTransactionSession()) {
-            await InventoryRepository.adjustStockById(scope, data.raw_item_id, issueQty);
-            if (movementId) {
-              await InventoryRepository.deleteStockMovementById(scope, movementId);
+          if (!getActiveTransactionSession()) {
+            if (createdAssignmentId) {
+              await WorkersRepository.deleteAssignmentById(scope, createdAssignmentId);
+            }
+            if (issueQty > 0) {
+              await InventoryRepository.adjustStockById(scope, data.raw_item_id, issueQty);
+              if (movementId) {
+                await InventoryRepository.deleteStockMovementById(scope, movementId);
+              }
             }
           }
           throw err;
@@ -667,7 +675,7 @@ export class WorkersService {
   }
 
   static async issueRawMaterial(scope: TenantScope, assignmentId: string, data: RawIssueInput) {
-    if (!ObjectId.isValid(assignmentId)) throw new ValidationError('Invalid material assignment id.');
+    if (!isValidEntityId(assignmentId)) throw new ValidationError('Invalid material assignment id.');
 
     const assignment = await WorkersRepository.findAssignmentById(scope, assignmentId);
     if (!assignment) throw new NotFoundError('Material assignment not found.');
@@ -751,7 +759,7 @@ export class WorkersService {
   }
 
   static async addBatch(scope: TenantScope, assignmentId: string, data: BatchInput) {
-    if (!ObjectId.isValid(assignmentId)) throw new ValidationError('Invalid material assignment id.');
+    if (!isValidEntityId(assignmentId)) throw new ValidationError('Invalid material assignment id.');
 
     const assignment = await WorkersRepository.findAssignmentById(scope, assignmentId);
     if (!assignment) throw new NotFoundError('Material assignment not found.');
@@ -844,7 +852,7 @@ export class WorkersService {
   }
 
   static async completeAssignment(scope: TenantScope, assignmentId: string, data?: CompleteAssignmentInput) {
-    if (!ObjectId.isValid(assignmentId)) throw new ValidationError('Invalid material assignment id.');
+    if (!isValidEntityId(assignmentId)) throw new ValidationError('Invalid material assignment id.');
 
     const assignment = await WorkersRepository.findAssignmentById(scope, assignmentId);
     if (!assignment) throw new NotFoundError('Material assignment not found.');
@@ -973,7 +981,7 @@ export class WorkersService {
           const actualUnitCost = roundPy(Math.max(0, (netRaw * rawUnitCost + wageAmount) / producedQty), 2);
           if (actualUnitCost !== estimatedUnitCost) {
             let finishedItem = null;
-            if (claimed.finished_item_id && ObjectId.isValid(claimed.finished_item_id)) {
+            if (claimed.finished_item_id && isValidEntityId(claimed.finished_item_id)) {
               finishedItem = await InventoryRepository.findItemById(scope, claimed.finished_item_id);
             }
             if (!finishedItem) {
@@ -1003,7 +1011,7 @@ export class WorkersService {
         }
 
         // Step 6: Link to bill if linked
-        if (claimed.bill_id && ObjectId.isValid(claimed.bill_id)) {
+        if (claimed.bill_id && isValidEntityId(claimed.bill_id)) {
           await WorkersRepository.linkBillWorkerAssignment(scope, claimed.bill_id, assignmentId);
         }
 
@@ -1033,7 +1041,7 @@ export class WorkersService {
   }
 
   static async cancelAssignment(scope: TenantScope, assignmentId: string) {
-    if (!ObjectId.isValid(assignmentId)) throw new ValidationError('Invalid material assignment id.');
+    if (!isValidEntityId(assignmentId)) throw new ValidationError('Invalid material assignment id.');
 
     const assignment = await WorkersRepository.findAssignmentById(scope, assignmentId);
     if (!assignment) throw new NotFoundError('Material assignment not found.');
@@ -1117,7 +1125,7 @@ export class WorkersService {
   }
 
   static async listPayments(scope: TenantScope, workerId: string) {
-    if (!ObjectId.isValid(workerId)) throw new ValidationError('Invalid worker id.');
+    if (!isValidEntityId(workerId)) throw new ValidationError('Invalid worker id.');
 
     const worker = await WorkersRepository.findWorkerById(scope, workerId);
     if (!worker) throw new NotFoundError('Worker not found.');
@@ -1127,7 +1135,7 @@ export class WorkersService {
   }
 
   static async createPayment(scope: TenantScope, workerId: string, data: PaymentInput) {
-    if (!ObjectId.isValid(workerId)) throw new ValidationError('Invalid worker id.');
+    if (!isValidEntityId(workerId)) throw new ValidationError('Invalid worker id.');
 
     const worker = await WorkersRepository.findWorkerById(scope, workerId);
     if (!worker) throw new NotFoundError('Worker not found.');
@@ -1175,7 +1183,7 @@ export class WorkersService {
   }
 
   static async recordPartialPayment(scope: TenantScope, paymentId: string, amount: number) {
-    if (!ObjectId.isValid(paymentId)) throw new ValidationError('Invalid payment id.');
+    if (!isValidEntityId(paymentId)) throw new ValidationError('Invalid payment id.');
 
     const payment = await WorkersRepository.findPaymentById(scope, paymentId);
     if (!payment) throw new NotFoundError('Payment record not found.');
@@ -1201,7 +1209,7 @@ export class WorkersService {
     if (!updated) throw new NotFoundError('Payment record not found.');
 
     const rawWorkerId = (updated.worker_id ?? (updated.worker as { _id?: unknown })?._id ?? updated.worker)?.toString();
-    const worker = rawWorkerId && ObjectId.isValid(rawWorkerId)
+    const worker = rawWorkerId && isValidEntityId(rawWorkerId)
       ? await WorkersRepository.findWorkerById(scope, rawWorkerId)
       : null;
 
@@ -1209,7 +1217,7 @@ export class WorkersService {
   }
 
   static async markPaymentPaid(scope: TenantScope, paymentId: string) {
-    if (!ObjectId.isValid(paymentId)) throw new ValidationError('Invalid payment id.');
+    if (!isValidEntityId(paymentId)) throw new ValidationError('Invalid payment id.');
 
     const payment = await WorkersRepository.findPaymentById(scope, paymentId);
     if (!payment) throw new NotFoundError('Payment record not found.');
@@ -1225,7 +1233,7 @@ export class WorkersService {
     if (!updated) throw new NotFoundError('Payment record not found.');
 
     const rawWorkerId = (updated.worker_id ?? (updated.worker as { _id?: unknown })?._id ?? updated.worker)?.toString();
-    const worker = rawWorkerId && ObjectId.isValid(rawWorkerId)
+    const worker = rawWorkerId && isValidEntityId(rawWorkerId)
       ? await WorkersRepository.findWorkerById(scope, rawWorkerId)
       : null;
 

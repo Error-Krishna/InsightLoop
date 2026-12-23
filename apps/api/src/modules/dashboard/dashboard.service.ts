@@ -1,4 +1,5 @@
 import { ObjectId, type Document } from 'mongodb';
+import { isValidEntityId } from '../../db/migration/idMap.js';
 import { DashboardRepository } from './dashboard.repository.js';
 import { StorageService } from '../storage/storage.service.js';
 import { CacheService } from '../../services/cache.service.js';
@@ -464,20 +465,21 @@ export class DashboardService {
       ),
     ] as string[];
 
-    const validObjectIds = workerIds
-      .filter((id): id is string => typeof id === 'string' && ObjectId.isValid(id))
-      .map((id) => new ObjectId(id));
+    const validWorkerIds = workerIds
+      .filter((id): id is string => typeof id === 'string' && isValidEntityId(id))
+      .map((id) => (ObjectId.isValid(id) ? new ObjectId(id) : (id as unknown as ObjectId)));
 
-    const workerDocs = await DashboardRepository.findWorkersByIds(scope, validObjectIds);
+    const workerDocs = await DashboardRepository.findWorkersByIds(scope, validWorkerIds);
     const workerMap = new Map(workerDocs.map((w) => [w._id.toString(), w]));
 
     const results = [];
     for (const r of records) {
       let workerId: string | null = null;
-      if (r.worker instanceof ObjectId) workerId = r.worker.toString();
+      if (r.worker_id) workerId = String(r.worker_id);
+      else if (r.worker instanceof ObjectId) workerId = r.worker.toString();
       else if (typeof r.worker === 'string') workerId = r.worker;
       else if ((r.worker as { _id?: unknown })?._id) workerId = String((r.worker as { _id: unknown })._id);
-      else if (r.worker_id) workerId = String(r.worker_id);
+      else if (r.worker && typeof r.worker === 'object' && 'toString' in r.worker) workerId = String(r.worker);
 
       const worker = workerId ? workerMap.get(workerId) : null;
       const workerName = worker?.name ?? (workerId ? 'Deleted Worker' : 'Unknown');

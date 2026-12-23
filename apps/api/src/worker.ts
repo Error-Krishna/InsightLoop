@@ -1,5 +1,6 @@
 import { env } from './config/env.js';
 import { closeMongo, connectMongo } from './db/mongo.js';
+import { closePostgres, connectPostgres } from './db/postgres.js';
 import { closeRedis, ensureRedisReady } from './db/redis.js';
 import { wireAiIntelligenceHooks } from './modules/ai-intelligence/aiIntelligence.service.js';
 import { wireNotebookHooks } from './modules/notebook/notebook.service.js';
@@ -15,6 +16,7 @@ async function shutdownWorker(signal: string): Promise<void> {
   try {
     await stopQueuesAndWorkers();
     await closeMongo();
+    await closePostgres();
     await closeRedis();
     logger.info('Worker process exited cleanly');
     process.exit(0);
@@ -36,6 +38,7 @@ async function main(): Promise<void> {
     throw new Error('REDIS_URL is required to run standalone BullMQ workers');
   }
   await connectMongo();
+  await connectPostgres();
   await ensureRedisReady();
   wireAiIntelligenceHooks();
   wireNotebookHooks();

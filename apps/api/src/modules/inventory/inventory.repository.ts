@@ -1,8 +1,10 @@
 import { ObjectId, type Document, type Filter } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgInventoryRepository } from '../../db/pg/inventory.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
-export interface InventoryItemDoc extends Document {
+export interface InventoryItemDoc {
   _id: ObjectId;
   company_id: string;
   type: string;
@@ -15,11 +17,12 @@ export interface InventoryItemDoc extends Document {
   warehouse_id?: string | null;
   image_url?: string | null;
   sku?: string;
+  cost_auto_calculated?: boolean;
   created_at?: Date;
   updated_at?: Date;
 }
 
-export interface WarehouseDoc extends Document {
+export interface WarehouseDoc {
   _id: ObjectId;
   company_id: string;
   name: string;
@@ -27,12 +30,12 @@ export interface WarehouseDoc extends Document {
   created_at?: Date;
 }
 
-export interface CounterDoc extends Document {
+export interface CounterDoc {
   _id: string;
   seq: number;
 }
 
-export interface OpenAssignmentDoc extends Document {
+export interface OpenAssignmentDoc {
   _id: ObjectId;
   company_id: string;
   status: string;
@@ -52,27 +55,27 @@ export interface OpenAssignmentDoc extends Document {
   produced_quantity?: number;
 }
 
-export interface StockMovementDoc extends Document {
+export interface StockMovementDoc {
   _id: ObjectId;
   company_id: string;
-  date: Date;
+  date: Date | string;
   type: 'raw_issue' | 'raw_return' | 'production_in' | 'shipment_out';
   item_id: ObjectId | string;
   item_name: string;
   quantity: number;
-  bill_id: string;
+  bill_id?: string | null;
   assignment_id: string | null;
   worker_id: string | null;
   notes: string;
   created_at: Date;
 }
 
-export interface InventoryWorkerDoc extends Document {
+export interface InventoryWorkerDoc {
   _id: ObjectId;
   name?: string;
 }
 
-export interface InventoryBillDoc extends Document {
+export interface InventoryBillDoc {
   _id: ObjectId;
   invoice_number?: string;
   order_status?: string;
@@ -80,7 +83,7 @@ export interface InventoryBillDoc extends Document {
   products?: { name?: string; unit?: string }[];
 }
 
-export class InventoryRepository {
+class MongoInventoryRepository {
   static async getNextSku(scope: TenantScope, forceResync = false): Promise<string> {
     const countersCol = getCollection<CounterDoc>('counters');
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
@@ -127,7 +130,7 @@ export class InventoryRepository {
 
   static async insertItemWithRetry(
     scope: TenantScope,
-    doc: Omit<InventoryItemDoc, '_id' | 'company_id'>,
+    doc: Omit<InventoryItemDoc, '_id' | 'company_id'> & { company_id?: string },
     maxAttempts = 5
   ): Promise<InventoryItemDoc> {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
@@ -172,7 +175,7 @@ export class InventoryRepository {
     return itemsCol.findOne({ _id: objId, company_id: scope.companyId });
   }
 
-  static async insertItem(scope: TenantScope, doc: Omit<InventoryItemDoc, '_id' | 'company_id'>): Promise<InventoryItemDoc> {
+  static async insertItem(scope: TenantScope, doc: Omit<InventoryItemDoc, '_id' | 'company_id'> & { company_id?: string }): Promise<InventoryItemDoc> {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
     const fullDoc = { ...doc, company_id: scope.companyId } as InventoryItemDoc;
     const res = await itemsCol.insertOne(fullDoc);
@@ -287,7 +290,7 @@ export class InventoryRepository {
 
   static async insertStockMovement(
     scope: TenantScope,
-    doc: Omit<StockMovementDoc, '_id' | 'company_id'>
+    doc: Omit<StockMovementDoc, '_id' | 'company_id'> & { company_id?: string }
   ): Promise<StockMovementDoc> {
     const col = getCollection<StockMovementDoc>('stock_movements');
     const fullDoc = { ...doc, company_id: scope.companyId } as StockMovementDoc;
@@ -340,3 +343,5 @@ export class InventoryRepository {
     return res.matchedCount > 0;
   }
 }
+
+export const InventoryRepository = createModuleRepoProxy('inventory', MongoInventoryRepository, PgInventoryRepository);

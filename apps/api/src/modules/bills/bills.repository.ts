@@ -1,9 +1,11 @@
 import { ObjectId, type Document, type Filter } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgBillsRepository } from '../../db/pg/bills.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 import type { MaterialAssignmentDoc } from '../workers/workers.repository.js';
 
-export interface BillDoc extends Document {
+export interface BillDoc {
   _id: ObjectId;
   company_id: string;
   bill_type: string;
@@ -12,7 +14,7 @@ export interface BillDoc extends Document {
   buyer?: {
     name?: string;
     address?: string;
-    gst_number?: string;
+    gst_number?: string | null;
     phone?: string;
   };
   products?: {
@@ -31,8 +33,12 @@ export interface BillDoc extends Document {
   subtotal?: number;
   gst_percentage?: number;
   gst_amount?: number;
+  tax_rate?: number;
+  tax_amount?: number;
   discount?: number;
+  discount_amount?: number;
   grand_total?: number;
+  total_amount?: number;
   profit_suggested_amount?: number | null;
   profit_confirmed?: boolean;
   profit_confirmed_at?: Date | null;
@@ -76,11 +82,12 @@ export interface BillDoc extends Document {
     }[];
   }[];
   worker_assignment_ids?: string[];
+  date?: Date | string;
   created_at?: Date;
   updated_at?: Date;
 }
 
-export class BillsRepository {
+class MongoBillsRepository {
   static async getNextInvoiceNumber(scope: TenantScope, forceResync = false): Promise<string> {
     const year = new Date().getFullYear();
     const countersCol = getCollection('counters');
@@ -283,4 +290,6 @@ export class BillsRepository {
     return companyCol.findOne({ company_id: scope.companyId });
   }
 }
+
+export const BillsRepository = createModuleRepoProxy('bills', MongoBillsRepository, PgBillsRepository);
 

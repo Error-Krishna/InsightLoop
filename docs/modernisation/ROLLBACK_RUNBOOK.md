@@ -1,30 +1,64 @@
 # InsightLoop: Rollback Runbook
 
-**Status:** ACTIVE  
-**Baseline Recovery Commit:** `main` @ `ab5d2347dc865efddf489199ce6b9e3860b78470`  
+**Status:** TESTED (Cutover/Fallback Routing Verified Automated in `apps/api/test/phase4_postgres_migration.test.ts` & `apps/api/test/phase4_postgres_modules.test.ts`)  
+**Principle:** MongoDB is never modified destructively during migration or post-cutover stabilization. Both MongoDB and PostgreSQL share `isValidEntityId` compatibility and Redis cache invalidation remains multi-tenant scoped.
 
 ---
 
-## 1. Non-Destructive Guarantees
-1. **Git**: `main` remains clean at `ab5d2347dc865efddf489199ce6b9e3860b78470`; all modernisation work lands incrementally on `feat/modernisation-postgres`.
-2. **Passwords**: `apps/api/src/utils/crypto.ts` preserves backward-compatible verification of both Django/Node `pbkdf2_sha256$...` and `$argon2id$...` hashes; rolling back `REHASH_PASSWORDS_ON_LOGIN=false` immediately stops new PBKDF2-to-Argon2id upgrades. Any users already upgraded can still log in on any build containing `verifyPasswordAsync`, and rolling back prior to Argon2 support should only revert code after checking if users upgraded (avoid reverting below Argon2 support once prod logins have upgraded).
-3. **Database**: MongoDB data and GridFS `app_media` remain untouched across Phases 1–4.
-   - `scripts/apply_indexes_additive.mjs` adds indexes non-destructively (safe under rollback).
-   - `apps/api/src/db/transaction.ts` includes automatic standalone/replica-set topology detection and non-transactional fallback outside replica sets.
+## 1. Trigger Conditions for Immediate Rollback
+
+Initiate rollback immediately if any of the following occur in staging or production after shifting `PG_MODULES` or `DB_BACKEND=postgres`:
+
+1. `/api/v1/health/ready` reports `ready: false` or `checks.postgresql: "down"` after pool retry recovery.
+2. `insightloop_ledger_reconciliation_exceptions_total > 0` or any unexplained journal imbalance (`Total Debits !== Total Credits`).
+3. Elevated `5xx` API error rate (`> 1%`), unexpected RLS `42501` permission denials on legitimate tenant queries, or connection pool saturation.
+4. `insightloop_pg_shadow_mismatches_total` increases continuously under `DB_BACKEND=dual_shadow` with confirmed domain divergence.
+5. Media asset checksum mismatch or R2 availability degradation (see Section 4).
 
 ---
 
-## 2. Phase 1 Rollback Procedure
-If any regression occurs in API stability, latency, or auth:
-1. Toggle environment safeguards first (zero redeploy if configurable):
-   - Set `REHASH_PASSWORDS_ON_LOGIN=false` if Argon2 parameters exceed container RAM limits (default `ARGON2_MEMORY_COST=19456` uses ~19 MiB per concurrent hash).
-   - Tune `MONGODB_MAX_POOL_SIZE` / `MONGODB_MIN_POOL_SIZE` if Atlas connection limits tighten.
-2. Code rollback (if needed):
-   - Revert deployment container/commit on Render/Vercel to previous healthy release (`ab5d2347dc865efddf489199ce6b9e3860b78470` if no users have rehashed to Argon2id yet, or disable rehash & keep `verifyPasswordAsync`).
+## 2. Emergency Code & Traffic Rollback (Sub-60 Seconds, Zero Schema Drop)
+
+### Case A: Before Exclusive PostgreSQL Traffic (`PG_MODULES` or `DB_BACKEND=dual_shadow`)
+
+Because MongoDB was still the primary writer or only specific stateless modules shifted:
+
+1. Update environment variables on API & BullMQ Worker services:
+   ```bash
+   DB_BACKEND=mongo
+   PG_MODULES=""
+   ```
+2. Restart API and Worker services gracefully (`SIGTERM` drains in-flight requests and closes pools via `server.ts` and `worker.ts`).
+3. Flush Redis read caches (`dashboard:overview:*`, `dashboard:summary:*`) if stale cached aggregates are suspected:
+   ```bash
+   redis-cli --scan --pattern "dashboard:*" | xargs -r redis-cli DEL
+   ```
+4. Verify `/api/v1/health/ready` (`checks.mongodb: "up"`, `ready: true`) and run `scripts/migration/reconcile.ts` to measure any writes landed during the window.
+
+### Case B: After Exclusive PostgreSQL Writes Were Enabled (`DB_BACKEND=postgres`)
+
+If writes already committed solely to PostgreSQL during the active window, follow this exact safe sequence so **zero post-cutover transactions are lost**:
+
+1. **Halt Mutating Edge Traffic** cleanly (enable maintenance response or pause write workers) while keeping `DATABASE_URL` readable.
+2. **Capture PostgreSQL Post-Cutover Delta** (every row created/updated after the cutover timestamp `T_cutover`, ordered by `updated_at` / `created_at`) before re-routing writes back to MongoDB, OR keep the deployment paused for forward-fix if the root cause is a single query/timeout fixable in minutes.
+3. **Restore MongoDB Write Routing**: Set `DB_BACKEND=mongo` and `PG_MODULES=""`, restart API + worker processes, and replay/reconcile the delta records back into MongoDB collections before re-opening traffic.
+4. **Do NOT run `DROP TABLE` or `TRUNCATE`** on PostgreSQL; inspect `pg_stat_activity`, server logs (Pino structured error logs), and `dead_letter_jobs` offline.
 
 ---
 
-## 3. Phase 2, 3, and 4 Rollback Controls *(Template Ready — Activated Per Phase)*
-- **Phase 2 (Frontend)**: Static SPA rollbacks on Vercel are instant atomic pointer switches to the previous build.
-- **Phase 3 (Redis/R2/BullMQ)**: Redis health probe (`apps/api/src/modules/health/health.repository.ts`) degrades gracefully; `STORAGE_DRIVER=gridfs` immediately falls back to MongoDB GridFS (since GridFS binaries are never deleted during backfill).
-- **Phase 4 (PostgreSQL)**: Prior to final cutover acceptance, module routing flags allow switching module reads/writes back to MongoDB; post-cutover Postgres-primary window uses PostgreSQL point-in-time recovery + reconciliation scripts rather than blind dual-writes.
+## 3. Application / Git Release Rollback
+
+Rollback point on branch `feat/modernisation-postgres`:
+- Clean `main` baseline prior to modernisation: commit `ab5d2347dc865efddf489199ce6b9e3860b78470`
+- Phase 1 commit: `4d86870`
+- Phase 2 commit: `8d10838`
+- Phase 3 commit: `ad0c1f3`
+
+All API response schemas (`_id` / `id`, pagination headers, JWT claims, WebSocket `/ws/dashboard/` and `/ws/whatsapp/` event envelopes) remain backward-compatible across Phase 1–4 commits, so rolling back the application container image to the previous Phase commit does not break existing SPA clients or external webhooks.
+
+---
+
+## 4. Storage & Background Job Rollback
+
+- **Object Storage (`STORAGE_DRIVER=s3` -> `gridfs`)**: Because `scripts/migrate_gridfs_to_r2.mjs` copies objects non-destructively with SHA-256 checks, switching `STORAGE_DRIVER=gridfs` immediately falls back to MongoDB GridFS for reads and new writes without data loss. Any newly uploaded R2 keys since cutover remain downloadable during the reverse-copy window when `S3_*` credentials remain configured as secondary fallback in `StorageService` (`apps/api/src/modules/storage/storage.service.ts`).
+- **BullMQ Queues**: Pending jobs persist in Redis DB (`bull:*`) across restarts; failed jobs after max retries are preserved in `dead_letter_jobs` for manual replay or inspection.

@@ -1,5 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgWhatsAppRepository } from '../../db/pg/notebookAndWhatsapp.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 import type {
   WhatsAppConnectionState,
@@ -93,7 +95,7 @@ function isDuplicateKeyError(err: unknown): boolean {
   );
 }
 
-export class WhatsAppRepository {
+class MongoWhatsAppRepository {
   static async findConnectionByCompany(scope: TenantScope): Promise<WhatsAppConnectionDoc | null> {
     const col = getCollection<WhatsAppConnectionDoc>('whatsapp_connections');
     return col.findOne({ company_id: scope.companyId });
@@ -273,3 +275,9 @@ export class WhatsAppRepository {
       .toArray();
   }
 }
+
+export const WhatsAppRepository = createModuleRepoProxy(
+  'whatsapp',
+  MongoWhatsAppRepository,
+  PgWhatsAppRepository
+);

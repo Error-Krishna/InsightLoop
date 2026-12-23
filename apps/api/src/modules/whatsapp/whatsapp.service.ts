@@ -17,6 +17,7 @@ import { logger } from '../../utils/logger.js';
 import { decryptSecret, encryptSecret } from '../../utils/tokenCrypto.js';
 import { MetaApiError, MetaWhatsAppAdapter } from './meta.adapter.js';
 import { WhatsAppRepository, type WhatsAppConnectionDoc, type WhatsAppMessageDoc } from './whatsapp.repository.js';
+import { isPgErrorCode } from '../../db/pg/compat.js';
 import { WhatsAppInboxRepository } from './inbox.repository.js';
 import { WhatsAppInboxService } from './inbox.service.js';
 import { wsEvents } from '../../ws/gateway.js';
@@ -129,6 +130,7 @@ export class WhatsAppFoundationService {
     } catch (err: unknown) {
       const isDupKey =
         (err as { code?: number })?.code === 11000 ||
+        isPgErrorCode(err, '23505') ||
         /E11000|duplicate key/i.test((err as Error)?.message || '');
       if (isDupKey) {
         throw new ConflictError(

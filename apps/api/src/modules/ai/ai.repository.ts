@@ -1,8 +1,10 @@
 import { ObjectId, type Document } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgAiRepository } from '../../db/pg/dashboardAndAi.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
-export class AiRepository {
+class MongoAiRepository {
   static async aggregateBills<T extends Document = Document>(scope: TenantScope, pipeline: Document[]): Promise<T[]> {
     const col = getCollection('bills');
     return col.aggregate<T>([{ $match: { company_id: scope.companyId } }, ...pipeline]).toArray();
@@ -48,4 +50,6 @@ export class AiRepository {
     return col.find({ company_id: scope.companyId, worker: { $in: workerIds } }).toArray();
   }
 }
+
+export const AiRepository = createModuleRepoProxy('ai', MongoAiRepository, PgAiRepository);
 

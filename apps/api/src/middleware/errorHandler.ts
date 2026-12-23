@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { AppError } from '../utils/errors.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
+import { isPgErrorCode } from '../db/pg/compat.js';
 
 export function notFoundHandler(req: Request, res: Response): void {
   const requestId = req.id ?? req.requestId ?? 'unknown';
@@ -58,10 +59,10 @@ export function errorHandler(
     return;
   }
 
-  // 3. Mongo Duplicate Key errors (code 11000)
+  // 3. Mongo / PostgreSQL Duplicate Key errors (code 11000 / 23505)
   const anyErr = err as Record<string, unknown>;
-  if (anyErr && (anyErr.code === 11000 || anyErr.code === '11000')) {
-    const errMsg = String(anyErr.message || '');
+  if (anyErr && (anyErr.code === 11000 || anyErr.code === '11000' || isPgErrorCode(err, '23505'))) {
+    const errMsg = String(anyErr.message || (anyErr.cause as { message?: string } | undefined)?.message || '');
     const keyPattern = (anyErr.keyPattern && typeof anyErr.keyPattern === 'object')
       ? (anyErr.keyPattern as { email?: unknown; invoice_number?: unknown; sku?: unknown })
       : undefined;

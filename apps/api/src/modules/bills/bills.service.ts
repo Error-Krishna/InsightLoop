@@ -1,4 +1,5 @@
 import { ObjectId, type Document } from 'mongodb';
+import { isValidEntityId } from '../../db/migration/idMap.js';
 import { BillsRepository, type BillDoc } from './bills.repository.js';
 import type { MaterialAssignmentDoc } from '../workers/workers.repository.js';
 import { InventoryRepository, type InventoryItemDoc } from '../inventory/inventory.repository.js';
@@ -304,7 +305,7 @@ export class BillsService {
   }
 
   static async getBill(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
@@ -316,7 +317,7 @@ export class BillsService {
     const deltas = new Map<string, number>();
     for (const product of products) {
       const itemId = product.inventory_item_id ? String(product.inventory_item_id).trim() : null;
-      if (!itemId || !ObjectId.isValid(itemId)) continue;
+      if (!itemId || !isValidEntityId(itemId)) continue;
       const qty = Number(product.quantity) || 0;
       if (qty > 0) {
         deltas.set(itemId, (deltas.get(itemId) ?? 0) + qty);
@@ -486,7 +487,7 @@ export class BillsService {
   }
 
   static async updateBill(scope: TenantScope, id: string, data: BillInput) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const existing = await BillsRepository.findBillById(scope, id);
     if (!existing) throw new NotFoundError('Bill not found.');
@@ -682,7 +683,7 @@ export class BillsService {
   }
 
   static async deleteBill(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const existing = await BillsRepository.findBillById(scope, id);
     if (!existing) throw new NotFoundError('Bill not found.');
@@ -717,7 +718,7 @@ export class BillsService {
     id: string,
     data: { gst_number?: string; gst_percentage?: number | string; products?: BillInput['products'] }
   ) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
@@ -846,7 +847,7 @@ export class BillsService {
   }
 
   static async recordPayment(scope: TenantScope, id: string, data: PaymentInput) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
@@ -870,7 +871,7 @@ export class BillsService {
   }
 
   static async getProfitPreview(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
@@ -916,7 +917,7 @@ export class BillsService {
       for (const p of bill.products ?? []) {
         let unitCost: number | null = null;
         let costKnown = false;
-        if (p.inventory_item_id && ObjectId.isValid(p.inventory_item_id)) {
+        if (p.inventory_item_id && isValidEntityId(p.inventory_item_id)) {
           const item = await BillsRepository.findInventoryItemById(scope, p.inventory_item_id);
           if (item) {
             unitCost = Number(item.cost_price) || 0;
@@ -989,7 +990,7 @@ export class BillsService {
   }
 
   static async confirmProfit(scope: TenantScope, id: string, confirmedAmountOverride?: number) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
@@ -1022,7 +1023,7 @@ export class BillsService {
   }
 
   static async reopenProfit(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const updated = await BillsRepository.updateBill(scope, id, {
       profit_confirmed: false,
@@ -1036,7 +1037,7 @@ export class BillsService {
   }
 
   static async addTransportationCost(scope: TenantScope, id: string, data: CostInput) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const amount = parseFloat(String(data.amount ?? 0)) || 0;
     if (amount <= 0) throw new ValidationError('Amount must be positive.');
@@ -1057,7 +1058,7 @@ export class BillsService {
   }
 
   static async addMiscCost(scope: TenantScope, id: string, data: CostInput) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const amount = parseFloat(String(data.amount ?? 0)) || 0;
     if (amount <= 0) throw new ValidationError('Amount must be positive.');
@@ -1078,7 +1079,7 @@ export class BillsService {
   }
 
   static async createShipment(scope: TenantScope, id: string, data: ShipmentInput) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
 
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
@@ -1185,7 +1186,7 @@ export class BillsService {
       try {
         for (const shipItem of itemsToShip) {
           let finishedItem: InventoryItemDoc | null = null;
-          if (shipItem.finished_item_id && ObjectId.isValid(shipItem.finished_item_id)) {
+          if (shipItem.finished_item_id && isValidEntityId(shipItem.finished_item_id)) {
             finishedItem = (await BillsRepository.findInventoryItemById(scope, shipItem.finished_item_id)) as InventoryItemDoc | null;
           }
           if (!finishedItem) {
@@ -1271,7 +1272,7 @@ export class BillsService {
   }
 
   static async getBillAssignments(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid bill id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid bill id.');
     const bill = await BillsRepository.findBillById(scope, id);
     if (!bill) throw new NotFoundError('Bill not found.');
     const assignments = await BillsRepository.findLinkedAssignments(scope, id);

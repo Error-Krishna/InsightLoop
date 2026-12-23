@@ -1,4 +1,5 @@
 import { getDb, getClient } from '../../db/mongo.js';
+import { getPgClient } from '../../db/postgres.js';
 import { getRedisClient } from '../../db/redis.js';
 
 export interface MongoHealthCheck {
@@ -11,6 +12,12 @@ export interface MongoHealthCheck {
 }
 
 export interface RedisHealthCheck {
+  configured: boolean;
+  status: 'up' | 'down' | 'disabled';
+  latency_ms?: number;
+}
+
+export interface PostgresHealthCheck {
   configured: boolean;
   status: 'up' | 'down' | 'disabled';
   latency_ms?: number;
@@ -55,6 +62,22 @@ export class HealthRepository {
       return { configured: true, status: 'up', latency_ms };
     } catch {
       // SILENT-FALLBACK-REASON: Redis probe returns down status without throwing to allow degraded operation
+      return { configured: true, status: 'down', latency_ms: -1 };
+    }
+  }
+
+  static async checkPostgres(): Promise<PostgresHealthCheck> {
+    const client = getPgClient();
+    if (!client) {
+      return { configured: false, status: 'disabled' };
+    }
+    try {
+      const start = performance.now();
+      await client`SELECT 1`;
+      const latency_ms = Number((performance.now() - start).toFixed(2));
+      return { configured: true, status: 'up', latency_ms };
+    } catch {
+      // SILENT-FALLBACK-REASON: PostgreSQL health probe returns down status cleanly without throwing
       return { configured: true, status: 'down', latency_ms: -1 };
     }
   }

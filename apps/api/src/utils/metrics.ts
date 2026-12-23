@@ -19,4 +19,5 @@ export const appMetrics = {
   queueJobsEnqueuedTotal: 0,
   queueJobsCompletedTotal: 0,
   queueJobsFailedTotal: 0,
+  pgShadowMismatchesTotal: 0,
 };

@@ -1,6 +1,8 @@
 import { ObjectId } from 'mongodb';
 import type { WhatsAppMessageIntent, WhatsAppProcessingStatus } from '@insightloop/shared';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgWhatsAppInboxRepository } from '../../db/pg/notebookAndWhatsapp.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 import type { BillDoc } from '../bills/bills.repository.js';
 import type { BusinessActionProposalDoc } from '../approvals/approvals.repository.js';
@@ -48,7 +50,7 @@ export interface ConversationFilterOptions {
   limit?: number;
 }
 
-export class WhatsAppInboxRepository {
+class MongoWhatsAppInboxRepository {
   static async upsertContact(
     scope: TenantScope,
     input: {
@@ -333,3 +335,9 @@ export class WhatsAppInboxRepository {
     return col.find(query).sort({ created_at: -1 }).limit(20).toArray();
   }
 }
+
+export const WhatsAppInboxRepository = createModuleRepoProxy(
+  'whatsapp',
+  MongoWhatsAppInboxRepository,
+  PgWhatsAppInboxRepository
+);

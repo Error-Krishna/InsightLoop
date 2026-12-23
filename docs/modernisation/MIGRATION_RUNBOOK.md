@@ -1,48 +1,88 @@
-# InsightLoop: Migration Runbook
+# InsightLoop: MongoDB to PostgreSQL 17 Migration Runbook
 
-**Status:** ACTIVE (Phase 1 Completed Locally; Phase 4 Postgres Cutover Prepared in Plan)  
-**Golden Safety Rule:** NEVER drop MongoDB collections/databases or GridFS buckets during migration. Keep MongoDB intact as the rollback source until PostgreSQL 17 passes staging + production acceptance.
+**Status:** TESTED (Local Verification Completed Against MongoDB 8.2.5 rs0 + PostgreSQL 17.12 + Redis 8.8.0; Production Execution Requires Explicit Human Approval)  
+**Target Branch:** `feat/modernisation-postgres`  
+**Zero Data-Loss Guarantee:** Source MongoDB remains untouched (`read-only` extraction) throughout Stages A–J and is retained as a warm rollback source until production sign-off.
 
 ---
 
-## 1. Phase 1 Safe Operational Migrations (Transitional MongoDB)
+## 1. Environment Variables & Cutover Controls
 
-### 1.1 Duplicate Email Audit & Case Normalization
-Before relying on exact lowercase indexed lookups in production:
-1. Dry-run audit (read-only):
-   ```bash
-   MONGODB_URI="<prod-uri>" MONGODB_DB_NAME="<prod-db>" node scripts/normalize_user_emails.mjs
-   ```
-2. Verify `conflictingDuplicatesCount === 0` in the JSON report. Resolve any human duplicate case-variant accounts before applying.
-3. Apply non-destructive normalization for remaining uppercase emails:
-   ```bash
-   MONGODB_URI="<prod-uri>" MONGODB_DB_NAME="<prod-db>" node scripts/normalize_user_emails.mjs --apply
-   ```
+Declared in `apps/api/src/config/env.ts`, `.env.example`, `render-blueprint.yaml`, and `docker-compose.yml`:
 
-### 1.2 Additive Database Index Rollout
-Execute additive-only index creation prior to deployment so cold boot skips long blocking index builds (`ensureIndexes` is also idempotent & deduplicated):
+| Variable | Allowed Values / Default | Purpose |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | `postgresql://<user>:<pass>@<host>:5432/<db>` (or unset during Mongo-only) | PostgreSQL 17 connection string (test safety guard requires `_test` suffix on localhost under `NODE_ENV=test` / `VITEST`) |
+| `PG_POOL_MAX` | Integer, default `20` | `postgres` connection pool size per API/worker process |
+| `DB_BACKEND` | `'mongo'` (default) \| `'dual_shadow'` \| `'postgres'` | Primary routing mode across all 14 module proxies in `apps/api/src/db/pg/router.ts` |
+| `PG_MODULES` | Comma-separated module keys or `*` / `all` (default `""`) | Stage F selective module-by-module routing while `DB_BACKEND=mongo` or `dual_shadow` (`contact`, `auth`, `profile`, `inventory`, `workers`, `bills`, `ledger`, `approvals`, `entityResolver`, `notebook`, `whatsapp`, `whatsappInbox`, `dashboard`, `ai`) |
+
+---
+
+## 2. Phased Cutover Execution Procedure (Stages A–J)
+
+### Stage A — Target Schema Provisioning & Least-Privilege RLS Setup
+
+1. Create a non-superuser application database role with `NOBYPASSRLS` (for example `insightloop_app`) and grant `USAGE`, `CREATE` as needed for setup, while keeping schema ownership separate from the application role so PostgreSQL `FORCE ROW LEVEL SECURITY` (`0001_enable_rls.sql`) applies strictly even if table owners run maintenance queries.
+2. Apply Drizzle migrations (`apps/api/drizzle/0000_initial_schema.sql`, `0001_enable_rls.sql`, `0002_add_cost_auto_calculated.sql`):
+   ```bash
+   DATABASE_URL="postgresql://<migration_role>@<host>:5432/<db>" \
+     pnpm --filter @insightloop/api drizzle:migrate
+   ```
+3. Verify tables (`31` relational tables), `CHECK` constraints (`total_debit = total_credit`, `quantity >= 0`, `NOT (debit > 0 AND credit > 0)`), and RLS policies on all `27` tenant/nullable-tenant tables.
+
+### Stage B — Dry-Run Inventory & Anomaly Scan
+
+Inspect source collections, orphaned foreign keys, malformed/unbalanced ledger entries, or missing emails without writing to PostgreSQL:
+
 ```bash
-MONGODB_URI="<prod-uri>" MONGODB_DB_NAME="<prod-db>" node scripts/apply_indexes_additive.mjs
+MONGODB_URI="mongodb://..." \
+  pnpm --filter @insightloop/api exec tsx ../../scripts/migration/migrate.ts --dry-run --batch-size=250
 ```
 
-### 1.3 Gradual Argon2id Password Rehash Rollout
-- `REHASH_PASSWORDS_ON_LOGIN=true` upgrades legacy `pbkdf2_sha256$...` password hashes to Argon2id transparently on each user's next successful login.
-- Existing PBKDF2 accounts remain 100% valid throughout the transition window without requiring password resets.
+Review `report.anomalies` explicitly (`ORPHAN_COMPANY_FK`, `ORPHAN_WORKER_FK`, `ORPHAN_ITEM_FK`, `ORPHAN_FK`, `UNBALANCED_JOURNAL_ENTRY`, `MISSING_EMAIL`). Historical invalid records are never silently dropped — resolve or document each entry before Stage C.
 
----
+### Stage C — Idempotent Checkpointed MongoDB -> PostgreSQL Backfill & Reconciliation
 
-## 2. Phase 3 Storage Migration (GridFS -> Cloudflare R2) *(NOT_STARTED — Pending Phase 3 Implementation)*
+Execute the cursor-batched backfill (persists `.checkpoint.json` per collection for resumable `--resume` execution and records every mapping in `migration_id_mappings` via `deterministicPgUuid`):
 
-1. Configure Cloudflare R2 bucket, scoped credentials, and verify upload/download in staging.
-2. Enable R2 dual-read fallback (read R2 first, fall back cleanly to GridFS for pre-migration keys).
-3. Run checksum-verified backfill copy from `app_media.files` -> R2 without deleting GridFS chunks.
+```bash
+MONGODB_URI="mongodb://..." DATABASE_URL="postgresql://..." \
+  pnpm --filter @insightloop/api exec tsx ../../scripts/migration/migrate.ts --batch-size=250 --checkpoint=scripts/migration/.checkpoint.json
+```
 
----
+Verify reconciliation independently in read-only mode (`reconcileMongoVsPostgres`):
 
-## 3. Phase 4 MongoDB -> PostgreSQL 17 Cutover Stages *(NOT_STARTED — Pending Phase 4 Implementation)*
+```bash
+MONGODB_URI="mongodb://..." DATABASE_URL="postgresql://..." \
+  pnpm --filter @insightloop/api exec tsx ../../scripts/migration/reconcile.ts
+```
 
-- **Stage A:** Apply Drizzle Kit PostgreSQL 17 schema + foreign keys + check constraints + RLS policies.
-- **Stage B:** Run initial batched idempotent ETL (`scripts/`) populating `id_mappings` and all tables in FK dependency order.
-- **Stage C:** Execute reconciliation verification (record counts per company, foreign keys, `SUM(grand_total)`, `SUM(payments)`, inventory quantities, `SUM(debit) == SUM(credit)`).
-- **Stage D/E:** Enable PostgreSQL repositories + shadow-read comparison checks.
-- **Stage F–J:** Module-by-module routing cutover (`Auth/Profile` -> `Inventory/Workers` -> `Bills/Ledger/Approvals` -> `WhatsApp/Notebook` -> `Dashboard`) followed by final consistency audit.
+**Gate Criteria to Proceed:**
+- `tableCounts` match cleanly across all `14` audited pairs (accounting only for explicitly reviewed anomalies).
+- `billsTotalMatch === true`, `billsPaidMatch === true`, `workerPayMatch === true` (exact `BigInt` minor-unit paisa comparison via `toPaisa`).
+- `pgJournalBalanced === true` (`SUM(debit) === SUM(credit)` across all migrated PostgreSQL journal entries).
+
+### Stage D–E — Shadow-Read Verification (`DB_BACKEND=dual_shadow`)
+
+Set `DB_BACKEND=dual_shadow` with `PG_MODULES=""` in staging:
+- Application reads continue serving authoritative MongoDB results while asynchronously comparing PostgreSQL read outputs via `executeWithShadowRead` (`apps/api/src/db/dualRead.ts`).
+- Monitor `insightloop_pg_shadow_mismatches_total` in `/metrics` and structured `Shadow read divergence` warnings in Pino logs. Confirm `0` unexplained divergences across active traffic.
+
+### Stage F–H — Module-by-Module Cutover During Controlled Maintenance Window
+
+> **Consistency Rule:** Do not run uncoordinated dual writes. Route cohesive module groups cleanly after freezing mutating traffic or running final delta sync:
+
+1. Start with low-risk standalone modules:
+   - `PG_MODULES="contact,auth,profile"` -> verify `/api/v1/auth/*`, `/api/v1/profile*`, `/api/v1/contact`.
+2. Advance to operational inventory & analytics:
+   - `PG_MODULES="contact,auth,profile,inventory,workers,bills"` -> verify stock deductions, bill invoicing (`company_sequences`), worker batches, and PDF exports.
+3. Advance to communications, AI & ledger (atomic dependent group):
+   - `PG_MODULES="contact,auth,profile,inventory,workers,bills,ledger,approvals,entityResolver,notebook,whatsapp,whatsappInbox,dashboard,ai"`.
+
+### Stage I–J — Full PostgreSQL Cutover & GridFS -> Cloudflare R2 Sync
+
+1. Run final delta sync & `scripts/migration/reconcile.ts` cleanly.
+2. Migrate historical GridFS binaries cleanly (`STORAGE_DRIVER=s3` + `scripts/migrate_gridfs_to_r2.mjs`) with SHA-256 verification while keeping GridFS read fallback enabled.
+3. Switch environment to `DB_BACKEND=postgres` (`PG_MODULES=""`) and verify `/api/v1/health/ready` (`checks.postgresql === "up"`, `ready === true`) and `/metrics` (`postgres_up 1`).
+4. Retain MongoDB read-only backup untouched for the full post-cutover stability window prior to any archival retirement.

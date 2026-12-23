@@ -2,6 +2,7 @@ import http from 'node:http';
 import { app } from './app.js';
 import { env } from './config/env.js';
 import { connectMongo, closeMongo } from './db/mongo.js';
+import { closePostgres, connectPostgres } from './db/postgres.js';
 import { closeRedis } from './db/redis.js';
 import { setupWebSocketGateway, closeWebSockets } from './ws/gateway.js';
 import { assertStartupInvariants } from './config/startupInvariants.js';
@@ -54,9 +55,10 @@ export async function gracefulShutdown(signal: string): Promise<void> {
     await closeMongo();
     logger.info('MongoDB connection closed');
 
-    // 5. Close Redis connection if active
+    // 5. Close PostgreSQL and Redis connections if active
+    await closePostgres();
     await closeRedis();
-    logger.info('Redis connection closed');
+    logger.info('PostgreSQL and Redis connections closed');
 
     clearTimeout(shutdownTimeout);
     logger.info('Graceful shutdown completed successfully');
@@ -89,6 +91,7 @@ process.on('SIGINT', () => {
 async function start() {
   const db = await connectMongo();
   await assertStartupInvariants(db);
+  await connectPostgres();
   await ensureRedisReady();
   if (env.RUN_EMBEDDED_WORKERS && isQueueSystemEnabled()) {
     startBullMqWorkers();
