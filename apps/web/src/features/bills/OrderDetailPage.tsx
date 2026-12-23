@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import { OrderStatusBadge, ProfitConfirmationModal } from "./BillManager";
 import type {
   Bill,
@@ -33,54 +35,96 @@ interface WorkerRef {
   is_active?: boolean;
 }
 
-export default function OrderDetailPage() {
+function normalizeBillDetail(raw: Bill | null | undefined): Bill | null {
+  if (!raw) return null;
+  return {
+    ...raw,
+    lines: (raw.lines || []).map((l) => ({
+      ...l,
+      product_name: l.product_name || l.name || "",
+    })),
+  };
+}
+
+function OrderDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [bill, setBill] = useState<Bill | null>(null);
-  const [assignments, setAssignments] = useState<WorkerAssignment[]>([]);
-  const [workers, setWorkers] = useState<WorkerRef[]>([]);
-  const [rawItems, setRawItems] = useState<InventoryItemRef[]>([]);
-  const [movements, setMovements] = useState<StockMovement[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [confirmingProfit, setConfirmingProfit] = useState(false);
+
+  const billQuery = useQuery({
+    queryKey: queryKeys.bills.detail(tenantKey, id || ""),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<Bill | null>(`/bills/${id}/`);
+      return normalizeBillDetail(res.data);
+    },
+  });
+
+  const assignmentsQuery = useQuery({
+    queryKey: queryKeys.bills.assignments(tenantKey, id || ""),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<WorkerAssignment[]>(`/bills/${id}/assignments/`);
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const workersQuery = useQuery({
+    queryKey: queryKeys.workers.list(tenantKey),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<WorkerRef[]>("/workers/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const rawItemsQuery = useQuery({
+    queryKey: queryKeys.inventory.items(tenantKey, "raw"),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<InventoryItemRef[]>("/inventory/raw/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const movementsQuery = useQuery({
+    queryKey: [tenantKey, "bills", "movements", id || ""] as const,
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<StockMovement[]>(`/inventory/movements?bill_id=${id}`);
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  useEffect(() => {
+    const err = billQuery.error as { response?: { data?: { detail?: string } } } | null;
+    if (err) {
+      toast.error(err?.response?.data?.detail ?? "Failed to load order");
+    }
+  }, [billQuery.error]);
 
   async function loadAll() {
     if (!id) return;
-    setLoading(true);
-    try {
-      const [billRes, assignmentsRes, workersRes, rawRes, movementsRes] = await Promise.all([
-        api.get<Bill>(`/bills/${id}/`),
-        api.get<WorkerAssignment[]>(`/bills/${id}/assignments/`),
-        api.get<WorkerRef[]>("/workers/"),
-        api.get<InventoryItemRef[]>("/inventory/raw/"),
-        api.get<StockMovement[]>(`/inventory/movements?bill_id=${id}`),
-      ]);
-      // API returns each line as `name`; the page reads `product_name`. Normalize once here.
-      setBill({
-        ...billRes.data,
-        lines: (billRes.data.lines || []).map((l) => ({
-          ...l,
-          product_name: l.product_name || l.name || "",
-        })),
-      });
-      setAssignments(assignmentsRes.data);
-      setWorkers(workersRes.data);
-      setRawItems(rawRes.data);
-      setMovements(movementsRes.data || []);
-    } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      toast.error(detail ?? "Failed to load order");
-    } finally {
-      setLoading(false);
-    }
+    await Promise.all([
+      billQuery.refetch(),
+      assignmentsQuery.refetch(),
+      movementsQuery.refetch(),
+    ]);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
   }
 
-  useEffect(() => {
-    void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: loadAll depends only on id
-  }, [id]);
+  const bill = billQuery.data ?? null;
+  const assignments = assignmentsQuery.data ?? [];
+  const workers = workersQuery.data ?? [];
+  const rawItems = rawItemsQuery.data ?? [];
+  const movements = movementsQuery.data ?? [];
+  const loading = billQuery.isLoading;
 
-  if (loading) {
+  if (loading && !bill) {
     return <div className="p-8 text-center text-sm font-medium text-slate-400">Loading order…</div>;
   }
   if (!bill) {
@@ -124,7 +168,14 @@ export default function OrderDetailPage() {
           bill={bill}
           onClose={() => setConfirmingProfit(false)}
           onConfirmed={(updated) => {
-            setBill(updated);
+            if (id) {
+              queryClient.setQueryData<Bill | null>(
+                queryKeys.bills.detail(tenantKey, id),
+                normalizeBillDetail(updated)
+              );
+            }
+            void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
             setConfirmingProfit(false);
           }}
         />
@@ -583,10 +634,10 @@ function AssignmentRow({
             <span
               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                 isCompleted
-                  ? "border border-emerald-150 bg-emerald-50 text-emerald-700"
+                  ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
                   : isCancelled
                   ? "border border-slate-200 bg-slate-100 text-slate-500"
-                  : "border border-indigo-150 bg-indigo-50 text-[#4F6BF5]"
+                  : "border border-indigo-200 bg-indigo-50 text-[#4F6BF5]"
               }`}
             >
               {isCompleted ? "Completed" : isCancelled ? "Cancelled" : "Open"}
@@ -1215,7 +1266,7 @@ function ShipmentSection({ bill, onChanged }: { bill: Bill; onChanged: () => voi
                 </span>
                 {s.notes && <p className="text-xs font-medium text-slate-500 mt-0.5">{s.notes}</p>}
               </div>
-              <span className="rounded-full border border-emerald-150 bg-emerald-50 px-3 py-0.5 text-xs font-semibold text-emerald-700">
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-0.5 text-xs font-semibold text-emerald-700">
                 Shipped
               </span>
             </div>
@@ -1417,7 +1468,7 @@ function ProfitSection({
 
         <div>
           {bill.profit_confirmed ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-150 bg-emerald-50 px-3.5 py-1 text-xs font-semibold text-emerald-700">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-xs font-semibold text-emerald-700">
               <CheckCircle2 className="h-3.5 w-3.5" />
               Profit Confirmed: ₹{Number(bill.profit_confirmed_amount || 0).toLocaleString("en-IN")}
             </span>
@@ -1572,10 +1623,10 @@ function MovementHistorySection({
   workers?: WorkerRef[];
 }) {
   const typeLabels: Record<string, { label: string; tone: string }> = {
-    raw_issue: { label: "Raw Issue", tone: "bg-indigo-50 text-[#4F6BF5] border-indigo-150" },
-    raw_return: { label: "Raw Return", tone: "bg-amber-50 text-amber-700 border-amber-150" },
-    production_in: { label: "Production In", tone: "bg-emerald-50 text-emerald-700 border-emerald-150" },
-    shipment_out: { label: "Shipment Out", tone: "bg-purple-50 text-purple-700 border-purple-150" },
+    raw_issue: { label: "Raw Issue", tone: "bg-indigo-50 text-[#4F6BF5] border-indigo-200" },
+    raw_return: { label: "Raw Return", tone: "bg-amber-50 text-amber-700 border-amber-200" },
+    production_in: { label: "Production In", tone: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    shipment_out: { label: "Shipment Out", tone: "bg-purple-50 text-purple-700 border-purple-200" },
   };
 
   return (
@@ -1646,3 +1697,6 @@ function MovementHistorySection({
     </Card>
   );
 }
+
+const WrappedOrderDetailPage = withQueryBoundary(OrderDetailPage);
+export default WrappedOrderDetailPage;

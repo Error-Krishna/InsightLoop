@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Package } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 
 interface InProductionItem {
   id?: string;
@@ -35,26 +37,26 @@ interface InProductionItem {
   } | null;
 }
 
-export default function SemiFinishedInventoryPage() {
+function SemiFinishedInventoryPage() {
   const navigate = useNavigate();
-  const [inProduction, setInProduction] = useState<InProductionItem[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  async function loadInProduction() {
-    setLoading(true);
-    try {
+  const tenantKey = getTenantCacheKey();
+  const {
+    data: inProduction = [],
+    isLoading: loading,
+    isError,
+  } = useQuery({
+    queryKey: queryKeys.inventory.semiFinishedLive(tenantKey),
+    queryFn: async () => {
       const { data } = await api.get<{ in_production: InProductionItem[] }>("/inventory/semi-finished/live/");
-      setInProduction(data.in_production || []);
-    } catch {
-      toast.error("Failed to load in-production items");
-    } finally {
-      setLoading(false);
-    }
-  }
+      return data.in_production || [];
+    },
+  });
 
   useEffect(() => {
-    void loadInProduction();
-  }, []);
+    if (isError) {
+      toast.error("Failed to load in-production items");
+    }
+  }, [isError]);
 
   return (
     <div className="space-y-6">
@@ -66,7 +68,7 @@ export default function SemiFinishedInventoryPage() {
           <h2 className="text-base font-bold tracking-tight text-slate-900">
             In Production (derived from open worker assignments, read only)
           </h2>
-          <span className="ml-1 rounded-full border border-indigo-150 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-[#4F6BF5]">
+          <span className="ml-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-[#4F6BF5]">
             {inProduction.length}
           </span>
         </div>
@@ -121,7 +123,7 @@ export default function SemiFinishedInventoryPage() {
                           <button
                             type="button"
                             onClick={() => navigate(`/bills/order/${billId}`)}
-                            className="inline-flex items-center rounded-full border border-indigo-150 bg-indigo-50/80 px-3 py-1 text-xs font-semibold text-[#4F6BF5] transition hover:bg-indigo-100/80"
+                            className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50/80 px-3 py-1 text-xs font-semibold text-[#4F6BF5] transition hover:bg-indigo-100/80"
                           >
                             Order {invoiceNumber}
                           </button>
@@ -163,3 +165,6 @@ export default function SemiFinishedInventoryPage() {
     </div>
   );
 }
+
+const WrappedSemiFinishedInventoryPage = withQueryBoundary(SemiFinishedInventoryPage);
+export default WrappedSemiFinishedInventoryPage;

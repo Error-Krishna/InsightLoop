@@ -23,7 +23,13 @@
 
 ---
 
-## 2. Pending Measurements (Phases 2–6)
-- **Phase 2 (`NOT_STARTED`)**: Frontend navigation latency, dashboard initial request count (6 REST -> 1 `/overview`), WebSocket targeted invalidation latency.
-- **Phase 3 (`NOT_STARTED`)**: Redis hit/miss ratio, cached dashboard latency, BullMQ webhook/AI throughput & job duration.
+## 2. Phase 2 Frontend Performance Results (`apps/web`)
+- **Dashboard Initial Request Consolidation:** Reduced initial `/dashboard` REST fan-out from **6 concurrent requests** (`/summary/`, `/rev-exp/`, `/profit-trends/`, `/workers/`, `/top-workers/`, `/overview/`) down to **1 consolidated `/dashboard/overview/` query** with direct WebSocket cache hydration (`setQueryData`), verified by `test/pages/dashboard.test.tsx`.
+- **WebSocket Deduplication:** Consolidated ad-hoc per-page WebSocket clients into reference-counted `useTenantWsEvent` (`apps/web/src/lib/wsHub.ts`) with `150ms` coalesced invalidation and filtering of `whatsapp.connected` handshake ACK frames (eliminating duplicate mount fetches and cross-tab reconnect storms).
+- **Navigation Shell Persistence:** Eliminated full-shell `<Suspense>` unmount flashes by rendering `<DashboardLayout>` eagerly and scoping `<Suspense>` around `<Outlet />`.
+- **Memory & Keystroke Latency:** Replaced per-keystroke `structuredClone` calls on `ApprovalsCenterPage` with shallow immutable updaters, added `useDebouncedValue` on server search queries, `useDeferredValue` on client table filters, and `TablePagination` (25 rows/page on large bills/workers lists, 24 cards/page on inventory).
+- **Bundle & Verification:** `vite build` succeeded in `2.37s` (`useQuery` shared chunk `9.53 kB` / `3.41 kB` gzip; Inter font weights bundled cleanly via `@fontsource/inter`). `29/29` test suites (`136/136` tests) passed.
+
+## 3. Pending Measurements (Phases 3–6)
+- **Phase 3 (`IN_PROGRESS`)**: Redis hit/miss ratio, cached dashboard latency, BullMQ webhook/AI throughput & job duration.
 - **Phase 4–6 (`NOT_STARTED`)**: PostgreSQL 17 `p50`/`p95`/`p99` query latency, SQL query counts per endpoint, CPU/RSS memory profile, and full load comparison.

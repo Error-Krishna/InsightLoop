@@ -94,8 +94,10 @@ export class WebSocketClient {
     this.retryCount = 0;
     this.clearReconnectTimeout();
     if (this.ws) {
+      this.detachHandlers(this.ws);
       this.explicitlyClosed = true;
       this.ws.close();
+      this.ws = null;
     }
     this.connect();
   }
@@ -104,9 +106,17 @@ export class WebSocketClient {
     this.explicitlyClosed = true;
     this.clearReconnectTimeout();
     if (this.ws) {
+      this.detachHandlers(this.ws);
       this.ws.close(code, reason);
       this.ws = null;
     }
+  }
+
+  private detachHandlers(socket: WebSocket): void {
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
   }
 
   public get readyState(): number {

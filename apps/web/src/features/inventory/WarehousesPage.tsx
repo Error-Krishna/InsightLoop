@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Warehouse as WarehouseIcon } from "lucide-react";
 import Card from "../../components/Card";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 
 interface WarehouseItem {
   id: string;
@@ -22,28 +24,44 @@ interface WarehouseSummaryItem {
   };
 }
 
-export default function WarehousesPage() {
-  const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
-  const [summary, setSummary] = useState<WarehouseSummaryItem[]>([]);
+function WarehousesPage() {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [form, setForm] = useState({ name: "", location: "" });
   const [editingId, setEditingId] = useState<string | null>(null);
   const emptyForm = { name: "", location: "" };
 
+  const warehousesQuery = useQuery({
+    queryKey: queryKeys.inventory.warehouses(tenantKey),
+    queryFn: async () => {
+      const res = await api.get<WarehouseItem[]>("/inventory/warehouses/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const summaryQuery = useQuery({
+    queryKey: queryKeys.inventory.warehouseSummary(tenantKey),
+    queryFn: async () => {
+      const res = await api.get<WarehouseSummaryItem[]>("/inventory/meta/warehouse-summary/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const warehouses = warehousesQuery.data ?? [];
+  const summary = summaryQuery.data ?? [];
+
   async function load() {
-    const [warehousesResponse, summaryResponse] = await Promise.all([
-      api.get<WarehouseItem[]>("/inventory/warehouses/"),
-      api.get<WarehouseSummaryItem[]>("/inventory/meta/warehouse-summary/"),
-    ]);
-    setWarehouses(warehousesResponse.data);
-    setSummary(summaryResponse.data);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(tenantKey) });
   }
 
   const totalItems = summary.reduce((sum, item) => sum + Number(item.items_count || 0), 0);
   const totalStockValue = summary.reduce((sum, item) => sum + Number(item.stock_value || 0), 0);
 
   useEffect(() => {
-    load().catch(() => toast.error("Failed to load warehouse data"));
-  }, []);
+    if (warehousesQuery.isError || summaryQuery.isError) {
+      toast.error("Failed to load warehouse data");
+    }
+  }, [warehousesQuery.isError, summaryQuery.isError]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -134,7 +152,7 @@ export default function WarehousesPage() {
                       toast.error("Unable to delete warehouse");
                     }
                   }}
-                  className="rounded-xl border border-rose-150 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 shadow-2xs transition hover:bg-rose-50"
+                  className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 shadow-2xs transition hover:bg-rose-50"
                 >
                   Delete
                 </button>
@@ -198,3 +216,6 @@ function TypeBreakdown({ label, data }: { label: string; data?: { items_count: n
     </div>
   );
 }
+
+const WrappedWarehousesPage = withQueryBoundary(WarehousesPage);
+export default WrappedWarehousesPage;

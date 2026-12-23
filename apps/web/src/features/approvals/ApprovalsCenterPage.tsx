@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,8 +13,8 @@ import {
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
-import { getAccessToken, getCurrentUser } from "../../lib/auth";
-import { WebSocketClient } from "../../lib/ws";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
+import { useTenantWsEvent } from "../../lib/wsHub";
 
 export interface ProposalOp {
   action_id: string;
@@ -99,57 +100,117 @@ const FILTER_TABS = [
   { key: "REJECTED", label: "Rejected" },
 ];
 
-export default function ApprovalsCenterPage() {
-  const [data, setData] = useState<ProposalsListResponse>({ counts: {}, items: [] });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function ApprovalsCenterPage() {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [statusFilter, setStatusFilter] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [editingProposal, setEditingProposal] = useState<BusinessActionProposal | null>(null);
-  const [billOptions, setBillOptions] = useState<BillOption[]>([]);
-  const [workerOptions, setWorkerOptions] = useState<WorkerOption[]>([]);
   const [auditLogs, setAuditLogs] = useState<{ proposalId: string; logs: AuditLogEntry[] } | null>(null);
   const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
+  const wsFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  async function loadProposals() {
-    setLoading(true);
-    setError(null);
-    try {
+  const proposalsQuery = useQuery({
+    queryKey: queryKeys.approvals.list(tenantKey, statusFilter),
+    queryFn: async () => {
       const q = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
       const res = await api.get<ProposalsListResponse>(`/business-actions/${q}`);
-      setData({
+      return {
         counts: res.data?.counts ?? {},
         items: Array.isArray(res.data?.items) ? res.data.items : [],
-      });
-    } catch {
-      const msg = "Failed to load approval proposals";
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setLoading(false);
+      };
+    },
+  });
+
+  const billsOptionsQuery = useQuery({
+    queryKey: queryKeys.bills.list(tenantKey, "all"),
+    enabled: Boolean(editingProposal),
+    retry: false,
+    queryFn: async () => {
+      const res = await api.get<BillOption[]>("/bills/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const workersOptionsQuery = useQuery({
+    queryKey: queryKeys.workers.list(tenantKey),
+    enabled: Boolean(editingProposal),
+    retry: false,
+    queryFn: async () => {
+      const res = await api.get<WorkerOption[]>("/workers/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const data: ProposalsListResponse = proposalsQuery.data ?? { counts: {}, items: [] };
+  const loading = proposalsQuery.isLoading;
+  const error = proposalsQuery.isError ? "Failed to load approval proposals" : null;
+  const billOptions = billsOptionsQuery.data ?? [];
+  const workerOptions = workersOptionsQuery.data ?? [];
+
+  useEffect(() => {
+    if (proposalsQuery.isError) {
+      toast.error("Failed to load approval proposals");
     }
+  }, [proposalsQuery.isError]);
+
+  async function loadProposals() {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.approvals.all(tenantKey) });
   }
 
-  useEffect(() => {
-    void loadProposals();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: reload on status tab switch
-  }, [statusFilter]);
+  useTenantWsEvent("whatsapp", (payload) => {
+    const type = payload.type || "";
+    if (type && type !== "whatsapp.proposal_updated" && type !== "whatsapp.message_received") {
+      return;
+    }
+    if (wsFlushTimerRef.current) clearTimeout(wsFlushTimerRef.current);
+    wsFlushTimerRef.current = setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.approvals.all(tenantKey) });
+    }, 150);
+  });
 
   useEffect(() => {
-    const user = getCurrentUser();
-    const token = getAccessToken();
-    if (!user?.company_id || !token) return;
-    const ws = new WebSocketClient(`/ws/whatsapp/${user.company_id}/?token=${encodeURIComponent(token)}`, {
-      maxRetries: 5,
-    });
-    ws.on("message", () => {
-      void loadProposals();
-    });
-    ws.connect();
-    return () => ws.close();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: single WS subscription
+    return () => {
+      if (wsFlushTimerRef.current) clearTimeout(wsFlushTimerRef.current);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!editingProposal && !auditLogs) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setEditingProposal(null);
+        setAuditLogs(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [editingProposal, auditLogs]);
+
+  function updateEditingOperation(idx: number, patch: Partial<ProposalOp>) {
+    setEditingProposal((prev) => {
+      if (!prev) return prev;
+      const operations = prev.operations.map((item, i) => (i === idx ? { ...item, ...patch } : item));
+      return { ...prev, operations };
+    });
+  }
+
+  function updateEditingProduct(
+    idx: number,
+    pIdx: number,
+    patch: Partial<NonNullable<ProposalOp["products"]>[number]>
+  ) {
+    setEditingProposal((prev) => {
+      if (!prev) return prev;
+      const operations = prev.operations.map((item, i) => {
+        if (i !== idx || !item.products) return item;
+        const products = item.products.map((prod, j) => (j === pIdx ? { ...prod, ...patch } : prod));
+        return { ...item, products };
+      });
+      return { ...prev, operations };
+    });
+  }
 
   async function handleApprove(p: BusinessActionProposal) {
     if (busyId) return;
@@ -158,6 +219,10 @@ export default function ApprovalsCenterPage() {
       await api.post(`/business-actions/${p.id}/approve/`, { version: p.version });
       toast.success("Proposal approved and executed");
       await loadProposals();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workers.all(tenantKey) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(tenantKey) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
     } catch (err: unknown) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       toast.error(detail ?? "Approval execution failed");
@@ -185,18 +250,14 @@ export default function ApprovalsCenterPage() {
     }
   }
 
-  async function openEditModal(p: BusinessActionProposal) {
-    setEditingProposal(structuredClone(p));
-    try {
-      const [billsRes, workersRes] = await Promise.all([
-        api.get<BillOption[]>("/bills/"),
-        api.get<WorkerOption[]>("/workers/"),
-      ]);
-      if (Array.isArray(billsRes.data)) setBillOptions(billsRes.data);
-      if (Array.isArray(workersRes.data)) setWorkerOptions(workersRes.data);
-    } catch {
-      // SILENT-FALLBACK-REASON: Dropdown lookup is optional; users can still enter IDs or switch to advance classification
-    }
+  function openEditModal(p: BusinessActionProposal) {
+    setEditingProposal({
+      ...p,
+      operations: p.operations.map((op) => ({
+        ...op,
+        products: op.products ? op.products.map((prod) => ({ ...prod })) : undefined,
+      })),
+    });
   }
 
   async function handleSaveEdit(e: React.FormEvent) {
@@ -342,7 +403,7 @@ export default function ApprovalsCenterPage() {
                     p.status === "EXECUTION_FAILED") && (
                     <button
                       type="button"
-                      onClick={() => void openEditModal(p)}
+                      onClick={() => openEditModal(p)}
                       className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
@@ -512,11 +573,7 @@ export default function ApprovalsCenterPage() {
                         type="number"
                         step="0.01"
                         value={op.amount}
-                        onChange={(e) => {
-                          const next = structuredClone(editingProposal);
-                          next.operations[idx].amount = Number(e.target.value);
-                          setEditingProposal(next);
-                        }}
+                        onChange={(e) => updateEditingOperation(idx, { amount: Number(e.target.value) })}
                         className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
                       />
                     </div>
@@ -528,11 +585,7 @@ export default function ApprovalsCenterPage() {
                       <select
                         id={`op-class-${op.action_id}`}
                         value={op.classification}
-                        onChange={(e) => {
-                          const next = structuredClone(editingProposal);
-                          next.operations[idx].classification = e.target.value;
-                          setEditingProposal(next);
-                        }}
+                        onChange={(e) => updateEditingOperation(idx, { classification: e.target.value })}
                         className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                       >
                         {op.action_code === "RECORD_CUSTOMER_RECEIPT" ? (
@@ -578,11 +631,7 @@ export default function ApprovalsCenterPage() {
                           id={`op-buyer-name-${op.action_id}`}
                           type="text"
                           value={op.buyer_name ?? ""}
-                          onChange={(e) => {
-                            const next = structuredClone(editingProposal);
-                            next.operations[idx].buyer_name = e.target.value;
-                            setEditingProposal(next);
-                          }}
+                          onChange={(e) => updateEditingOperation(idx, { buyer_name: e.target.value })}
                           className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
                         />
                       </div>
@@ -592,11 +641,7 @@ export default function ApprovalsCenterPage() {
                           id={`op-buyer-phone-${op.action_id}`}
                           type="text"
                           value={op.buyer_phone ?? ""}
-                          onChange={(e) => {
-                            const next = structuredClone(editingProposal);
-                            next.operations[idx].buyer_phone = e.target.value;
-                            setEditingProposal(next);
-                          }}
+                          onChange={(e) => updateEditingOperation(idx, { buyer_phone: e.target.value })}
                           className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
                         />
                       </div>
@@ -612,11 +657,7 @@ export default function ApprovalsCenterPage() {
                         <select
                           id={`op-bill-${op.action_id}`}
                           value={op.bill_id ?? ""}
-                          onChange={(e) => {
-                            const next = structuredClone(editingProposal);
-                            next.operations[idx].bill_id = e.target.value || null;
-                            setEditingProposal(next);
-                          }}
+                          onChange={(e) => updateEditingOperation(idx, { bill_id: e.target.value || null })}
                           className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                         >
                           <option value="">Select bill or switch to CUSTOMER_ADVANCE...</option>
@@ -632,11 +673,7 @@ export default function ApprovalsCenterPage() {
                           type="text"
                           value={op.bill_id ?? ""}
                           placeholder="Paste Bill ID (or switch classification to CUSTOMER_ADVANCE)"
-                          onChange={(e) => {
-                            const next = structuredClone(editingProposal);
-                            next.operations[idx].bill_id = e.target.value || null;
-                            setEditingProposal(next);
-                          }}
+                          onChange={(e) => updateEditingOperation(idx, { bill_id: e.target.value || null })}
                           className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
                         />
                       )}
@@ -651,11 +688,7 @@ export default function ApprovalsCenterPage() {
                         <select
                           id={`op-worker-${op.action_id}`}
                           value={op.worker_id ?? ""}
-                          onChange={(e) => {
-                            const next = structuredClone(editingProposal);
-                            next.operations[idx].worker_id = e.target.value || null;
-                            setEditingProposal(next);
-                          }}
+                          onChange={(e) => updateEditingOperation(idx, { worker_id: e.target.value || null })}
                           className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                         >
                           <option value="">Select worker...</option>
@@ -671,11 +704,7 @@ export default function ApprovalsCenterPage() {
                           type="text"
                           value={op.worker_id ?? ""}
                           placeholder="Paste Worker ID"
-                          onChange={(e) => {
-                            const next = structuredClone(editingProposal);
-                            next.operations[idx].worker_id = e.target.value || null;
-                            setEditingProposal(next);
-                          }}
+                          onChange={(e) => updateEditingOperation(idx, { worker_id: e.target.value || null })}
                           className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
                         />
                       )}
@@ -687,11 +716,7 @@ export default function ApprovalsCenterPage() {
                       id={`op-account-${op.action_id}`}
                       type="text"
                       value={op.account_name ?? ""}
-                      onChange={(e) => {
-                        const next = structuredClone(editingProposal);
-                        next.operations[idx].account_name = e.target.value;
-                        setEditingProposal(next);
-                      }}
+                      onChange={(e) => updateEditingOperation(idx, { account_name: e.target.value })}
                       className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
                     />
                   </div>
@@ -701,11 +726,7 @@ export default function ApprovalsCenterPage() {
                       id={`op-notes-${op.action_id}`}
                       type="text"
                       value={op.notes ?? ""}
-                      onChange={(e) => {
-                        const next = structuredClone(editingProposal);
-                        next.operations[idx].notes = e.target.value;
-                        setEditingProposal(next);
-                      }}
+                      onChange={(e) => updateEditingOperation(idx, { notes: e.target.value })}
                       className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
                     />
                   </div>
@@ -718,11 +739,7 @@ export default function ApprovalsCenterPage() {
                             type="number"
                             step="0.01"
                             value={prod.rate}
-                            onChange={(e) => {
-                              const next = structuredClone(editingProposal);
-                              next.operations[idx].products![pIdx].rate = Number(e.target.value);
-                              setEditingProposal(next);
-                            }}
+                            onChange={(e) => updateEditingProduct(idx, pIdx, { rate: Number(e.target.value) })}
                             className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1"
                           />
                         </div>
@@ -732,11 +749,7 @@ export default function ApprovalsCenterPage() {
                             id={`op-qty-${op.action_id}-${pIdx}`}
                             type="number"
                             value={prod.quantity}
-                            onChange={(e) => {
-                              const next = structuredClone(editingProposal);
-                              next.operations[idx].products![pIdx].quantity = Number(e.target.value);
-                              setEditingProposal(next);
-                            }}
+                            onChange={(e) => updateEditingProduct(idx, pIdx, { quantity: Number(e.target.value) })}
                             className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1"
                           />
                         </div>
@@ -798,3 +811,6 @@ export default function ApprovalsCenterPage() {
     </div>
   );
 }
+
+const WrappedApprovalsCenterPage = withQueryBoundary(ApprovalsCenterPage);
+export default WrappedApprovalsCenterPage;

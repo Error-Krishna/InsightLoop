@@ -18,9 +18,10 @@ import {
   Users,
   Warehouse,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { clearSession, getCurrentUser } from "../../lib/auth";
+import { PageSkeleton } from "../../components/Skeleton";
 
 interface NavItem {
   label: string;
@@ -275,7 +276,9 @@ export default function DashboardLayout() {
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-6 md:pb-6">
-          <Outlet />
+          <Suspense fallback={<PageSkeleton label="Loading page" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 

@@ -1,7 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Card from "../../components/Card";
+import TablePagination from "../../components/TablePagination";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import type { Bill, InventoryItemRef } from "../bills/types";
 
 const tabs = ["Workers List", "Material Distribution", "Pay Records"] as const;
@@ -80,24 +83,94 @@ const emptyPaymentForm = {
   date: "",
 };
 
-export default function WorkersPage() {
+function WorkersPage() {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [activeTab, setActiveTab] = useState<TabType>(tabs[0]);
-  const [workers, setWorkers] = useState<WorkerItem[]>([]);
   const [selectedWorkerId, setSelectedWorkerId] = useState("");
-  const [materials, setMaterials] = useState<MaterialAssignmentItem[]>([]);
-  const [payments, setPayments] = useState<PayRecordItem[]>([]);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
   const [editingWorkerId, setEditingWorkerId] = useState<string | null>(null);
   const [workerForm, setWorkerForm] = useState(emptyWorkerForm);
   const [paymentForm, setPaymentForm] = useState(emptyPaymentForm);
 
+  const workersQuery = useQuery({
+    queryKey: queryKeys.workers.list(tenantKey),
+    queryFn: async () => {
+      const { data } = await api.get<WorkerItem[]>("/workers/");
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const workers = useMemo(() => workersQuery.data ?? [], [workersQuery.data]);
+
+  useEffect(() => {
+    if (workersQuery.isError) {
+      toast.error("Failed to load workers");
+    }
+  }, [workersQuery.isError]);
+
+  useEffect(() => {
+    if (workers.length === 0) {
+      if (selectedWorkerId) setSelectedWorkerId("");
+      return;
+    }
+    if (!selectedWorkerId || !workers.some((worker) => worker.id === selectedWorkerId)) {
+      setSelectedWorkerId(workers[0].id);
+    }
+  }, [workers, selectedWorkerId]);
+
+  const materialsQuery = useQuery({
+    queryKey: queryKeys.workers.materials(tenantKey, selectedWorkerId),
+    enabled: Boolean(selectedWorkerId),
+    queryFn: async () => {
+      const { data } = await api.get<MaterialAssignmentItem[]>(
+        `/workers/${selectedWorkerId}/materials/`
+      );
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const paymentsQuery = useQuery({
+    queryKey: queryKeys.workers.payments(tenantKey, selectedWorkerId),
+    enabled: Boolean(selectedWorkerId),
+    queryFn: async () => {
+      const { data } = await api.get<PayRecordItem[]>(`/workers/${selectedWorkerId}/payments/`);
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  useEffect(() => {
+    if (materialsQuery.isError || paymentsQuery.isError) {
+      toast.error("Failed to load worker details");
+    }
+  }, [materialsQuery.isError, paymentsQuery.isError]);
+
+  const materials = useMemo(
+    () => (selectedWorkerId ? (materialsQuery.data ?? []) : []),
+    [selectedWorkerId, materialsQuery.data]
+  );
+  const payments = useMemo(
+    () => (selectedWorkerId ? (paymentsQuery.data ?? []) : []),
+    [selectedWorkerId, paymentsQuery.data]
+  );
+
   const filteredWorkers = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     if (!query) return workers;
     return workers.filter((worker) =>
       [worker.name, worker.phone, worker.address].some((value) => String(value || "").toLowerCase().includes(query)),
     );
-  }, [workers, search]);
+  }, [workers, deferredSearch]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredWorkers.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedWorkers = useMemo(
+    () => filteredWorkers.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredWorkers, safePage]
+  );
 
   const selectedWorker = useMemo(() => workers.find((worker) => worker.id === selectedWorkerId), [workers, selectedWorkerId]);
   const totalPending = useMemo(() => workers.reduce((sum, worker) => sum + Number(worker.pending_amount || 0), 0), [workers]);
@@ -106,28 +179,16 @@ export default function WorkersPage() {
   const totalWasted = useMemo(() => workers.reduce((sum, worker) => sum + Number(worker.total_wasted || 0), 0), [workers]);
 
   async function loadWorkers() {
-    const { data } = await api.get<WorkerItem[]>("/workers/");
-    setWorkers(data);
-    if (!selectedWorkerId && data[0]) {
-      setSelectedWorkerId(data[0].id);
-    }
-    if (selectedWorkerId && !data.some((worker) => worker.id === selectedWorkerId)) {
-      setSelectedWorkerId(data[0]?.id || "");
-    }
+    await queryClient.invalidateQueries({ queryKey: queryKeys.workers.list(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
   }
 
   async function loadWorkerDetails(workerId: string) {
-    if (!workerId) {
-      setMaterials([]);
-      setPayments([]);
-      return;
-    }
-    const [materialsResponse, paymentsResponse] = await Promise.all([
-      api.get<MaterialAssignmentItem[]>(`/workers/${workerId}/materials/`),
-      api.get<PayRecordItem[]>(`/workers/${workerId}/payments/`),
+    if (!workerId) return;
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.workers.materials(tenantKey, workerId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.workers.payments(tenantKey, workerId) }),
     ]);
-    setMaterials(materialsResponse.data);
-    setPayments(paymentsResponse.data);
   }
 
   function startEditing(worker: WorkerItem) {
@@ -146,15 +207,6 @@ export default function WorkersPage() {
     setEditingWorkerId(null);
     setWorkerForm(emptyWorkerForm);
   }
-
-  useEffect(() => {
-    void loadWorkers().catch(() => toast.error("Failed to load workers"));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: initial worker list load on component mount
-  }, []);
-
-  useEffect(() => {
-    void loadWorkerDetails(selectedWorkerId).catch(() => toast.error("Failed to load worker details"));
-  }, [selectedWorkerId]);
 
   return (
     <div className="space-y-6">
@@ -265,14 +317,14 @@ export default function WorkersPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100/70">
-                  {filteredWorkers.map((worker) => (
+                  {pagedWorkers.map((worker) => (
                     <tr key={worker.id} className="transition-colors hover:bg-slate-50/70">
                       <td className="px-6 py-4">
                         <p className="font-bold text-slate-900">{worker.name}</p>
                         <p className="text-xs font-medium text-slate-400">{worker.phone || "No phone"}</p>
                       </td>
                       <td className="px-6 py-4">
-                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${worker.is_active ? "border border-emerald-150 bg-emerald-50 text-emerald-700" : "border border-slate-200 bg-slate-100 text-slate-600"}`}>
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${worker.is_active ? "border border-emerald-200 bg-emerald-50 text-emerald-700" : "border border-slate-200 bg-slate-100 text-slate-600"}`}>
                           {worker.is_active ? "Active" : "Inactive"}
                         </span>
                       </td>
@@ -305,8 +357,6 @@ export default function WorkersPage() {
                                 toast.success("Worker deleted");
                                 if (selectedWorkerId === worker.id) {
                                   setSelectedWorkerId("");
-                                  setMaterials([]);
-                                  setPayments([]);
                                 }
                                 if (editingWorkerId === worker.id) {
                                   resetWorkerForm();
@@ -317,7 +367,7 @@ export default function WorkersPage() {
                                 toast.error(detail ?? "Failed to delete worker");
                               }
                             }}
-                            className="rounded-xl border border-rose-150 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 shadow-2xs transition hover:bg-rose-50"
+                            className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 shadow-2xs transition hover:bg-rose-50"
                           >
                             Delete
                           </button>
@@ -334,6 +384,12 @@ export default function WorkersPage() {
                   )}
                 </tbody>
               </table>
+              <TablePagination
+                totalItems={filteredWorkers.length}
+                page={safePage}
+                pageSize={pageSize}
+                onPageChange={setPage}
+              />
             </div>
           </Card>
         </div>
@@ -570,8 +626,7 @@ function MaterialDistributionPanel({
   loadWorkerDetails,
   loadWorkers,
 }: MaterialDistributionPanelProps) {
-  const [bills, setBills] = useState<Bill[]>([]);
-  const [rawItems, setRawItems] = useState<InventoryItemRef[]>([]);
+  const tenantKey = getTenantCacheKey();
   const [selectedBillId, setSelectedBillId] = useState("");
   const [selectedProduct, setSelectedProduct] = useState("");
   const [selectedRawItemId, setSelectedRawItemId] = useState("");
@@ -584,6 +639,25 @@ function MaterialDistributionPanel({
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const billsQuery = useQuery({
+    queryKey: queryKeys.bills.list(tenantKey, "all"),
+    queryFn: async () => {
+      const { data } = await api.get<Bill[]>("/bills/");
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const rawItemsQuery = useQuery({
+    queryKey: queryKeys.inventory.items(tenantKey, "raw"),
+    queryFn: async () => {
+      const { data } = await api.get<InventoryItemRef[]>("/inventory/raw/");
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const bills = billsQuery.data ?? [];
+  const rawItems = rawItemsQuery.data ?? [];
+
   const selectedRawItem = rawItems.find((r) => r.id === selectedRawItemId);
 
   function handleRawItemChange(nextId: string) {
@@ -591,22 +665,6 @@ function MaterialDistributionPanel({
     const nextRaw = rawItems.find((r) => r.id === nextId);
     setPricePerUnit(nextRaw && Number(nextRaw.cost_price || 0) > 0 ? String(nextRaw.cost_price) : "");
   }
-
-  useEffect(() => {
-    async function loadDependencies() {
-      try {
-        const [billsRes, rawRes] = await Promise.all([
-          api.get<Bill[]>("/bills/"),
-          api.get<InventoryItemRef[]>("/inventory/raw/"),
-        ]);
-        setBills(billsRes.data);
-        setRawItems(rawRes.data);
-      } catch {
-        // non-blocking
-      }
-    }
-    void loadDependencies();
-  }, []);
 
   const selectedBill = bills.find((b) => b.id === selectedBillId);
   const billProducts = selectedBill?.products || [];
@@ -840,10 +898,10 @@ function AssignmentCard({ item, onChanged }: { item: MaterialAssignmentItem; onC
             <span
               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                 isCompleted
-                  ? "border border-emerald-150 bg-emerald-50 text-emerald-700"
+                  ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
                   : isCancelled
                   ? "border border-slate-200 bg-slate-100 text-slate-500"
-                  : "border border-indigo-150 bg-indigo-50 text-[#4F6BF5]"
+                  : "border border-indigo-200 bg-indigo-50 text-[#4F6BF5]"
               }`}
             >
               {isCompleted ? "Completed" : isCancelled ? "Cancelled" : "Open"}
@@ -1198,9 +1256,9 @@ function PayRecordRow({ payment, onChanged }: { payment: PayRecordItem; onChange
         <span
           className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
             isFullyPaid
-              ? "border border-emerald-150 bg-emerald-50 text-emerald-700"
+              ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
               : paidSoFar > 0
-              ? "border border-amber-150 bg-amber-50 text-amber-700"
+              ? "border border-amber-200 bg-amber-50 text-amber-700"
               : "border border-slate-200 bg-slate-100 text-slate-600"
           }`}
         >
@@ -1237,3 +1295,6 @@ function PayRecordRow({ payment, onChanged }: { payment: PayRecordItem; onChange
     </tr>
   );
 }
+
+const WrappedWorkersPage = withQueryBoundary(WorkersPage);
+export default WrappedWorkersPage;

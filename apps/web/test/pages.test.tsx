@@ -49,6 +49,40 @@ describe("D2: Key Feature Pages RTL & MSW Integration Suite", () => {
         throw err;
       }
 
+      if (url.includes("/dashboard/overview")) {
+        return {
+          data: {
+            summary: {
+              total_revenue: emptyState ? 0 : 500000,
+              total_profit: emptyState ? 0 : 120000,
+              active_workers: emptyState ? 0 : 15,
+              revenue_change: 12.5,
+              profit_change: 8.2,
+              workers_change: 2.0,
+            },
+            revExp: {
+              labels: emptyState ? [] : ["Jan", "Feb", "Mar"],
+              revenue: emptyState ? [] : [10000, 20000, 30000],
+              expenses: emptyState ? [] : [5000, 8000, 12000],
+            },
+            profitTrends: {
+              labels: emptyState ? [] : ["Jan", "Feb", "Mar"],
+              profit: emptyState ? [] : [5000, 12000, 18000],
+            },
+            workers: emptyState
+              ? []
+              : [
+                  { name: "Sunita Devi", month: "March", amount: 12500, status: "Paid" },
+                  { name: "Ramesh Kumar", month: "March", amount: 8000, status: "Pending" },
+                ],
+            topWorkers: emptyState
+              ? []
+              : [{ name: "Sunita Devi", total_payout: 45000, units_produced: 150 }],
+            billsCount: emptyState ? 0 : 4,
+            billsChange: emptyState ? null : 10,
+          },
+        };
+      }
       if (url.includes("/dashboard/summary")) {
         return {
           data: {

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
 import { getCurrentUser } from "../../lib/auth";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 
 const workspaceFields = [
   ["realtime_dashboard_refresh", "Realtime dashboard refresh"],
@@ -21,23 +23,38 @@ const notificationFields = [
   ["updates", "Product updates"],
 ] as const;
 
-export default function SettingsPage() {
+function SettingsPage() {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const user = getCurrentUser();
   const [settings, setSettings] = useState<Record<string, boolean>>({});
   const [notifications, setNotifications] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.profile.settings(tenantKey),
+    queryFn: async () => {
+      const { data } = await api.get<{
+        workspace_settings?: Record<string, boolean>;
+        notifications?: Record<string, boolean>;
+      }>("/profile/settings/");
+      return data;
+    },
+  });
+
+  const loading = settingsQuery.isLoading;
+
   useEffect(() => {
-    api
-      .get("/profile/settings/")
-      .then(({ data }) => {
-        setSettings(data.workspace_settings || {});
-        setNotifications(data.notifications || {});
-      })
-      .catch(() => toast.error("Failed to load workspace settings"))
-      .finally(() => setLoading(false));
-  }, []);
+    if (!settingsQuery.data) return;
+    setSettings(settingsQuery.data.workspace_settings || {});
+    setNotifications(settingsQuery.data.notifications || {});
+  }, [settingsQuery.data]);
+
+  useEffect(() => {
+    if (settingsQuery.isError) {
+      toast.error("Failed to load workspace settings");
+    }
+  }, [settingsQuery.isError]);
 
   async function saveSettings() {
     setSaving(true);
@@ -46,6 +63,7 @@ export default function SettingsPage() {
       const { data } = await api.put("/profile/settings/", payload);
       setSettings(data.workspace_settings || {});
       setNotifications(data.notifications || {});
+      void queryClient.invalidateQueries({ queryKey: queryKeys.profile.settings(tenantKey) });
       toast.success("Settings updated");
     } catch {
       toast.error("Failed to save settings");
@@ -241,3 +259,6 @@ function Setting({ label, value, icon }: { label: string; value: string; icon?: 
     </div>
   );
 }
+
+const WrappedSettingsPage = withQueryBoundary(SettingsPage);
+export default WrappedSettingsPage;

@@ -32,7 +32,12 @@ export interface GoogleSignInButtonProps {
 
 export default function GoogleSignInButton({ onSuccess }: GoogleSignInButtonProps) {
   const buttonRef = useRef<HTMLDivElement | null>(null);
+  const onSuccessRef = useRef(onSuccess);
   const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
 
   useEffect(() => {
     if (!clientId) return;
@@ -47,7 +52,7 @@ export default function GoogleSignInButton({ onSuccess }: GoogleSignInButtonProp
         });
         setSession({ access: data.tokens.access, refresh: data.tokens.refresh, user: data.user });
         toast.success("Welcome");
-        onSuccess?.(data);
+        onSuccessRef.current?.(data);
       } catch (error: unknown) {
         const detail = (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
         toast.error(detail ?? "Google sign-in failed");
@@ -91,7 +96,7 @@ export default function GoogleSignInButton({ onSuccess }: GoogleSignInButtonProp
       cancelled = true;
       if (timeoutId) clearTimeout(timeoutId);
     };
-  }, [clientId, onSuccess]);
+  }, [clientId]);
 
   if (!clientId) return null;
 
