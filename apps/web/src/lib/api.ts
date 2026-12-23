@@ -11,11 +11,13 @@ const defaultBaseUrl =
 
 const api = axios.create({
   baseURL: defaultBaseUrl,
+  timeout: 65_000,
 });
 
 // Dedicated axios instance for refresh calls (bypasses interceptors to avoid infinite loops)
 const refreshAxios = axios.create({
   baseURL: defaultBaseUrl,
+  timeout: 65_000,
 });
 
 // Single-flight refresh token mutex

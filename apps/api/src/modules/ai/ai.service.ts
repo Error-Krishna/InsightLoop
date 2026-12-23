@@ -1,4 +1,5 @@
 import { type ObjectId } from 'mongodb';
+import { AuthRepository } from '../auth/auth.repository.js';
 import { AiRepository } from './ai.repository.js';
 import { DashboardService } from '../dashboard/dashboard.service.js';
 import type { TenantScope } from '../../types/tenant.js';
@@ -217,6 +218,13 @@ export class AiService {
     };
 
     try {
+      const company = await AuthRepository.findCompany({ company_id: scope.companyId });
+      if (company?.workspace_settings?.ai_assistant_enabled === false) {
+        response.action = 'error';
+        response.content =
+          'AI Analytics Assistant is disabled for this workspace. Re-enable it in Workspace Settings to run assistant queries.';
+        return response;
+      }
       if (cmd.includes('export')) {
         let exportType: string | null = null;
         if (['business', 'sales', 'revenue'].some((kw) => cmd.includes(kw))) {

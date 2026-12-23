@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, MessageSquare, Phone, RefreshCw, Send, ShieldCheck, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
+import { WhatsAppInDevBanner } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
 
 interface WhatsAppConnectionStatus {
   connected: boolean;
+  feature_status?: "available" | "in_development";
   provider: "meta" | "openwa";
   onboarding_mode: "cloud_api" | "coexistence" | "manual_pilot" | null;
   status:
@@ -149,9 +151,16 @@ export default function WhatsAppSettingsPage() {
   }
 
   const currentStatus = connection?.status ?? "NOT_CONNECTED";
+  const isInDevelopment = connection?.feature_status !== "available";
 
   return (
     <div className="space-y-6">
+      {isInDevelopment && (
+        <WhatsAppInDevBanner
+          title="WhatsApp Business Integration — In Development"
+          description="Official Meta Cloud API onboarding and outbound test messaging are currently in development and disabled until Meta App Review and production credentials are active. Existing billing, PDF generation, inventory, workers, and AI Business Notebook workflows work normally."
+        />
+      )}
       {loadError && (
         <div className="flex items-center justify-between rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           <span className="flex items-center gap-2">
@@ -222,8 +231,9 @@ export default function WhatsAppSettingsPage() {
               {!confirmDisconnect ? (
                 <button
                   type="button"
+                  disabled={isInDevelopment}
                   onClick={() => setConfirmDisconnect(true)}
-                  className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Unplug className="h-3.5 w-3.5" />
                   Disconnect WhatsApp
@@ -269,9 +279,10 @@ export default function WhatsAppSettingsPage() {
                 </label>
                 <select
                   id="wa-mode"
+                  disabled={isInDevelopment}
                   value={onboardingMode}
                   onChange={(e) => setOnboardingMode(e.target.value as "manual_pilot" | "cloud_api" | "coexistence")}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                 >
                   <option value="manual_pilot">Manual Pilot / Meta Test Number</option>
                   <option value="cloud_api">Cloud API (Dedicated Number)</option>
@@ -287,10 +298,11 @@ export default function WhatsAppSettingsPage() {
                     id="wa-waba-id"
                     type="text"
                     required
+                    disabled={isInDevelopment}
                     value={wabaId}
                     onChange={(e) => setWabaId(e.target.value)}
                     placeholder="e.g. 1029384756"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                   />
                 </div>
                 <div>
@@ -301,10 +313,11 @@ export default function WhatsAppSettingsPage() {
                     id="wa-phone-id"
                     type="text"
                     required
+                    disabled={isInDevelopment}
                     value={phoneNumberId}
                     onChange={(e) => setPhoneNumberId(e.target.value)}
                     placeholder="e.g. 5647382910"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                   />
                 </div>
               </div>
@@ -316,10 +329,11 @@ export default function WhatsAppSettingsPage() {
                   id="wa-display-number"
                   type="text"
                   required
+                  disabled={isInDevelopment}
                   value={displayNumber}
                   onChange={(e) => setDisplayNumber(e.target.value)}
                   placeholder="+91 98765 43210"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                 />
               </div>
               <div>
@@ -330,16 +344,17 @@ export default function WhatsAppSettingsPage() {
                   id="wa-access-token"
                   type="password"
                   required
+                  disabled={isInDevelopment}
                   value={accessToken}
                   onChange={(e) => setAccessToken(e.target.value)}
                   placeholder="EAAB..."
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                 />
               </div>
               <button
                 type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
+                disabled={saving || isInDevelopment}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {saving ? "Saving..." : "Save Connection"}
@@ -399,8 +414,8 @@ export default function WhatsAppSettingsPage() {
               )}
               <button
                 type="submit"
-                disabled={sendingTest || !connection?.connected}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                disabled={sendingTest || !connection?.connected || isInDevelopment}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 {sendingTest ? "Sending..." : "Send Test Message"}

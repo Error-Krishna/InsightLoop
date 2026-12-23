@@ -167,7 +167,7 @@ function AiNotebookPage() {
           />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500">
-              Also accepts deliberate WhatsApp commands from the owner number (prefix: <code>/note ...</code> or <code>NOTE: ...</code>).
+              Record operational notes for AI proposal interpretation. (WhatsApp <code>/note</code> ingestion is currently in development.)
             </p>
             <button
               type="submit"

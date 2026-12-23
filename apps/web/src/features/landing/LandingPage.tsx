@@ -97,9 +97,9 @@ export default function LandingPage() {
             <span className="text-xl font-bold tracking-tight text-slate-900">InsightLoop</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 border border-emerald-100">
-              <span className="mr-1.5 h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              v2.4 Production Ready
+            <span className="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 border border-indigo-100">
+              <span className="mr-1.5 h-2 w-2 rounded-full bg-indigo-500" />
+              PostgreSQL ERP · Free Launch
             </span>
           </div>
         </div>

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
+import { useWhatsAppFeatureStatus, WhatsAppInDevBadge, WhatsAppInDevBanner } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import { OrderStatusBadge, ProfitConfirmationModal } from "./BillManager";
@@ -201,6 +202,7 @@ function OrderHeader({ bill }: { bill: Bill }) {
   const [recipientPhone, setRecipientPhone] = useState(bill.buyer?.phone || "");
   const [templateName, setTemplateName] = useState("");
   const [deliveryHistory, setDeliveryHistory] = useState<BillWhatsAppMessage[]>([]);
+  const { isInDevelopment: isWhatsAppInDevelopment } = useWhatsAppFeatureStatus();
 
   useEffect(() => {
     setRecipientPhone(bill.buyer?.phone || "");
@@ -323,10 +325,24 @@ function OrderHeader({ bill }: { bill: Bill }) {
             type="button"
             onClick={() => setShowWhatsappModal(true)}
             disabled={sharing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 shadow-2xs transition hover:bg-emerald-100/60 disabled:opacity-50"
+            title={
+              isWhatsAppInDevelopment
+                ? "WhatsApp delivery is currently in development"
+                : "Send invoice via WhatsApp"
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-2xs transition disabled:opacity-50 ${
+              isWhatsAppInDevelopment
+                ? "border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100/70"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/60"
+            }`}
           >
             <MessageCircle className="h-3.5 w-3.5" />
             WhatsApp
+            {isWhatsAppInDevelopment && (
+              <span className="rounded bg-amber-200/80 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-900">
+                In Dev
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -339,8 +355,11 @@ function OrderHeader({ bill }: { bill: Bill }) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">Send Invoice via WhatsApp</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900">Send Invoice via WhatsApp</h2>
+                {isWhatsAppInDevelopment && <WhatsAppInDevBadge />}
+              </div>
               <button
                 type="button"
                 aria-label="Close modal"
@@ -350,6 +369,15 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {isWhatsAppInDevelopment && (
+              <div className="mt-3">
+                <WhatsAppInDevBanner
+                  compact
+                  title="WhatsApp Sharing — In Development"
+                  description="Automated WhatsApp delivery is currently in development. Please use the PDF button to download and share this invoice directly."
+                />
+              </div>
+            )}
             <p className="mt-1 text-xs text-slate-500">
               Confirm recipient and document before dispatching via your connected WhatsApp Business number.
             </p>
@@ -364,10 +392,11 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 <input
                   id="wa-recipient-phone"
                   type="text"
+                  disabled={isWhatsAppInDevelopment}
                   value={recipientPhone}
                   onChange={(e) => setRecipientPhone(e.target.value)}
                   placeholder="919876543210"
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                 />
               </div>
               <div>
@@ -375,10 +404,11 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 <input
                   id="wa-template-mode"
                   type="text"
+                  disabled={isWhatsAppInDevelopment}
                   value={templateName}
                   onChange={(e) => setTemplateName(e.target.value)}
                   placeholder="Default template (or 'document' inside 24h window)"
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
@@ -391,8 +421,8 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={sharing}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  disabled={sharing || isWhatsAppInDevelopment}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {sharing ? "Sending..." : "Confirm & Send"}
                 </button>

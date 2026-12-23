@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import { Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { env } from '../config/env.js';
-import { getCollection } from '../db/mongo.js';
+import { getClient, getCollection } from '../db/mongo.js';
+import { isPgConfigured, withSystemBypassRls } from '../db/postgres.js';
+import { deadLetterJobs } from '../db/schema/index.js';
+import { resolveCompanyPgUuid } from '../db/migration/idMap.js';
 import { createBullMqConnection } from '../db/redis.js';
 import type { TenantScope } from '../types/tenant.js';
 import { withDistributedLock } from '../utils/distributedLock.js';
@@ -89,15 +92,33 @@ async function recordDeadLetterJob(queueName: string, job: Job | undefined, err:
   appMetrics.queueJobsFailedTotal += 1;
   try {
     const data = job.data as { companyId?: string };
-    await getCollection('dead_letter_jobs').insertOne({
-      queue: queueName,
-      job_id: String(job.id ?? ''),
-      company_id: data.companyId ?? 'global',
-      payload: job.data,
-      error_message: err.message,
-      attempts_made: job.attemptsMade,
-      failed_at: new Date(),
-    });
+    if (env.DB_BACKEND === 'postgres' || (isPgConfigured() && !getClient())) {
+      const companyUuid =
+        data.companyId && data.companyId !== 'global'
+          ? await resolveCompanyPgUuid(data.companyId).catch(() => null)
+          : null;
+      await withSystemBypassRls(async (tx) => {
+        await tx.insert(deadLetterJobs).values({
+          companyId: companyUuid,
+          queue: queueName,
+          jobId: String(job.id ?? ''),
+          payload: (job.data ?? null) as Record<string, unknown> | null,
+          failedReason: err.message,
+          attemptsMade: job.attemptsMade,
+          createdAt: new Date(),
+        });
+      });
+    } else {
+      await getCollection('dead_letter_jobs').insertOne({
+        queue: queueName,
+        job_id: String(job.id ?? ''),
+        company_id: data.companyId ?? 'global',
+        payload: job.data,
+        error_message: err.message,
+        attempts_made: job.attemptsMade,
+        failed_at: new Date(),
+      });
+    }
   } catch (persistErr: unknown) {
     logger.error({ persistErr, queueName, jobId: job.id }, 'Failed to persist dead-letter queue record');
   }

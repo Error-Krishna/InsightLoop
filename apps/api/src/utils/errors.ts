@@ -70,3 +70,9 @@ export class BadGatewayError extends AppError {
     super(detail, 502, code);
   }
 }
+
+export class ServiceUnavailableError extends AppError {
+  constructor(detail = 'Service unavailable.', code = 'SERVICE_UNAVAILABLE') {
+    super(detail, 503, code);
+  }
+}

@@ -57,6 +57,7 @@ export class AuthService {
         email: user.email,
         company_id: companyId,
         company_name: companyName,
+        role: user.role ?? 'owner',
       },
     };
   }
@@ -79,10 +80,9 @@ export class AuthService {
       created_at: new Date(),
       updated_at: new Date(),
       workspace_settings: {
-        realtime_dashboard_refresh: true,
-        jwt_session_authentication: true,
         ai_assistant_enabled: true,
-        inventory_workspace_mode: true,
+        ai_order_intelligence_enabled: true,
+        ai_notebook_enabled: true,
       },
     };
 
@@ -137,6 +137,7 @@ export class AuthService {
         email,
         company_id: companyId,
         company_name: companyName,
+        role: 'owner',
       },
     };
   }
@@ -225,10 +226,9 @@ export class AuthService {
             email,
             business_type: 'Data & Insights Platform',
             workspace_settings: {
-              realtime_dashboard_refresh: true,
-              jwt_session_authentication: true,
               ai_assistant_enabled: true,
-              inventory_workspace_mode: true,
+              ai_order_intelligence_enabled: true,
+              ai_notebook_enabled: true,
             },
             created_at: new Date(),
             updated_at: new Date(),
@@ -302,6 +302,7 @@ export class AuthService {
         email: user.email,
         company_id: companyId,
         company_name: company?.name ?? `${name}'s Company`,
+        role: user.role ?? 'owner',
       },
     };
   }

@@ -199,7 +199,7 @@ export default function BillBuilder({ billType }: BillBuilderProps) {
               placeholder="123 Main St, City"
             />
             <FieldInput
-              label="Buyer Phone (for WhatsApp)"
+              label="Buyer Phone"
               value={form.buyer_phone}
               onChange={(v) => setForm((c) => ({ ...c, buyer_phone: v }))}
               placeholder="9876543210"

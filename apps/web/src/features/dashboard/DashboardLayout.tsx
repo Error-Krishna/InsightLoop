@@ -32,6 +32,7 @@ interface NavGroup {
   label: string;
   to?: string;
   icon: LucideIcon;
+  badge?: string;
   children?: NavItem[];
 }
 
@@ -57,7 +58,7 @@ const navGroups: NavGroup[] = [
   },
   { label: "Workers", to: "/workers", icon: Users },
   { label: "AI Assistant", to: "/ai-assistant", icon: Bot },
-  { label: "WhatsApp Inbox", to: "/whatsapp", icon: MessageCircle },
+  { label: "WhatsApp Inbox", to: "/whatsapp", icon: MessageCircle, badge: "In Dev" },
   { label: "AI Notebook", to: "/ai-notebook", icon: BookOpenText },
   { label: "Approvals", to: "/approvals", icon: ClipboardCheck },
   { label: "Profile", to: "/profile", icon: UserCircle2 },
@@ -181,7 +182,12 @@ export default function DashboardLayout() {
               }
             >
               <group.icon className="h-4 w-4" />
-              {group.label}
+              <span className="flex-1 truncate">{group.label}</span>
+              {group.badge && (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                  {group.badge}
+                </span>
+              )}
             </NavLink>
           ),
         )}

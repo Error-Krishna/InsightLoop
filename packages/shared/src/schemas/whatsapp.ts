@@ -29,6 +29,7 @@ export type WhatsAppTestSendInput = z.infer<typeof WhatsAppTestSendSchema>;
 
 export const WhatsAppConnectionStatusSchema = z.object({
   connected: z.boolean(),
+  feature_status: z.enum(['available', 'in_development']).optional(),
   provider: z.enum(WHATSAPP_PROVIDERS),
   onboarding_mode: z.enum(WHATSAPP_ONBOARDING_MODES).nullable(),
   status: z.enum(WHATSAPP_CONNECTION_STATES),

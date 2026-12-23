@@ -8,9 +8,12 @@ import { closeMongo } from '../src/db/mongo.js';
 import { closePostgres, connectPostgres, withSystemBypassRls } from '../src/db/postgres.js';
 import { withOptionalTransaction } from '../src/db/transaction.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
+import { AiService } from '../src/modules/ai/ai.service.js';
 import { BillsService } from '../src/modules/bills/bills.service.js';
 import { HealthService } from '../src/modules/health/health.service.js';
 import { StorageService, PgStorageDriver, S3StorageDriver } from '../src/modules/storage/storage.service.js';
+import { generateTokens } from '../src/utils/jwt.js';
+import { WhatsAppFoundationService } from '../src/modules/whatsapp/whatsapp.service.js';
 
 const PG_TEST_URL =
   process.env.TEST_DATABASE_URL || 'postgresql://insightloop_app:insightloop_dev_pw@127.0.0.1:5432/insightloop_test';
@@ -206,5 +209,51 @@ describe('Phase 1 Launch Readiness: PostgreSQL as Primary & Only Runtime Databas
     const bills = await BillsService.listBills(scope, 'kacha');
     expect(bills).toHaveLength(1);
     expect(bills[0].invoice_number).toBe(txRes.result.invoice_number);
+  });
+
+  it('enforces owner/admin role on workspace settings, honors ai_assistant_enabled toggle, and reports WhatsApp in_development status', async () => {
+    const signup = await AuthService.signup({
+      name: 'Settings Owner',
+      email: 'settingsowner@insightloop.io',
+      password: 'Password123!',
+      company: 'Settings Factory',
+    });
+    expect(signup.user.role).toBe('owner');
+
+    const memberToken = generateTokens(
+      { _id: signup.user.id, email: signup.user.email, name: signup.user.name, role: 'member' },
+      signup.user.company_id
+    ).access;
+
+    // Non-admin member cannot mutate workspace settings (403)
+    const memberPutRes = await request(app)
+      .put('/api/v1/profile/settings')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ ai_assistant_enabled: false });
+    expect(memberPutRes.status).toBe(403);
+
+    // Owner disables AI Analytics Assistant via settings endpoint
+    const ownerPutRes = await request(app)
+      .put('/api/v1/profile/settings')
+      .set('Authorization', `Bearer ${signup.tokens.access}`)
+      .send({ ai_assistant_enabled: false });
+    expect(ownerPutRes.status).toBe(200);
+    expect(ownerPutRes.body.workspace_settings.ai_assistant_enabled).toBe(false);
+
+    const scope = { companyId: signup.user.company_id };
+    const aiDisabledRes = await AiService.processAiCommand(scope, signup.user.email, 'Show revenue trends');
+    expect(aiDisabledRes.action).toBe('error');
+    expect(String(aiDisabledRes.content)).toMatch(/AI Analytics Assistant is disabled/i);
+
+    // WhatsApp status explicitly reports in_development when WHATSAPP_ENABLED is false
+    const oldWaEnabled = env.WHATSAPP_ENABLED;
+    env.WHATSAPP_ENABLED = false;
+    try {
+      const waStatus = await WhatsAppFoundationService.getConnectionStatus(scope);
+      expect(waStatus.feature_status).toBe('in_development');
+      expect(waStatus.connected).toBe(false);
+    } finally {
+      env.WHATSAPP_ENABLED = oldWaEnabled;
+    }
   });
 });

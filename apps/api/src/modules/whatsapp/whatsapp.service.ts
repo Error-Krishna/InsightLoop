@@ -10,6 +10,7 @@ import type { TenantScope } from '../../types/tenant.js';
 import {
   ConflictError,
   ForbiddenError,
+  ServiceUnavailableError,
   UnauthorizedError,
   ValidationError,
 } from '../../utils/errors.js';
@@ -41,9 +42,11 @@ export function registerWhatsAppPostIngestHook(hook: PostIngestMessageHook | nul
 }
 
 function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConnectionStatus {
+  const featureStatus = env.WHATSAPP_ENABLED ? ('available' as const) : ('in_development' as const);
   if (!doc) {
     return {
       connected: false,
+      feature_status: featureStatus,
       provider: 'meta',
       onboarding_mode: null,
       status: 'NOT_CONNECTED',
@@ -63,6 +66,7 @@ function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConne
 
   return {
     connected: doc.status === 'CONNECTED',
+    feature_status: doc.status === 'CONNECTED' ? 'available' : featureStatus,
     provider: doc.provider,
     onboarding_mode: doc.onboarding_mode,
     status: doc.status,
@@ -88,6 +92,15 @@ function timingSafeEqualString(a: string, b: string): boolean {
 }
 
 export class WhatsAppFoundationService {
+  static assertFeatureAvailable(): void {
+    if (!env.WHATSAPP_ENABLED && env.NODE_ENV !== 'test' && !process.env.VITEST) {
+      throw new ServiceUnavailableError(
+        'WhatsApp integration is currently in development and disabled. Please download invoice PDFs to share manually.',
+        'WHATSAPP_IN_DEVELOPMENT'
+      );
+    }
+  }
+
   static async getConnectionStatus(scope: TenantScope): Promise<WhatsAppConnectionStatus> {
     const doc = await WhatsAppRepository.findConnectionByCompany(scope);
     return toConnectionStatusDto(doc);

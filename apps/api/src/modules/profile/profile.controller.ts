@@ -34,7 +34,7 @@ export class ProfileController {
       }
     }
 
-    const result = await ProfileService.updateProfile(req.user!.user_id, scope, input);
+    const result = await ProfileService.updateProfile(req.user!.user_id, scope, input, req.user!.role ?? 'owner');
     res.status(200).json(result);
   }
 

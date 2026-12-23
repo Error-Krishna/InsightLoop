@@ -355,7 +355,7 @@ function ApprovalsCenterPage() {
           <ClipboardCheck className="mx-auto h-10 w-10 text-slate-300" />
           <p className="mt-3 text-sm font-semibold text-slate-800">No proposals in this view</p>
           <p className="mt-1 text-xs text-slate-500">
-            AI order drafts from WhatsApp or interpretations from the AI Business Notebook appear here for approval.
+            Interpretations from the AI Business Notebook appear here for approval. Automated WhatsApp order drafts are currently in development.
           </p>
         </Card>
       ) : (

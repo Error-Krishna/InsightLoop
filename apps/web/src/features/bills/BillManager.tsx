@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import TablePagination from "../../components/TablePagination";
+import { useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import type { Bill, BillItem, ProfitPreviewResponse } from "./types";
@@ -57,6 +58,7 @@ function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
   const [confirmingBill, setConfirmingBill] = useState<Bill | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const { isInDevelopment: isWhatsAppInDevelopment } = useWhatsAppFeatureStatus();
 
   const billsQuery = useQuery({
     queryKey: billsQueryKey,
@@ -378,10 +380,16 @@ function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
                         <Download className="h-3.5 w-3.5" />
                       </ActionButton>
                       <ActionButton
-                        title={bill.buyer?.phone ? "Share via WhatsApp" : "Add buyer phone to enable WhatsApp share"}
+                        title={
+                          isWhatsAppInDevelopment
+                            ? "WhatsApp sharing is in development — use Download PDF instead"
+                            : bill.buyer?.phone
+                            ? "Share via WhatsApp"
+                            : "Add buyer phone to enable WhatsApp share"
+                        }
                         onClick={() => shareBillOnWhatsApp(bill)}
-                        disabled={sharingId === bill.id}
-                        tone="emerald"
+                        disabled={isWhatsAppInDevelopment || sharingId === bill.id}
+                        tone={isWhatsAppInDevelopment ? "slate" : "emerald"}
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
                       </ActionButton>
