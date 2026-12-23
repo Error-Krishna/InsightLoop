@@ -15,7 +15,7 @@ import { fromNumeric, toMoneyString, toQtyString } from '../../utils/decimal.js'
 import { resolveCompanyPgUuid, resolveMigratedEntityUuid } from '../migration/idMap.js';
 import { withTenantPgSession } from '../postgres.js';
 import { bills, companySequences, inventoryItems, materialAssignments, stockMovements, warehouses, workers } from '../schema/index.js';
-import { buildIdMatchFilter, idToString, isPgErrorCode, toIdLike } from './compat.js';
+import { buildIdMatchFilter, idToString, isPgErrorCode, resolveExternalIdMap, toIdLike } from './compat.js';
 
 function mapItemRow(row: typeof inventoryItems.$inferSelect, legacyCompanyId: string): InventoryItemDoc {
   return {
@@ -317,32 +317,41 @@ export class PgInventoryRepository {
 
   static async findOpenAssignments(scope: TenantScope): Promise<OpenAssignmentDoc[]> {
     const { companyUuid, legacyCompanyId } = await this.requireCompanyUuid(scope);
-    const rows = await withTenantPgSession(companyUuid, (tx) =>
-      tx
+    const { rows, maps } = await withTenantPgSession(companyUuid, async (tx) => {
+      const found = await tx
         .select()
         .from(materialAssignments)
         .where(and(eq(materialAssignments.companyId, companyUuid), inArray(materialAssignments.status, ['open', 'completing'])))
-        .orderBy(desc(materialAssignments.assignmentDate))
-    );
-    return rows.map((r) => ({
-      _id: toIdLike(r.id, r.legacyMongoId),
-      company_id: legacyCompanyId,
-      status: r.status,
-      material_name: r.materialName,
-      quantity: fromNumeric(r.quantity),
-      worker_id: r.workerId,
-      worker: r.workerId,
-      bill_id: r.billId ?? undefined,
-      batches: r.batches ?? undefined,
-      assignment_date: r.assignmentDate,
-      raw_item_id: r.rawItemId ?? undefined,
-      raw_item_name: r.rawItemName ?? undefined,
-      raw_unit: r.rawUnit ?? undefined,
-      raw_per_unit: r.rawPerUnit != null ? fromNumeric(r.rawPerUnit) : undefined,
-      raw_issued_quantity: fromNumeric(r.rawIssuedQuantity),
-      raw_returned_quantity: fromNumeric(r.rawReturnedQuantity),
-      produced_quantity: fromNumeric(r.producedQuantity),
-    }));
+        .orderBy(desc(materialAssignments.assignmentDate));
+      const [workerMap, billMap, itemMap] = await Promise.all([
+        resolveExternalIdMap(tx, workers, companyUuid, found.map((r) => r.workerId)),
+        resolveExternalIdMap(tx, bills, companyUuid, found.map((r) => r.billId)),
+        resolveExternalIdMap(tx, inventoryItems, companyUuid, found.map((r) => r.rawItemId)),
+      ]);
+      return { rows: found, maps: { workerMap, billMap, itemMap } };
+    });
+    return rows.map((r) => {
+      const extWorkerId = maps.workerMap.get(r.workerId) ?? r.workerId;
+      return {
+        _id: toIdLike(r.id, r.legacyMongoId),
+        company_id: legacyCompanyId,
+        status: r.status,
+        material_name: r.materialName,
+        quantity: fromNumeric(r.quantity),
+        worker_id: extWorkerId,
+        worker: extWorkerId,
+        bill_id: r.billId ? (maps.billMap.get(r.billId) ?? r.billId) : undefined,
+        batches: r.batches ?? undefined,
+        assignment_date: r.assignmentDate,
+        raw_item_id: r.rawItemId ? (maps.itemMap.get(r.rawItemId) ?? r.rawItemId) : undefined,
+        raw_item_name: r.rawItemName ?? undefined,
+        raw_unit: r.rawUnit ?? undefined,
+        raw_per_unit: r.rawPerUnit != null ? fromNumeric(r.rawPerUnit) : undefined,
+        raw_issued_quantity: fromNumeric(r.rawIssuedQuantity),
+        raw_returned_quantity: fromNumeric(r.rawReturnedQuantity),
+        produced_quantity: fromNumeric(r.producedQuantity),
+      };
+    });
   }
 
   static async findWorkersByIds(scope: TenantScope, ids: (ObjectId | string)[]): Promise<InventoryWorkerDoc[]> {
@@ -449,17 +458,40 @@ export class PgInventoryRepository {
   static async findStockMovements(scope: TenantScope, billId?: string, limit = 200): Promise<StockMovementDoc[]> {
     const { companyUuid, legacyCompanyId } = await this.requireCompanyUuid(scope);
     const billUuid = billId ? await resolveMigratedEntityUuid('bills', billId) : null;
-    const rows = await withTenantPgSession(companyUuid, (tx) => {
+    const { rows, maps } = await withTenantPgSession(companyUuid, async (tx) => {
       const clauses: SQL[] = [eq(stockMovements.companyId, companyUuid)];
       if (billUuid) clauses.push(eq(stockMovements.billId, billUuid));
-      return tx
+      const found = await tx
         .select()
         .from(stockMovements)
         .where(and(...clauses))
         .orderBy(desc(stockMovements.movementDate), desc(stockMovements.createdAt))
         .limit(limit);
+      const [itemMap, billMap, assignMap, workerMap] = await Promise.all([
+        resolveExternalIdMap(tx, inventoryItems, companyUuid, found.map((r) => r.itemId)),
+        resolveExternalIdMap(tx, bills, companyUuid, found.map((r) => r.billId)),
+        resolveExternalIdMap(tx, materialAssignments, companyUuid, found.map((r) => r.assignmentId)),
+        resolveExternalIdMap(tx, workers, companyUuid, found.map((r) => r.workerId)),
+      ]);
+      return { rows: found, maps: { itemMap, billMap, assignMap, workerMap } };
     });
-    return rows.map((r) => mapMovementRow(r, legacyCompanyId));
+    return rows.map((r) => {
+      const extItemId = maps.itemMap.get(r.itemId) ?? r.itemId;
+      return {
+        _id: toIdLike(r.id, r.legacyMongoId),
+        company_id: legacyCompanyId,
+        date: r.movementDate,
+        type: r.type as StockMovementDoc['type'],
+        item_id: toIdLike(r.itemId, extItemId !== r.itemId ? extItemId : null),
+        item_name: r.itemName,
+        quantity: fromNumeric(r.quantity),
+        bill_id: r.billId ? (maps.billMap.get(r.billId) ?? r.billId) : '',
+        assignment_id: r.assignmentId ? (maps.assignMap.get(r.assignmentId) ?? r.assignmentId) : null,
+        worker_id: r.workerId ? (maps.workerMap.get(r.workerId) ?? r.workerId) : null,
+        notes: r.notes,
+        created_at: r.createdAt,
+      };
+    });
   }
 
   static async deleteStockMovementById(scope: TenantScope, id: ObjectId | string): Promise<boolean> {

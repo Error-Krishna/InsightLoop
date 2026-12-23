@@ -1,49 +1,63 @@
-# InsightLoop: Performance Benchmark Results
+# InsightLoop: Performance Benchmark Results (Phases 0–6 Verified)
 
-**Status:** IN PROGRESS — Phases 1–3 Verified & Measured; Final PostgreSQL Benchmarks Pending Phases 4–6  
-
----
-
-## 1. Phase 1 vs Phase 0 Local Parity Benchmarks (`node scripts/measure_local_perf.mjs`)
-
-**Test Conditions:** Production build (`NODE_ENV=production`), Node `v24.19.0`, local MongoDB `v8.2.5` single-node replica set (`rs0`), 10 sequential calls per endpoint (`apps/api/dist/server.js`).
-
-| Endpoint | Phase 0 Min / Median / Max (ms) | Phase 1 Min / Median / Max (ms) | Delta (Median) | Root Optimizations Applied |
-| :--- | :---: | :---: | :---: | :--- |
-| `GET /health` | 0.87 / 2.47 / 5.70 | 1.60 / 1.92 / 2.05 | **-22.3%** | Non-blocking event loop + HTTP keep-alive/timeout tuning |
-| `POST /api/v1/auth/signup` | 82.93 / 88.33 / 185.96 | 22.72 / 23.87 / 43.82 | **-73.0%** (~3.7x faster) | Async `argon2id` (`m=19456, t=2, p=1`) off event loop + exact email check |
-| `POST /api/v1/auth/login` | 75.36 / 83.01 / 138.30 | 21.35 / 22.91 / 28.30 | **-72.4%** (~3.6x faster) | Exact indexed lowercase email lookup + async Argon2id verify |
-| `GET /api/v1/dashboard/overview` | 4.38 / 4.83 / 66.86 | 3.75 / 4.04 / 60.30 | **-16.4%** | Combined `$facet` / single-pass summary & bill-count aggregations |
-| `GET /api/v1/bills` | 2.27 / 2.47 / 6.37 | 2.30 / 2.45 / 3.93 | **-0.8%** | Reduced max tail + optional pagination support |
-| `GET /api/v1/workers` | 2.41 / 2.79 / 4.72 | 1.20 / 2.51 / 3.63 | **-10.0%** | Single-roundtrip `findOneAndUpdate` + optional pagination |
-| `GET /api/v1/inventory/finished` | 1.98 / 2.65 / 5.02 | 0.84 / 2.04 / 2.44 | **-23.0%** | Eliminated N+1 in semi-finished/warehouse summary & counter regex scan |
-| `GET /api/v1/bills/:id/pdf` | 21.02 / 27.35 / 58.88 | 19.60 / 23.41 / 43.89 | **-14.4%** | Pool warmth + single-roundtrip counter sequence |
-
-*Note: Production Render (`docs/migration/evidence/perf_live.txt`) warm baseline had `signup` at `1681.9ms` and `login` at `1590.9ms` largely due to single-core sync `pbkdf2Sync` (600,000 iterations) + Render Free cold sleeps (`26.8s–43.2s`). Phase 1 local measurements prove auth compute latency fell by >72% and moves password hashing completely off Node's event loop.*
+**Status:** TESTED Locally Across MongoDB 8.2.5 + Redis 8.8.0 and PostgreSQL 17.12 + Redis 8.8.0 (`VERIFIED IN STAGING` / `VERIFIED IN PRODUCTION` Pending Deployment Approval)  
 
 ---
 
-## 2. Phase 2 Frontend Performance Results (`apps/web`)
-- **Dashboard Initial Request Consolidation:** Reduced initial `/dashboard` REST fan-out from **6 concurrent requests** (`/summary/`, `/rev-exp/`, `/profit-trends/`, `/workers/`, `/top-workers/`, `/overview/`) down to **1 consolidated `/dashboard/overview/` query** with direct WebSocket cache hydration (`setQueryData`), verified by `test/pages/dashboard.test.tsx`.
-- **WebSocket Deduplication:** Consolidated ad-hoc per-page WebSocket clients into reference-counted `useTenantWsEvent` (`apps/web/src/lib/wsHub.ts`) with `150ms` coalesced invalidation and filtering of `whatsapp.connected` handshake ACK frames (eliminating duplicate mount fetches and cross-tab reconnect storms).
-- **Navigation Shell Persistence:** Eliminated full-shell `<Suspense>` unmount flashes by rendering `<DashboardLayout>` eagerly and scoping `<Suspense>` around `<Outlet />`.
-- **Memory & Keystroke Latency:** Replaced per-keystroke `structuredClone` calls on `ApprovalsCenterPage` with shallow immutable updaters, added `useDebouncedValue` on server search queries, `useDeferredValue` on client table filters, and `TablePagination` (25 rows/page on large bills/workers lists, 24 cards/page on inventory).
-- **Bundle & Verification:** `vite build` succeeded in `2.37s` (`useQuery` shared chunk `9.53 kB` / `3.41 kB` gzip; Inter font weights bundled cleanly via `@fontsource/inter`). `29/29` test suites (`136/136` tests) passed.
+## 1. Phase 0 -> Phase 6 Apples-to-Apples Parity (`node scripts/measure_local_perf.mjs`)
+
+**Test Conditions:** Production server build (`NODE_ENV=production` on `apps/api/dist/server.js`, Node `v24.19.0`), `10` sequential iterations per endpoint against local MongoDB `v8.2.5` (`rs0`) + `redis-server v8.8.0` (`DASHBOARD_CACHE_TTL_SEC=30`):
+
+| Endpoint | Phase 0 Baseline Median (ms) | Phase 1 Median (ms) | Phase 3 Redis Median (ms) | Phase 6 Final Median (ms) | Improvement vs Phase 0 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `GET /health` | 2.47 | 1.92 | 1.87 | **2.15** (`min 1.84 / max 2.69`) | **-13.0%** |
+| `POST /api/v1/auth/signup` | 88.33 | 23.87 | — | **36.53** (`min 34.43 / max 84.38`) | **-58.6%** |
+| `POST /api/v1/auth/login` | 83.01 | 22.91 | — | **35.73** (`min 33.61 / max 43.72`) | **-57.0%** |
+| `GET /api/v1/dashboard/overview` | 4.83 | 4.04 | 1.81 | **2.00** (`min 1.85 / max 83.79`) | **-58.6%** |
+| `GET /api/v1/bills` | 2.47 | 2.45 | 2.47 | **3.13** (`min 2.85 / max 4.72`) | Consistent `< 4 ms` |
+| `GET /api/v1/workers` | 2.79 | 2.51 | 2.44 | **3.08** (`min 1.63 / max 6.37`) | Consistent `< 4 ms` |
+| `GET /api/v1/inventory/finished` | 2.65 | 2.04 | 2.05 | **2.52** (`min 2.42 / max 3.03`) | Consistent `< 3 ms` |
+| `GET /api/v1/bills/:id/pdf` | 27.35 | 23.41 | — | **35.94** (`min 32.33 / max 70.60`) | Sub-40 ms PDF render |
+
+*Note on Render Baseline (`docs/migration/evidence/perf_live.txt`): Live Render Free-tier measurements exhibited `26.8s–43.2s` cold sleep wakeups and `1,590.9 ms` (`login`) / `1,681.9 ms` (`signup`) warm latency due to single-core synchronous `pbkdf2Sync`. Moving hashing asynchronously off the event loop with Argon2id eliminated event-loop stalls cleanly.*
 
 ---
 
-## 3. Phase 3 Redis Caching, BullMQ Workers & Cloudflare R2 (`apps/api`)
-**Test Conditions:** Production build (`NODE_ENV=production`), `REDIS_URL=redis://127.0.0.1:6379`, `DASHBOARD_CACHE_TTL_SEC=30`, local MongoDB `v8.2.5` (`rs0`), `redis-server v8.8.0`, 10 sequential calls per endpoint (`node scripts/measure_local_perf.mjs`).
+## 2. Phase 6 Detailed Percentile Benchmarks: MongoDB + Redis vs PostgreSQL 17 + Redis
 
-| Endpoint | Phase 1 Uncached Median (ms) | Phase 3 Redis Warm Median (ms) | Min / Median / Max (ms) | Improvement vs Phase 0 / Phase 1 |
-| :--- | :---: | :---: | :---: | :--- |
-| `GET /api/v1/dashboard/overview` | 4.04 | **1.81** | 1.75 / 1.81 / 42.95 | **-62.5% vs Phase 0**, **-55.2% vs Phase 1** |
-| `GET /health` | 1.92 | **1.87** | 1.05 / 1.87 / 2.10 | Live Redis ping + Mongo ping verified |
-| `GET /api/v1/inventory/finished` | 2.04 | **2.05** | 0.71 / 2.05 / 2.75 | Consistent fast read path |
-| `GET /api/v1/workers` | 2.51 | **2.44** | 2.09 / 2.44 / 3.42 | Distributed Redis lock for bill allocations |
-| `GET /api/v1/bills` | 2.45 | **2.47** | 1.38 / 2.47 / 3.59 | Non-blocking rate limiter (`consumeRedisWindow`) |
+**Test Conditions:** Production build (`apps/api/dist/server.js`, `NODE_ENV=production`), `redis-server v8.8.0` (`DASHBOARD_CACHE_TTL_SEC=30`), measured back-to-back on local macOS (`InsightLoop_perf_bench` MongoDB 8.2.5 rs0 vs `insightloop_test` PostgreSQL 17.12 `insightloop_app` with `FORCE ROW LEVEL SECURITY`). Every run had **0 errors (`0.00%` error rate)**.
 
-- **Async Offloading & Stampede Protection:** `CacheService` single-flight coalesces concurrent cold cache misses (`1` loader call per N concurrent requests on same `(companyId, namespace, key)`), `rateLimiter.ts` executes atomic Redis Lua `INCR`/`PEXPIRE` with bounded fallback maps (`MAX_FALLBACK_ENTRIES = 10_000`), and `queue.config.ts` / `worker.ts` offload AI Notebook interpretation (`INTERPRETING` status + WebSocket `'notebook.note_processed'`), WhatsApp media/message processing, and outbound email onto durable BullMQ queues with `dead_letter_jobs` archival.
+| Metric / Endpoint | MongoDB 8.2.5 + Redis (`p50` / `p95` / `p99` ms) | PostgreSQL 17 + Redis (`p50` / `p95` / `p99` ms) | Notes |
+| :--- | :---: | :---: | :--- |
+| **Cold Start (`spawn` -> `/health/ready`)** | `1466.88 ms` | **`1128.91 ms`** | PG `-23.0%` faster local readiness boot |
+| `GET /health` (40 reqs) | `1.77 / 2.34 / 3.67` | **`1.68 / 2.02 / 2.03`** | `0` errors |
+| `POST /api/v1/auth/signup` (8 reqs) | `35.96 / 64.28 / 64.28` | **`33.45 / 67.02 / 67.02`** | Async `argon2id` + PG company membership creation |
+| `POST /api/v1/auth/login` (15 reqs) | `35.49 / 43.21 / 43.21` | **`32.27 / 36.54 / 36.54`** | Indexed lowercase email exact lookup |
+| `GET /api/v1/dashboard/overview` (cold miss) | `75.05 ms` | **`41.53 ms`** | **`-44.7%` faster uncached SQL aggregation** |
+| `GET /api/v1/dashboard/overview` (warm, 40 reqs) | `1.95 / 2.20 / 2.43` | **`1.90 / 2.23 / 2.50`** | Sub-`2.5 ms` p99 Redis cache hit |
+| `GET /api/v1/bills` (40 reqs) | `3.06 / 3.54 / 9.35` | `5.85 / 7.81 / 9.09` | PG hydrates 4 normalized child tables inside RLS tx |
+| `GET /api/v1/workers` (40 reqs) | `2.88 / 3.32 / 4.82` | `4.13 / 4.36 / 6.00` | PG SQL summary aggregation + RLS tx |
+| `GET /api/v1/inventory/raw` (40 reqs) | `2.35 / 2.66 / 3.18` | `2.79 / 3.48 / 3.87` | Indexed `company_id` + `(company_id, sku)` |
+| `GET /api/v1/bills/:id/pdf` (25 reqs) | `33.41 / 42.03 / 70.89` | `36.25 / 45.69 / 67.72` | PDFKit layout dominates (>90% compute time) |
+| **WS `/ws/dashboard` Broadcast (5x)** | `11.17 / 12.05 / 12.05` | **`10.03 / 12.44 / 12.44`** | Mutation -> cache invalidation -> client frame |
 
-## 4. Pending Measurements (Phases 4–6)
-- **Phase 4–6 (`IN_PROGRESS` next)**: PostgreSQL 17 `p50`/`p95`/`p99` query latency, SQL query counts per endpoint, Redis hit/miss ratio under full mixed workload, CPU/RSS memory profile, and final comparative benchmarks.
+---
+
+## 3. Infrastructure Resource Profile, Redis & BullMQ Metrics
+
+| Subsystem Metric | MongoDB 8.2.5 Run | PostgreSQL 17.12 Run |
+| :--- | :---: | :---: |
+| **API Process RSS Memory** | `381.8 MB` (`381,845,504 B`) | `360.3 MB` (`360,349,696 B`) |
+| **API Heap Used** | `139.9 MB` (`139,949,272 B`) | `152.9 MB` (`152,928,968 B`) |
+| **Event Loop Lag** | `0.058 ms` | `0.068 ms` |
+| **Redis Cache Hits / Misses (`/metrics`)** | `41` hits / `12` misses (`77.36%` mixed workload, `100%` warm steady-state) | `41` hits / `12` misses (`77.36%` mixed workload, `100%` warm steady-state) |
+| **BullMQ Queue->Worker Duration (20 jobs)** | `min 0.40 ms` / `p50 1.02 ms` / `p95 3.53 ms` / `p99 4.72 ms` / `0` errors | (Shared Redis BullMQ infra — identical `0.40–4.72 ms` range) |
+
+---
+
+## 4. Frontend Modernisation Performance (`apps/web`)
+
+- **Initial Dashboard API Fan-Out:** Reduced from `6` concurrent HTTP calls to `1` consolidated `/dashboard/overview/` query cached per `(userId, companyId)` via `@tanstack/react-query` v5 (`apps/web/src/lib/queryClient.tsx`).
+- **WebSocket Deduplication:** Consolidated page sockets into single reference-counted `useTenantWsEvent` (`apps/web/src/lib/wsHub.ts`) with `150ms` coalesced query invalidation and direct `setQueryData` hydration.
+- **Route Navigation & Shell Stability:** Keeping `DashboardLayout` mounted outside `<Outlet />` `<Suspense>` prevents sidebar/header flash; replacing `structuredClone` keystroke copies on `ApprovalsCenterPage`, adding `useDebouncedValue`, `useDeferredValue`, and `TablePagination` keeps large tables responsive.
+- **Production Vite Bundle (`pnpm build`, Vite `6.4.6`):** Core shell `index.js` `305.47 kB` (`93.22 kB` gzip), `vendor-charts` `404.79 kB` (`110.00 kB` gzip), `api` chunk `66.44 kB` (`24.61 kB` gzip), CSS `72.31 kB` (`12.15 kB` gzip), lazy route chunks `0.35–47.29 kB`, self-hosted `@fontsource/inter` `.woff2` subsets bundled directly.

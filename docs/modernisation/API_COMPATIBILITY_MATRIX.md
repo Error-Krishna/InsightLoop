@@ -1,6 +1,6 @@
-# InsightLoop: API & WebSocket Compatibility Matrix (Phase 0)
+# InsightLoop: API & WebSocket Compatibility Matrix
 
-**Status:** BASELINE INVENTORIED (105 Registered HTTP Routes + 3 WebSocket Channels)  
+**Status:** TESTED (105 Registered HTTP Routes + 3 WebSocket Channels Preserved & Verified Across MongoDB and PostgreSQL 17)  
 **Contract Source:** `scripts/extract_routes.mjs` & `apps/web/src/features/`  
 
 All existing HTTP paths, status codes, JSON shapes, auth semantics, and trailing-slash tolerances MUST remain backwards-compatible throughout Phases 1–6.

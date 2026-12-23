@@ -6,7 +6,7 @@ import { fromNumeric } from '../../utils/decimal.js';
 import { resolveCompanyPgUuid, resolveMigratedEntityUuid } from '../migration/idMap.js';
 import { withTenantPgSession } from '../postgres.js';
 import { billCosts, billPayments, bills, inventoryItems, materialAssignments, payRecords, workers } from '../schema/index.js';
-import { idToString, toIdLike } from './compat.js';
+import { idToString, resolveExternalIdMap, toIdLike } from './compat.js';
 import { PgBillsRepository } from './bills.pg.js';
 import { PgWorkersRepository } from './workers.pg.js';
 
@@ -450,23 +450,31 @@ export class PgAiRepository {
       (v): v is string => Boolean(v)
     );
     if (resolved.length === 0) return [];
-    const rows = await withTenantPgSession(companyUuid, (tx) =>
-      tx
+    const { rows, extMaps } = await withTenantPgSession(companyUuid, async (tx) => {
+      const found = await tx
         .select()
         .from(payRecords)
-        .where(and(eq(payRecords.companyId, companyUuid), inArray(payRecords.workerId, resolved)))
-    );
-    return rows.map((r) => ({
-      _id: toIdLike(r.id, r.legacyMongoId),
-      company_id: legacyCompanyId,
-      worker: toIdLike(r.workerId),
-      worker_id: r.workerId,
-      units_produced: fromNumeric(r.unitsProduced),
-      rate_per_unit: fromNumeric(r.ratePerUnit),
-      amount_paid: fromNumeric(r.amountPaid),
-      paid: r.paid,
-      source_assignment_id: r.sourceAssignmentId ?? null,
-    }));
+        .where(and(eq(payRecords.companyId, companyUuid), inArray(payRecords.workerId, resolved)));
+      const [workerMap, assignMap] = await Promise.all([
+        resolveExternalIdMap(tx, workers, companyUuid, found.map((r) => r.workerId)),
+        resolveExternalIdMap(tx, materialAssignments, companyUuid, found.map((r) => r.sourceAssignmentId)),
+      ]);
+      return { rows: found, extMaps: { workerMap, assignMap } };
+    });
+    return rows.map((r) => {
+      const extWorkerId = extMaps.workerMap.get(r.workerId) ?? r.workerId;
+      return {
+        _id: toIdLike(r.id, r.legacyMongoId),
+        company_id: legacyCompanyId,
+        worker: toIdLike(r.workerId, extWorkerId !== r.workerId ? extWorkerId : null),
+        worker_id: extWorkerId,
+        units_produced: fromNumeric(r.unitsProduced),
+        rate_per_unit: fromNumeric(r.ratePerUnit),
+        amount_paid: fromNumeric(r.amountPaid),
+        paid: r.paid,
+        source_assignment_id: r.sourceAssignmentId ? (extMaps.assignMap.get(r.sourceAssignmentId) ?? r.sourceAssignmentId) : null,
+      };
+    });
   }
 
   static async findBatchWorkerMaterials(scope: TenantScope, workerIds: (ObjectId | string)[]): Promise<Document[]> {

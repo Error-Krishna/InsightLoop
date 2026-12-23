@@ -17,8 +17,9 @@ import {
   companySequences,
   materialAssignments,
   payRecords,
+  workers,
 } from '../schema/index.js';
-import { buildIdMatchFilter, isPgErrorCode, toIdLike } from './compat.js';
+import { buildIdMatchFilter, isPgErrorCode, resolveExternalIdMap, toIdLike } from './compat.js';
 import { PgAuthRepository } from './tenants.pg.js';
 import { PgInventoryRepository } from './inventory.pg.js';
 
@@ -565,21 +566,27 @@ export class PgBillsRepository {
     ).filter((v): v is string => Boolean(v));
     if (bUuids.length === 0 && aUuids.length === 0) return [];
 
-    const rows = await withTenantPgSession(companyUuid, (tx) => {
+    const { rows, extMaps } = await withTenantPgSession(companyUuid, async (tx) => {
       const orClauses: SQL[] = [];
       if (bUuids.length > 0) orClauses.push(inArray(payRecords.billId, bUuids));
       if (aUuids.length > 0) orClauses.push(inArray(payRecords.sourceAssignmentId, aUuids));
-      return tx
+      const matched = await tx
         .select()
         .from(payRecords)
         .where(and(eq(payRecords.companyId, companyUuid), or(...orClauses)));
+      const [workerMap, billMap, assignMap] = await Promise.all([
+        resolveExternalIdMap(tx, workers, companyUuid, matched.map((r) => r.workerId)),
+        resolveExternalIdMap(tx, bills, companyUuid, matched.map((r) => r.billId)),
+        resolveExternalIdMap(tx, materialAssignments, companyUuid, matched.map((r) => r.sourceAssignmentId)),
+      ]);
+      return { rows: matched, extMaps: { workerMap, billMap, assignMap } };
     });
     return rows.map((r) => ({
       _id: toIdLike(r.id, r.legacyMongoId),
       company_id: legacyCompanyId,
-      worker_id: r.workerId,
-      bill_id: r.billId,
-      source_assignment_id: r.sourceAssignmentId,
+      worker_id: extMaps.workerMap.get(r.workerId) ?? r.workerId,
+      bill_id: r.billId ? (extMaps.billMap.get(r.billId) ?? r.billId) : null,
+      source_assignment_id: r.sourceAssignmentId ? (extMaps.assignMap.get(r.sourceAssignmentId) ?? r.sourceAssignmentId) : null,
       units_produced: fromNumeric(r.unitsProduced),
       rate_per_unit: fromNumeric(r.ratePerUnit),
       amount_paid: fromNumeric(r.amountPaid),

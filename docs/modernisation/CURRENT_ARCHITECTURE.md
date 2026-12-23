@@ -1,6 +1,6 @@
 # InsightLoop: Current Architecture Baseline (Phase 0)
 
-**Status:** VERIFIED IN CODEBASE (`ab5d2347dc865efddf489199ce6b9e3860b78470`)  
+**Status:** TESTED / HISTORICAL BASELINE (`ab5d2347dc865efddf489199ce6b9e3860b78470`; Replaced by Modernised Architecture in `TARGET_ARCHITECTURE.md`)  
 **Scope:** Monorepo (`packages/shared`, `apps/api`, `apps/web`), Deployment Blueprints, Security & Quality Gates  
 
 ---

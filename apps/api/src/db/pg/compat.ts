@@ -1,7 +1,8 @@
 import { ObjectId } from 'mongodb';
-import { eq, or, type SQL } from 'drizzle-orm';
-import type { PgColumn } from 'drizzle-orm/pg-core';
+import { and, eq, inArray, or, type SQL } from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { isUuid } from '../migration/idMap.js';
+import type { PgDbOrTx } from '../postgres.js';
 
 /**
  * Wraps a PostgreSQL UUID (or legacy 24-hex ObjectId) into an ObjectId-compatible object
@@ -47,4 +48,34 @@ export function buildIdMatchFilter(
     return or(eq(pgIdCol, raw.toLowerCase()), eq(legacyIdCol, raw))!;
   }
   return eq(legacyIdCol, raw);
+}
+
+/**
+ * Resolves PostgreSQL internal UUID foreign keys back to external API IDs
+ * (`legacyMongoId` if present for migrated/pre-assigned documents, else the PG UUID).
+ */
+export async function resolveExternalIdMap(
+  tx: PgDbOrTx,
+  table: PgTable & { id: PgColumn; legacyMongoId: PgColumn; companyId: PgColumn },
+  companyUuid: string,
+  ids: (string | null | undefined)[]
+): Promise<Map<string, string>> {
+  const uniqueIds = Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
+  const map = new Map<string, string>();
+  if (uniqueIds.length === 0) return map;
+
+  const rows = await tx
+    .select({
+      id: table.id,
+      legacyMongoId: table.legacyMongoId,
+    })
+    .from(table)
+    .where(and(eq(table.companyId, companyUuid), inArray(table.id, uniqueIds)));
+
+  for (const r of rows) {
+    const idStr = String(r.id);
+    const extStr = r.legacyMongoId ? String(r.legacyMongoId) : idStr;
+    map.set(idStr, extStr);
+  }
+  return map;
 }

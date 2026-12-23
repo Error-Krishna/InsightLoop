@@ -7,8 +7,8 @@ import { getScopeCompanyId } from '../../types/tenant.js';
 import { fromNumeric, toMoneyString, toQtyString } from '../../utils/decimal.js';
 import { resolveCompanyPgUuid, resolveMigratedEntityUuid } from '../migration/idMap.js';
 import { withTenantPgSession } from '../postgres.js';
-import { materialAssignments, payRecords, workers } from '../schema/index.js';
-import { buildIdMatchFilter, idToString, toIdLike } from './compat.js';
+import { bills, inventoryItems, materialAssignments, payRecords, workers } from '../schema/index.js';
+import { buildIdMatchFilter, idToString, resolveExternalIdMap, toIdLike } from './compat.js';
 import { PgBillsRepository } from './bills.pg.js';
 
 function mapWorkerRow(row: typeof workers.$inferSelect, legacyCompanyId: string): WorkerDoc {
@@ -27,26 +27,38 @@ function mapWorkerRow(row: typeof workers.$inferSelect, legacyCompanyId: string)
   };
 }
 
-function mapAssignmentRow(row: typeof materialAssignments.$inferSelect, legacyCompanyId: string): MaterialAssignmentDoc {
+interface AssignmentExternalMaps {
+  workers?: Map<string, string>;
+  bills?: Map<string, string>;
+  items?: Map<string, string>;
+  payRecords?: Map<string, string>;
+}
+
+function mapAssignmentRow(
+  row: typeof materialAssignments.$inferSelect,
+  legacyCompanyId: string,
+  maps?: AssignmentExternalMaps
+): MaterialAssignmentDoc {
+  const extWorkerId = maps?.workers?.get(row.workerId) ?? row.workerId;
   return {
     _id: toIdLike(row.id, row.legacyMongoId),
     company_id: legacyCompanyId,
-    worker_id: row.workerId,
-    worker: toIdLike(row.workerId),
-    bill_id: row.billId ?? null,
+    worker_id: extWorkerId,
+    worker: toIdLike(row.workerId, extWorkerId !== row.workerId ? extWorkerId : null),
+    bill_id: row.billId ? (maps?.bills?.get(row.billId) ?? row.billId) : null,
     material_name: row.materialName,
     quantity: fromNumeric(row.quantity),
     price_per_unit: fromNumeric(row.pricePerUnit),
     unit: row.unit ?? undefined,
     status: row.status as MaterialAssignmentDoc['status'],
     wage_amount: fromNumeric(row.wageAmount),
-    pay_record_id: row.payRecordId ?? null,
+    pay_record_id: row.payRecordId ? (maps?.payRecords?.get(row.payRecordId) ?? row.payRecordId) : null,
     synced_to_inventory: row.syncedToInventory,
     notes: row.notes ?? undefined,
     assignment_date: row.assignmentDate,
     completed_at: row.completedAt ?? null,
     wastage_quantity: row.wastageQuantity != null ? fromNumeric(row.wastageQuantity) : null,
-    raw_item_id: row.rawItemId ?? null,
+    raw_item_id: row.rawItemId ? (maps?.items?.get(row.rawItemId) ?? row.rawItemId) : null,
     raw_item_name: row.rawItemName ?? undefined,
     raw_unit: row.rawUnit ?? undefined,
     raw_per_unit: row.rawPerUnit != null ? fromNumeric(row.rawPerUnit) : undefined,
@@ -54,22 +66,35 @@ function mapAssignmentRow(row: typeof materialAssignments.$inferSelect, legacyCo
     raw_issued_quantity: row.rawIssuedQuantity != null ? fromNumeric(row.rawIssuedQuantity) : 0,
     raw_returned_quantity: row.rawReturnedQuantity != null ? fromNumeric(row.rawReturnedQuantity) : 0,
     produced_quantity: row.producedQuantity != null ? fromNumeric(row.producedQuantity) : 0,
-    finished_item_id: row.finishedItemId ?? null,
+    finished_item_id: row.finishedItemId ? (maps?.items?.get(row.finishedItemId) ?? row.finishedItemId) : null,
     batches: (row.batches as MaterialAssignmentDoc['batches']) ?? undefined,
     created_at: row.createdAt,
     updated_at: row.updatedAt,
   };
 }
 
-function mapPayRecordRow(row: typeof payRecords.$inferSelect, legacyCompanyId: string): PayRecordDoc {
+interface PayRecordExternalMaps {
+  workers?: Map<string, string>;
+  bills?: Map<string, string>;
+  assignments?: Map<string, string>;
+}
+
+function mapPayRecordRow(
+  row: typeof payRecords.$inferSelect,
+  legacyCompanyId: string,
+  maps?: PayRecordExternalMaps
+): PayRecordDoc {
+  const extWorkerId = maps?.workers?.get(row.workerId) ?? row.workerId;
   return {
     _id: toIdLike(row.id, row.legacyMongoId),
     company_id: legacyCompanyId,
-    worker_id: row.workerId,
-    worker: toIdLike(row.workerId),
+    worker_id: extWorkerId,
+    worker: toIdLike(row.workerId, extWorkerId !== row.workerId ? extWorkerId : null),
     product_name: row.productName ?? undefined,
-    bill_id: row.billId ?? null,
-    source_assignment_id: row.sourceAssignmentId ?? null,
+    bill_id: row.billId ? (maps?.bills?.get(row.billId) ?? row.billId) : null,
+    source_assignment_id: row.sourceAssignmentId
+      ? (maps?.assignments?.get(row.sourceAssignmentId) ?? row.sourceAssignmentId)
+      : null,
     units_produced: fromNumeric(row.unitsProduced),
     rate_per_unit: fromNumeric(row.ratePerUnit),
     amount_paid: fromNumeric(row.amountPaid),
@@ -82,6 +107,39 @@ function mapPayRecordRow(row: typeof payRecords.$inferSelect, legacyCompanyId: s
 }
 
 export class PgWorkersRepository {
+  private static async hydrateAssignments(
+    companyUuid: string,
+    legacyCompanyId: string,
+    rows: typeof materialAssignments.$inferSelect[]
+  ): Promise<MaterialAssignmentDoc[]> {
+    if (rows.length === 0) return [];
+    const maps = await withTenantPgSession(companyUuid, async (tx) => ({
+      workers: await resolveExternalIdMap(tx, workers, companyUuid, rows.map((r) => r.workerId)),
+      bills: await resolveExternalIdMap(tx, bills, companyUuid, rows.map((r) => r.billId)),
+      items: await resolveExternalIdMap(
+        tx,
+        inventoryItems,
+        companyUuid,
+        rows.flatMap((r) => [r.rawItemId, r.finishedItemId])
+      ),
+      payRecords: await resolveExternalIdMap(tx, payRecords, companyUuid, rows.map((r) => r.payRecordId)),
+    }));
+    return rows.map((r) => mapAssignmentRow(r, legacyCompanyId, maps));
+  }
+
+  private static async hydratePayRecords(
+    companyUuid: string,
+    legacyCompanyId: string,
+    rows: typeof payRecords.$inferSelect[]
+  ): Promise<PayRecordDoc[]> {
+    if (rows.length === 0) return [];
+    const maps = await withTenantPgSession(companyUuid, async (tx) => ({
+      workers: await resolveExternalIdMap(tx, workers, companyUuid, rows.map((r) => r.workerId)),
+      bills: await resolveExternalIdMap(tx, bills, companyUuid, rows.map((r) => r.billId)),
+      assignments: await resolveExternalIdMap(tx, materialAssignments, companyUuid, rows.map((r) => r.sourceAssignmentId)),
+    }));
+    return rows.map((r) => mapPayRecordRow(r, legacyCompanyId, maps));
+  }
   private static async requireCompanyUuid(scope: TenantScope): Promise<{ companyUuid: string; legacyCompanyId: string }> {
     const legacyCompanyId = getScopeCompanyId(scope);
     const companyUuid = await resolveCompanyPgUuid(legacyCompanyId);
@@ -167,15 +225,18 @@ export class PgWorkersRepository {
 
   static async findAssignments(scope: TenantScope, filter: Record<string, unknown> = {}): Promise<MaterialAssignmentDoc[]> {
     const { companyUuid, legacyCompanyId } = await this.requireCompanyUuid(scope);
+    const filterBillUuid =
+      typeof filter.bill_id === 'string' ? await resolveMigratedEntityUuid('bills', filter.bill_id) : undefined;
+    if (typeof filter.bill_id === 'string' && !filterBillUuid) return [];
     const rows = await withTenantPgSession(companyUuid, (tx) => {
       const clauses: SQL[] = [eq(materialAssignments.companyId, companyUuid)];
       if (typeof filter.status === 'string') clauses.push(eq(materialAssignments.status, filter.status));
-      if (typeof filter.bill_id === 'string') {
-        clauses.push(sql`${materialAssignments.billId}::text = ${filter.bill_id}`);
+      if (filterBillUuid) {
+        clauses.push(eq(materialAssignments.billId, filterBillUuid));
       }
       return tx.select().from(materialAssignments).where(and(...clauses)).orderBy(desc(materialAssignments.assignmentDate));
     });
-    return rows.map((r) => mapAssignmentRow(r, legacyCompanyId));
+    return this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
   }
 
   static async findAssignmentsByWorker(scope: TenantScope, workerId: string): Promise<MaterialAssignmentDoc[]> {
@@ -189,7 +250,7 @@ export class PgWorkersRepository {
         .where(and(eq(materialAssignments.companyId, companyUuid), eq(materialAssignments.workerId, wUuid)))
         .orderBy(desc(materialAssignments.assignmentDate))
     );
-    return rows.map((r) => mapAssignmentRow(r, legacyCompanyId));
+    return this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
   }
 
   static async findAssignmentById(scope: TenantScope, id: ObjectId | string): Promise<MaterialAssignmentDoc | null> {
@@ -206,7 +267,8 @@ export class PgWorkersRepository {
         )
         .limit(1)
     );
-    return rows[0] ? mapAssignmentRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async insertAssignment(
@@ -260,7 +322,8 @@ export class PgWorkersRepository {
         })
         .returning()
     );
-    return mapAssignmentRow(inserted, legacyCompanyId);
+    const [hydrated] = await this.hydrateAssignments(companyUuid, legacyCompanyId, [inserted]);
+    return hydrated;
   }
 
   static async updateAssignment(
@@ -307,7 +370,8 @@ export class PgWorkersRepository {
         )
         .returning()
     );
-    return rows[0] ? mapAssignmentRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async addBatchToAssignment(
@@ -332,7 +396,8 @@ export class PgWorkersRepository {
         )
         .returning()
     );
-    return rows[0] ? mapAssignmentRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async findOpenAssignmentsByWorker(scope: TenantScope, workerId: string): Promise<MaterialAssignmentDoc[]> {
@@ -351,7 +416,7 @@ export class PgWorkersRepository {
           )
         )
     );
-    return rows.map((r) => mapAssignmentRow(r, legacyCompanyId));
+    return this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
   }
 
   static async findActiveAssignmentsForBill(scope: TenantScope, billId: string): Promise<MaterialAssignmentDoc[]> {
@@ -370,7 +435,7 @@ export class PgWorkersRepository {
           )
         )
     );
-    return rows.map((r) => mapAssignmentRow(r, legacyCompanyId));
+    return this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
   }
 
   static async addRawIssue(
@@ -399,7 +464,8 @@ export class PgWorkersRepository {
         )
         .returning()
     );
-    return rows[0] ? mapAssignmentRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async addBatchWithRaceCheck(
@@ -431,7 +497,8 @@ export class PgWorkersRepository {
         )
         .returning()
     );
-    return rows[0] ? mapAssignmentRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async markBatchSynced(
@@ -483,7 +550,8 @@ export class PgWorkersRepository {
         )
         .returning()
     );
-    return rows[0] ? mapAssignmentRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydrateAssignments(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async claimBatchSync(
@@ -596,7 +664,7 @@ export class PgWorkersRepository {
       if (typeof filter.paid === 'boolean') clauses.push(eq(payRecords.paid, filter.paid));
       return tx.select().from(payRecords).where(and(...clauses)).orderBy(desc(payRecords.recordDate));
     });
-    return rows.map((r) => mapPayRecordRow(r, legacyCompanyId));
+    return this.hydratePayRecords(companyUuid, legacyCompanyId, rows);
   }
 
   static async findPaymentsByWorker(scope: TenantScope, workerId: string): Promise<PayRecordDoc[]> {
@@ -610,7 +678,7 @@ export class PgWorkersRepository {
         .where(and(eq(payRecords.companyId, companyUuid), eq(payRecords.workerId, wUuid)))
         .orderBy(desc(payRecords.recordDate))
     );
-    return rows.map((r) => mapPayRecordRow(r, legacyCompanyId));
+    return this.hydratePayRecords(companyUuid, legacyCompanyId, rows);
   }
 
   static async findPaymentById(scope: TenantScope, id: ObjectId | string): Promise<PayRecordDoc | null> {
@@ -622,7 +690,8 @@ export class PgWorkersRepository {
         .where(and(eq(payRecords.companyId, companyUuid), buildIdMatchFilter(payRecords.id, payRecords.legacyMongoId, id)))
         .limit(1)
     );
-    return rows[0] ? mapPayRecordRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydratePayRecords(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async insertPayment(scope: TenantScope, doc: Omit<PayRecordDoc, '_id' | 'company_id'>): Promise<PayRecordDoc> {
@@ -656,7 +725,8 @@ export class PgWorkersRepository {
         })
         .returning()
     );
-    return mapPayRecordRow(inserted, legacyCompanyId);
+    const [hydrated] = await this.hydratePayRecords(companyUuid, legacyCompanyId, [inserted]);
+    return hydrated;
   }
 
   static async updatePayment(
@@ -677,7 +747,8 @@ export class PgWorkersRepository {
         .where(and(eq(payRecords.companyId, companyUuid), buildIdMatchFilter(payRecords.id, payRecords.legacyMongoId, id)))
         .returning()
     );
-    return rows[0] ? mapPayRecordRow(rows[0], legacyCompanyId) : null;
+    const [hydrated] = await this.hydratePayRecords(companyUuid, legacyCompanyId, rows);
+    return hydrated ?? null;
   }
 
   static async deletePaymentsByWorker(scope: TenantScope, workerId: string): Promise<void> {
