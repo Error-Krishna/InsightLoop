@@ -116,16 +116,17 @@ export async function subscribeWsCoordinationEvents(
   const url = (env.REDIS_URL || '').trim();
   if (!url) return false;
   if (!redisSubscriber) {
-    redisSubscriber = new Redis(url, {
+    const sub = new Redis(url, {
       maxRetriesPerRequest: null,
       connectTimeout: 5000,
       enableReadyCheck: true,
+      lazyConnect: true,
       retryStrategy: buildRedisRetryStrategy,
     });
-    redisSubscriber.on('error', (err: unknown) => {
+    sub.on('error', (err: unknown) => {
       logger.error({ err }, 'Redis WS subscriber error');
     });
-    redisSubscriber.on('message', (_channel: string, raw: string) => {
+    sub.on('message', (_channel: string, raw: string) => {
       try {
         const parsed = JSON.parse(raw) as CoordinatedWsMessage;
         if (parsed.instanceId === INSTANCE_ID) return;
@@ -134,7 +135,15 @@ export async function subscribeWsCoordinationEvents(
         // SILENT-FALLBACK-REASON: Malformed pub/sub payloads are ignored without crashing subscriber
       }
     });
-    await redisSubscriber.subscribe(WS_COORDINATION_CHANNEL);
+    try {
+      await sub.connect();
+      await sub.subscribe(WS_COORDINATION_CHANNEL);
+      redisSubscriber = sub;
+    } catch (err: unknown) {
+      logger.warn({ err }, 'Redis WS subscriber unavailable; continuing in single-instance WS mode');
+      sub.disconnect();
+      return false;
+    }
   }
   return true;
 }
