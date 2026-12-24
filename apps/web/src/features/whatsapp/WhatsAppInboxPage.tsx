@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Bot,
@@ -15,9 +16,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
+import { useWhatsAppFeatureStatus, WhatsAppInDevBadge, WhatsAppInDevBanner } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
-import { getAccessToken, getCurrentUser } from "../../lib/auth";
-import { WebSocketClient } from "../../lib/ws";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
+import { useDebouncedValue } from "../../lib/useDebouncedValue";
+import { useTenantWsEvent } from "../../lib/wsHub";
 
 export interface ConversationSummary {
   id: string;
@@ -102,17 +105,15 @@ export interface ConversationDetailResponse {
   }[];
 }
 
-export default function WhatsAppInboxPage() {
+function WhatsAppInboxPage() {
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
-
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [selectedDetail, setSelectedDetail] = useState<ConversationDetailResponse | null>(null);
-  const [loadingList, setLoadingList] = useState(true);
-  const [loadingDetail, setLoadingDetail] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
 
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const [flushedSearch, setFlushedSearch] = useState<string | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [intentFilter, setIntentFilter] = useState("");
 
@@ -120,80 +121,112 @@ export default function WhatsAppInboxPage() {
   const [sendMode, setSendMode] = useState<"text" | "template">("text");
   const [templateName, setTemplateName] = useState("hello_world");
   const [sending, setSending] = useState(false);
+  const { isInDevelopment } = useWhatsAppFeatureStatus();
+  const wsFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingConvIdsRef = useRef<Set<string>>(new Set());
 
-  async function loadConversations() {
-    setLoadingList(true);
-    setListError(null);
-    try {
+  const effectiveSearch = (flushedSearch ?? debouncedSearch).trim();
+
+  const listQueryKey = queryKeys.whatsapp.conversations(tenantKey, {
+    search: effectiveSearch,
+    unread: unreadOnly,
+    intent: intentFilter,
+  });
+
+  const conversationsQuery = useQuery({
+    queryKey: listQueryKey,
+    queryFn: async () => {
       const params: Record<string, string> = {};
-      if (search.trim()) params.search = search.trim();
+      if (effectiveSearch) params.search = effectiveSearch;
       if (unreadOnly) params.unreadOnly = "true";
       if (intentFilter) params.intent = intentFilter;
       const res = await api.get<ConversationSummary[]>("/whatsapp/conversations/", { params });
-      const list = Array.isArray(res.data) ? res.data : [];
-      setConversations(list);
-      if (!conversationId && list.length > 0 && !selectedDetail) {
-        await loadDetail(list[0].id);
-      }
-    } catch {
-      const msg = "Failed to load WhatsApp conversations";
-      setListError(msg);
-      toast.error(msg);
-    } finally {
-      setLoadingList(false);
-    }
-  }
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
 
-  async function loadDetail(targetId: string) {
-    setLoadingDetail(true);
-    try {
-      const res = await api.get<ConversationDetailResponse>(`/whatsapp/conversations/${targetId}/messages/`);
-      setSelectedDetail(res.data);
-      if (res.data?.conversation && !res.data.conversation.service_window_open) {
-        setSendMode("template");
-      } else {
-        setSendMode("text");
-      }
-      setConversations((prev) =>
-        prev.map((c) => (c.id === targetId ? { ...c, unread_count: 0 } : c))
+  const conversations = conversationsQuery.data ?? [];
+  const activeConversationId = conversationId || conversations[0]?.id || "";
+
+  const detailQuery = useQuery({
+    queryKey: queryKeys.whatsapp.conversation(tenantKey, activeConversationId),
+    enabled: Boolean(activeConversationId),
+    queryFn: async () => {
+      const res = await api.get<ConversationDetailResponse>(
+        `/whatsapp/conversations/${activeConversationId}/messages/`
       );
-    } catch {
-      toast.error("Failed to load conversation messages");
-    } finally {
-      setLoadingDetail(false);
+      if (res.data?.conversation) {
+        queryClient.setQueryData<ConversationSummary[]>(listQueryKey, (prev) =>
+          Array.isArray(prev)
+            ? prev.map((c) => (c.id === activeConversationId ? { ...c, unread_count: 0 } : c))
+            : prev
+        );
+      }
+      return res.data;
+    },
+  });
+
+  const selectedDetail = detailQuery.data ?? null;
+  const loadingList = conversationsQuery.isLoading;
+  const loadingDetail = detailQuery.isLoading;
+  const listError = conversationsQuery.isError ? "Failed to load WhatsApp conversations" : null;
+
+  useEffect(() => {
+    if (conversationsQuery.isError) {
+      toast.error("Failed to load WhatsApp conversations");
     }
+  }, [conversationsQuery.isError]);
+
+  useEffect(() => {
+    if (detailQuery.isError) {
+      toast.error("Failed to load conversation messages");
+    }
+  }, [detailQuery.isError]);
+
+  useEffect(() => {
+    if (selectedDetail?.conversation && !selectedDetail.conversation.service_window_open) {
+      setSendMode("template");
+    } else if (selectedDetail?.conversation) {
+      setSendMode("text");
+    }
+  }, [selectedDetail?.conversation]);
+
+  async function loadConversations() {
+    setFlushedSearch(search);
+    await conversationsQuery.refetch();
   }
 
-  useEffect(() => {
-    void loadConversations();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: explicit filter changes reload conversations
-  }, [unreadOnly, intentFilter]);
-
-  useEffect(() => {
-    if (conversationId) {
-      void loadDetail(conversationId);
+  useTenantWsEvent("whatsapp", (payload) => {
+    const type = payload.type || "";
+    if (
+      type &&
+      type !== "whatsapp.message_created" &&
+      type !== "whatsapp.message_received" &&
+      type !== "whatsapp.message_status" &&
+      type !== "whatsapp.proposal_updated"
+    ) {
+      return;
     }
-  }, [conversationId]);
+    if (typeof payload.conversationId === "string" && payload.conversationId) {
+      pendingConvIdsRef.current.add(payload.conversationId);
+    }
+    if (wsFlushTimerRef.current) clearTimeout(wsFlushTimerRef.current);
+    wsFlushTimerRef.current = setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.whatsapp.conversations(tenantKey) });
+      for (const convId of pendingConvIdsRef.current) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.whatsapp.conversation(tenantKey, convId),
+        });
+      }
+      pendingConvIdsRef.current.clear();
+    }, 150);
+  });
 
   useEffect(() => {
-    const user = getCurrentUser();
-    const token = getAccessToken();
-    if (!user?.company_id || !token) return;
-    const wsClient = new WebSocketClient(`/ws/whatsapp/${user.company_id}/?token=${encodeURIComponent(token)}`, {
-      maxRetries: 5,
-    });
-    wsClient.on("message", () => {
-      void loadConversations();
-      if (conversationId) {
-        void loadDetail(conversationId);
-      }
-    });
-    wsClient.connect();
     return () => {
-      wsClient.close();
+      if (wsFlushTimerRef.current) clearTimeout(wsFlushTimerRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: subscribe once per active conversation route
-  }, [conversationId]);
+  }, []);
 
   async function handleSendReply(e: React.FormEvent) {
     e.preventDefault();
@@ -214,8 +247,12 @@ export default function WhatsAppInboxPage() {
       });
       setReplyText("");
       toast.success("Message sent");
-      await loadDetail(selectedDetail.conversation.id);
-      await loadConversations();
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.whatsapp.conversation(tenantKey, selectedDetail.conversation.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.whatsapp.conversations(tenantKey),
+      });
     } catch (err: unknown) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       toast.error(detail ?? "Failed to send message");
@@ -239,9 +276,19 @@ export default function WhatsAppInboxPage() {
 
   return (
     <div className="space-y-4">
+      {isInDevelopment && (
+        <WhatsAppInDevBanner
+          compact
+          title="WhatsApp Inbox — In Development"
+          description="Live WhatsApp message delivery and webhooks are disabled while Meta Cloud API integration is in development. Historical test/sandbox logs remain viewable in read-only mode."
+        />
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">WhatsApp Inbox</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">WhatsApp Inbox</h1>
+            {isInDevelopment && <WhatsAppInDevBadge />}
+          </div>
           <p className="text-sm text-slate-500">
             View customer conversations, media attachments, AI classifications, and pending order proposals.
           </p>
@@ -251,7 +298,7 @@ export default function WhatsAppInboxPage() {
             to="/settings/integrations/whatsapp"
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            Connection Setup
+            Integration Status
           </Link>
           <button
             type="button"
@@ -281,7 +328,10 @@ export default function WhatsAppInboxPage() {
                 <input
                   type="text"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setFlushedSearch(null);
+                    setSearch(e.target.value);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void loadConversations();
                   }}
@@ -345,7 +395,11 @@ export default function WhatsAppInboxPage() {
                     type="button"
                     onClick={() => {
                       void navigate(`/whatsapp/${conv.id}`);
-                      void loadDetail(conv.id);
+                      if (conv.id === activeConversationId) {
+                        void queryClient.invalidateQueries({
+                          queryKey: queryKeys.whatsapp.conversation(tenantKey, conv.id),
+                        });
+                      }
                     }}
                     className={`w-full py-3 px-2 text-left transition rounded-xl ${
                       isSelected ? "bg-[#EEF2FF]" : "hover:bg-slate-50"
@@ -489,7 +543,7 @@ export default function WhatsAppInboxPage() {
                 <div className="flex items-center gap-2 text-xs">
                   <button
                     type="button"
-                    disabled={!activeConv.service_window_open}
+                    disabled={isInDevelopment || !activeConv.service_window_open}
                     onClick={() => setSendMode("text")}
                     className={`rounded-lg px-2.5 py-1 font-semibold ${
                       sendMode === "text" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"
@@ -499,10 +553,11 @@ export default function WhatsAppInboxPage() {
                   </button>
                   <button
                     type="button"
+                    disabled={isInDevelopment}
                     onClick={() => setSendMode("template")}
                     className={`rounded-lg px-2.5 py-1 font-semibold ${
                       sendMode === "template" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
+                    } disabled:opacity-40`}
                   >
                     Approved Template
                   </button>
@@ -511,26 +566,32 @@ export default function WhatsAppInboxPage() {
                 {sendMode === "template" ? (
                   <input
                     type="text"
+                    disabled={isInDevelopment}
                     value={templateName}
                     onChange={(e) => setTemplateName(e.target.value)}
                     placeholder="Approved template name (e.g. hello_world)"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-50"
                   />
                 ) : (
                   <textarea
                     rows={2}
+                    disabled={isInDevelopment}
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
-                    placeholder="Type reply within 24h customer window..."
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none"
+                    placeholder={
+                      isInDevelopment
+                        ? "WhatsApp messaging is currently in development (reply disabled)"
+                        : "Type reply within 24h customer window..."
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                   />
                 )}
 
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    disabled={sending}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    disabled={sending || isInDevelopment}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Send className="h-3.5 w-3.5" />
                     {sending ? "Sending..." : sendMode === "template" ? "Send Template" : "Send Reply"}
@@ -622,3 +683,6 @@ export default function WhatsAppInboxPage() {
     </div>
   );
 }
+
+const WrappedWhatsAppInboxPage = withQueryBoundary(WhatsAppInboxPage);
+export default WrappedWhatsAppInboxPage;

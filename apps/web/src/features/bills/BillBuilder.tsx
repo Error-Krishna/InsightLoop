@@ -199,7 +199,7 @@ export default function BillBuilder({ billType }: BillBuilderProps) {
               placeholder="123 Main St, City"
             />
             <FieldInput
-              label="Buyer Phone (for WhatsApp)"
+              label="Buyer Phone"
               value={form.buyer_phone}
               onChange={(v) => setForm((c) => ({ ...c, buyer_phone: v }))}
               placeholder="9876543210"
@@ -296,7 +296,7 @@ export default function BillBuilder({ billType }: BillBuilderProps) {
                     <button
                       type="button"
                       onClick={() => removeProduct(i)}
-                      className="flex items-center justify-center rounded-xl border border-rose-150 bg-white p-2 text-rose-500 shadow-2xs transition hover:bg-rose-50 lg:mt-0"
+                      className="flex items-center justify-center rounded-xl border border-rose-200 bg-white p-2 text-rose-500 shadow-2xs transition hover:bg-rose-50 lg:mt-0"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

@@ -1,11 +1,32 @@
 import { ObjectId, type Document, type Filter } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgDashboardRepository } from '../../db/pg/dashboardAndAi.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
-export class DashboardRepository {
+class MongoDashboardRepository {
   static async findBills(scope: TenantScope, filter: Filter<Document> = {}, projection: Document = {}): Promise<Document[]> {
     const col = getCollection('bills');
     return col.find({ ...filter, company_id: scope.companyId }, { projection }).toArray();
+  }
+
+  static async findLinkedAssignmentIds(scope: TenantScope): Promise<string[]> {
+    const col = getCollection('bills');
+    const docs = await col
+      .find(
+        { company_id: scope.companyId, worker_assignment_ids: { $exists: true, $ne: [] } },
+        { projection: { worker_assignment_ids: 1 } }
+      )
+      .toArray();
+    const ids = new Set<string>();
+    for (const b of docs) {
+      const arr = (b as { worker_assignment_ids?: unknown[] }).worker_assignment_ids;
+      if (!Array.isArray(arr)) continue;
+      for (const aid of arr) {
+        if (typeof aid === 'string' && aid) ids.add(aid);
+      }
+    }
+    return Array.from(ids);
   }
 
   static async aggregateBills(scope: TenantScope, pipeline: Document[]): Promise<Document[]> {
@@ -64,3 +85,9 @@ export class DashboardRepository {
     return col.find({ company_id: scope.companyId }).sort({ date: -1 }).toArray();
   }
 }
+
+export const DashboardRepository = createModuleRepoProxy(
+  'dashboard',
+  MongoDashboardRepository,
+  PgDashboardRepository
+);

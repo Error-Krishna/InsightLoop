@@ -1,13 +1,20 @@
+import type { Db } from 'mongodb';
 import http from 'node:http';
 import { app } from './app.js';
 import { env } from './config/env.js';
 import { connectMongo, closeMongo } from './db/mongo.js';
+import { closePostgres, connectPostgres, isPgConfigured } from './db/postgres.js';
 import { closeRedis } from './db/redis.js';
 import { setupWebSocketGateway, closeWebSockets } from './ws/gateway.js';
-import { assertStartupInvariants } from './config/startupInvariants.js';
+import { assertRuntimeStartupInvariants } from './config/startupInvariants.js';
+import { ensureRedisReady } from './db/redis.js';
+import { isQueueSystemEnabled, startBullMqWorkers, stopQueuesAndWorkers } from './queues/queue.config.js';
 import { logger } from './utils/logger.js';
 
 const server = http.createServer(app);
+server.requestTimeout = env.HTTP_REQUEST_TIMEOUT_MS;
+server.headersTimeout = env.HTTP_REQUEST_TIMEOUT_MS + 5000;
+server.keepAliveTimeout = 65000;
 
 // Attach WebSocket gateway
 setupWebSocketGateway(server);
@@ -42,13 +49,17 @@ export async function gracefulShutdown(signal: string): Promise<void> {
     // Allow in-flight closed connection handlers to settle
     await new Promise((r) => setTimeout(r, 100));
 
-    // 3. Close MongoDB connection pool
+    // 3. Stop BullMQ queues & workers cleanly before database disconnect
+    await stopQueuesAndWorkers();
+
+    // 4. Close MongoDB connection pool
     await closeMongo();
     logger.info('MongoDB connection closed');
 
-    // 4. Close Redis connection if active
+    // 5. Close PostgreSQL and Redis connections if active
+    await closePostgres();
     await closeRedis();
-    logger.info('Redis connection closed');
+    logger.info('PostgreSQL and Redis connections closed');
 
     clearTimeout(shutdownTimeout);
     logger.info('Graceful shutdown completed successfully');
@@ -79,10 +90,20 @@ process.on('SIGINT', () => {
 });
 
 async function start() {
-  const db = await connectMongo();
-  await assertStartupInvariants(db);
+  let mongoDb: Db | null = null;
+  if (env.DB_BACKEND !== 'postgres') {
+    mongoDb = await connectMongo();
+  }
+  if (env.DB_BACKEND === 'postgres' || isPgConfigured()) {
+    await connectPostgres();
+  }
+  await assertRuntimeStartupInvariants(mongoDb);
+  await ensureRedisReady();
+  if (env.RUN_EMBEDDED_WORKERS && isQueueSystemEnabled()) {
+    startBullMqWorkers();
+  }
   server.listen(env.PORT, env.HOST, () => {
-    logger.info({ host: env.HOST, port: env.PORT }, 'InsightLoop Node API listening');
+    logger.info({ host: env.HOST, port: env.PORT, dbBackend: env.DB_BACKEND }, 'InsightLoop Node API listening');
   });
 }
 

@@ -1,5 +1,8 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { LoginSchema, type LoginInput } from "@insightloop/shared";
 import { toast } from "sonner";
 import api from "../../lib/api";
 import { setSession, User } from "../../lib/auth";
@@ -16,11 +19,18 @@ interface LoginResponse {
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [form, setForm] = useState({ email: "", password: "" });
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  const {
+    register,
+    handleSubmit: handleFormSubmit,
+    formState: { errors },
+  } = useForm<Record<string, string>, unknown, LoginInput>({
+    resolver: zodResolver(LoginSchema) as never,
+    defaultValues: { email: "", password: "" },
+  });
+
+  async function onSubmit(form: LoginInput) {
     setLoading(true);
     try {
       const { data } = await api.post<LoginResponse>("/auth/login/", form);
@@ -57,7 +67,7 @@ export default function LoginPage() {
           <p className="text-xl font-bold tracking-tight text-slate-900">InsightLoop</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="rounded-3xl bg-white p-8 sm:p-10 shadow-[0_10px_35px_-5px_rgba(15,23,42,0.06),0_2px_10px_rgba(15,23,42,0.02)] border border-slate-100">
+        <form onSubmit={handleFormSubmit(onSubmit)} className="rounded-3xl bg-white p-8 sm:p-10 shadow-[0_10px_35px_-5px_rgba(15,23,42,0.06),0_2px_10px_rgba(15,23,42,0.02)] border border-slate-100">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Sign in to InsightLoop</h1>
           <p className="mt-2 text-sm text-slate-500">Use your company account to access analytics and operations.</p>
           
@@ -68,10 +78,12 @@ export default function LoginPage() {
                 type="email"
                 required
                 placeholder="name@company.com"
-                value={form.email}
-                onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))}
+                {...register("email")}
                 className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm font-medium text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100 outline-none transition-all"
               />
+              {errors.email?.message && (
+                <span className="mt-1 block text-xs font-medium normal-case tracking-normal text-rose-600">{errors.email.message}</span>
+              )}
             </label>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
               Password
@@ -79,10 +91,12 @@ export default function LoginPage() {
                 type="password"
                 required
                 placeholder="••••••••"
-                value={form.password}
-                onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))}
+                {...register("password")}
                 className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm font-medium text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100 outline-none transition-all"
               />
+              {errors.password?.message && (
+                <span className="mt-1 block text-xs font-medium normal-case tracking-normal text-rose-600">{errors.password.message}</span>
+              )}
             </label>
           </div>
 

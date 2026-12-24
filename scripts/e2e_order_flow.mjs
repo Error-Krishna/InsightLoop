@@ -920,6 +920,8 @@ async function main() {
     if (closeMongoDb) {
       await closeMongoDb();
     }
+    await import('../apps/api/dist/db/redis.js').then((m) => m.closeRedis()).catch(() => {});
+    await import('../apps/api/dist/db/postgres.js').then((m) => m.closePostgres()).catch(() => {});
   }
 }
 

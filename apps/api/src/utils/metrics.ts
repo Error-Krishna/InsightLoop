@@ -1,6 +1,6 @@
 /**
  * Aggregate in-process Prometheus counters for WhatsApp, AI Intelligence,
- * Approval Engine, and Financial Ledger operations (strictly free of PII/tokens).
+ * Approval Engine, Financial Ledger, Cache, and Background Queue operations (strictly free of PII/tokens).
  */
 export const appMetrics = {
   whatsappWebhooksTotal: 0,
@@ -14,4 +14,10 @@ export const appMetrics = {
   proposalsRejectedTotal: 0,
   proposalsFailedTotal: 0,
   ledgerReconciliationExceptionsTotal: 0,
+  redisHitsTotal: 0,
+  redisMissesTotal: 0,
+  queueJobsEnqueuedTotal: 0,
+  queueJobsCompletedTotal: 0,
+  queueJobsFailedTotal: 0,
+  pgShadowMismatchesTotal: 0,
 };

@@ -295,6 +295,8 @@ async function run() {
   if (closeMongoDb) {
     await closeMongoDb();
   }
+  await import("../apps/api/dist/db/redis.js").then((m) => m.closeRedis()).catch(() => {});
+  await import("../apps/api/dist/db/postgres.js").then((m) => m.closePostgres()).catch(() => {});
 
   if (passedChecks !== totalChecks) {
     process.exit(1);
@@ -309,5 +311,7 @@ run().catch(async (err) => {
   if (closeMongoDb) {
     await closeMongoDb();
   }
+  await import("../apps/api/dist/db/redis.js").then((m) => m.closeRedis()).catch(() => {});
+  await import("../apps/api/dist/db/postgres.js").then((m) => m.closePostgres()).catch(() => {});
   process.exit(1);
 });

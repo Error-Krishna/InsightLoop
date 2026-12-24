@@ -1,9 +1,11 @@
 import { ObjectId } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgProfileRepository } from '../../db/pg/tenants.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 import type { CompanyDoc, UserDoc } from '../auth/auth.repository.js';
 
-export class ProfileRepository {
+class MongoProfileRepository {
   static async getUserById(userId: string): Promise<UserDoc | null> {
     const usersCol = getCollection<UserDoc>('user');
     return usersCol.findOne({ _id: new ObjectId(userId) });
@@ -24,3 +26,5 @@ export class ProfileRepository {
     await companiesCol.updateOne({ company_id: scope.companyId }, { $set: update });
   }
 }
+
+export const ProfileRepository = createModuleRepoProxy('profile', MongoProfileRepository, PgProfileRepository);

@@ -41,6 +41,11 @@ This document catalogs registered Express API routes that are not directly invok
 | `ALL`  | `/api/v1/bills/kacha` | API Surface | Method rejection guard for non-POST requests to kacha creation. |
 | `POST` | `/api/v1/bills/:id/reopen-profit` | API Surface | Admin/correction endpoint to reopen confirmed profit calculation. |
 | `GET`  | `/api/v1/dashboard/overview` | API Surface | Consolidated dashboard overview payload for batch consumers. |
+| `GET`  | `/api/v1/dashboard/summary` | API Surface | Legacy standalone KPI summary endpoint preserved for API consumers; SPA uses consolidated `/overview`. |
+| `GET`  | `/api/v1/dashboard/rev-exp` | API Surface | Legacy standalone revenue-vs-expense endpoint preserved for API consumers; SPA uses consolidated `/overview`. |
+| `GET`  | `/api/v1/dashboard/profit-trends` | API Surface | Legacy standalone profit-trend endpoint preserved for API consumers; SPA uses consolidated `/overview`. |
+| `GET`  | `/api/v1/dashboard/workers` | API Surface | Legacy standalone worker-payments endpoint preserved for API consumers; SPA uses consolidated `/overview`. |
+| `GET`  | `/api/v1/dashboard/top-workers` | API Surface | Legacy standalone top-workers endpoint preserved for API consumers; SPA uses consolidated `/overview`. |
 | `GET`  | `/api/v1/dashboard/export/:type` | API Surface | CSV/Excel report streaming download endpoint for dashboard analytics. |
 | `GET`  | `/api/v1/inventory/movements` | API Surface | Audit and ledger retrieval endpoint for stock movements (raw issues, returns, production, shipments). |
 | `GET`  | `/api/v1/ai/config` | API Surface | Public capabilities and available model configuration for AI assistant. |

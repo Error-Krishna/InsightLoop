@@ -3,6 +3,8 @@ import type { AccountingClassification, JournalEntryLine } from '@insightloop/sh
 import type { BillDoc } from '../bills/bills.repository.js';
 import type { PayRecordDoc } from '../workers/workers.repository.js';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgLedgerRepository } from '../../db/pg/ledgerAndApprovals.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
 export interface FinancialJournalEntryDoc {
@@ -34,7 +36,7 @@ function isDupKey(err: unknown): boolean {
   );
 }
 
-export class LedgerRepository {
+class MongoLedgerRepository {
   static async insertEntryIdempotent(
     scope: TenantScope,
     doc: Omit<FinancialJournalEntryDoc, '_id' | 'company_id'>
@@ -101,3 +103,5 @@ export class LedgerRepository {
     });
   }
 }
+
+export const LedgerRepository = createModuleRepoProxy('ledger', MongoLedgerRepository, PgLedgerRepository);

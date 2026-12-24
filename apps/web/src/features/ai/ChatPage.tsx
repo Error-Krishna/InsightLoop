@@ -119,7 +119,7 @@ function formatAssistantMessage(payload: AssistantPayload): string {
 
 function MessageBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
-  const isError = message.type === "error";
+  const isError = message.type === "error" || message.action === "error";
 
   return (
     <div className={`flex gap-3 ${isUser ? "flex-row-reverse" : "flex-row"}`}>

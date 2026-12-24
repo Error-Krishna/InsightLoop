@@ -15,8 +15,12 @@ build/
 *.env
 .env.development
 .env.development.local
+.env.staging
+.env.staging.local
 .env.production
 .env.production.local
+.env.test.local
+scripts/migration/.checkpoint.json
 
 # Logs
 logs/
@@ -59,3 +63,4 @@ Thumbs.db
 *.pid
 *.seed
 _stale_files_safe_to_delete/
+.neon

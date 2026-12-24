@@ -67,21 +67,20 @@ describe('Profile Module Integration Suite', () => {
       .set('Authorization', `Bearer ${user.token}`);
 
     expect(settingsRes.status).toBe(200);
-    expect(settingsRes.body.workspace_settings.realtime_dashboard_refresh).toBe(true);
+    expect(settingsRes.body.workspace_settings.ai_assistant_enabled).toBe(true);
+    expect(settingsRes.body.workspace_settings.ai_notebook_enabled).toBe(true);
 
     // 4. Update Settings
     const updateSettingsRes = await request(app)
       .put('/api/v1/profile/settings')
       .set('Authorization', `Bearer ${user.token}`)
       .send({
-        realtime_dashboard_refresh: false,
         ai_assistant_enabled: false,
-        weekly_summary: false,
+        ai_notebook_enabled: false,
       });
 
     expect(updateSettingsRes.status).toBe(200);
-    expect(updateSettingsRes.body.workspace_settings.realtime_dashboard_refresh).toBe(false);
     expect(updateSettingsRes.body.workspace_settings.ai_assistant_enabled).toBe(false);
-    expect(updateSettingsRes.body.notifications.weekly_summary).toBe(false);
+    expect(updateSettingsRes.body.workspace_settings.ai_notebook_enabled).toBe(false);
   });
 });

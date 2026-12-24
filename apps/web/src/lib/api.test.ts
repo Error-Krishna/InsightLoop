@@ -79,4 +79,35 @@ describe('apps/web api.ts Client Hardening', () => {
     expect(clearSpy).toHaveBeenCalled();
     expect(replaceMock).toHaveBeenCalledWith('/login?next=%2Fdashboard%3Ftab%3Doverview');
   });
+
+  it('proactively refreshes expired access JWTs in a single flight before issuing API requests', async () => {
+    const expiredPayload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 })).toString('base64url');
+    const expiredJwt = `eyJhbGciOiJIUzI1NiJ9.${expiredPayload}.sig`;
+    let protectedCalls = 0;
+    let refreshCalls = 0;
+
+    server.use(
+      http.get('*proactive-endpoint*', ({ request }) => {
+        protectedCalls++;
+        const authHdr = request.headers.get('authorization');
+        if (authHdr === 'Bearer fresh-token') {
+          return HttpResponse.json({ ok: true });
+        }
+        return HttpResponse.json({ detail: 'Token expired' }, { status: 401 });
+      }),
+      http.post('*auth/refresh*', () => {
+        refreshCalls++;
+        return HttpResponse.json({ access: 'fresh-token' });
+      })
+    );
+
+    vi.spyOn(auth, 'getAccessToken').mockReturnValue(expiredJwt);
+    vi.spyOn(auth, 'getRefreshToken').mockReturnValue('valid-refresh-token');
+
+    const [r1, r2] = await Promise.all([api.get('/proactive-endpoint'), api.get('/proactive-endpoint')]);
+    expect(r1.data.ok).toBe(true);
+    expect(r2.data.ok).toBe(true);
+    expect(refreshCalls).toBe(1);
+    expect(protectedCalls).toBe(2);
+  });
 });

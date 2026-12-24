@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import { env } from '../../config/env.js';
 import { logger } from '../../utils/logger.js';
 import { ContactRepository } from './contact.repository.js';
+import { enqueueContactEmailJob, isQueueSystemEnabled } from '../../queues/queue.config.js';
 
 export interface ContactInput {
   name?: string;
@@ -63,6 +64,19 @@ export class ContactService {
     const adminEmail = env.ADMIN_EMAIL || defaultFrom;
 
     if (emailHost) {
+      if (isQueueSystemEnabled()) {
+        try {
+          await enqueueContactEmailJob({
+            name: data.name ?? '',
+            email: data.email ?? '',
+            message: data.message ?? '',
+          });
+          return { status: 'ok' };
+        } catch (err) {
+          logger.warn({ err }, 'Failed to enqueue contact email job; falling back to inline SMTP delivery');
+        }
+      }
+
       try {
         await sendMailSmtp({
           host: emailHost,

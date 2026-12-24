@@ -6,6 +6,8 @@ import type {
   UserRole,
 } from '@insightloop/shared';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgApprovalsRepository } from '../../db/pg/ledgerAndApprovals.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
 export interface ProposalProductLine {
@@ -112,7 +114,7 @@ function isDupKey(err: unknown): boolean {
   );
 }
 
-export class ApprovalsRepository {
+class MongoApprovalsRepository {
   static async insertProposal(
     scope: TenantScope,
     doc: Omit<BusinessActionProposalDoc, '_id' | 'company_id'>
@@ -282,3 +284,5 @@ export class ApprovalsRepository {
       .toArray();
   }
 }
+
+export const ApprovalsRepository = createModuleRepoProxy('approvals', MongoApprovalsRepository, PgApprovalsRepository);

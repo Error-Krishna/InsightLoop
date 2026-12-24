@@ -1,6 +1,8 @@
-import { Db } from 'mongodb';
+import type { Db } from 'mongodb';
+import { sql } from 'drizzle-orm';
 import { env, validateEnv } from './env.js';
 import { ensureIndexes } from '../db/mongo.js';
+import { getRootPgDb, isPgConfigured } from '../db/postgres.js';
 
 export const EXPECTED_SCHEMA_VERSION = 1;
 
@@ -18,6 +20,66 @@ const KNOWN_INSECURE_SECRETS = new Set([
   'secret',
 ]);
 
+const REQUIRED_PG_TABLES = ['companies', 'users', 'bills', 'inventory_items', 'storage_objects'] as const;
+
+export function validateStartupEnvAndJwt(options?: {
+  jwtSecret?: string;
+  nodeEnv?: string;
+  rawEnv?: NodeJS.ProcessEnv;
+}): ReturnType<typeof validateEnv> {
+  const currentEnv = options?.nodeEnv ?? env.NODE_ENV;
+  const currentSecret = options?.jwtSecret ?? env.JWT_SECRET;
+
+  let parsed: ReturnType<typeof validateEnv>;
+  try {
+    parsed = validateEnv(options?.rawEnv ?? process.env);
+  } catch (err) {
+    throw new StartupInvariantError(`Required environment variables are invalid or missing: ${(err as Error).message}`);
+  }
+
+  if (!currentSecret || currentSecret.length < 32) {
+    throw new StartupInvariantError('JWT secret is default or <32 chars. Minimum 32 characters required.');
+  }
+  if (currentEnv === 'production' && KNOWN_INSECURE_SECRETS.has(currentSecret)) {
+    throw new StartupInvariantError('JWT secret is default or insecure in production.');
+  }
+
+  return parsed;
+}
+
+export async function assertPostgresStartupInvariants(options?: {
+  jwtSecret?: string;
+  nodeEnv?: string;
+  rawEnv?: NodeJS.ProcessEnv;
+  skipSchemaCheck?: boolean;
+}): Promise<void> {
+  validateStartupEnvAndJwt(options);
+
+  if (!isPgConfigured()) {
+    throw new StartupInvariantError('DATABASE_URL is required when PostgreSQL is the primary runtime database.');
+  }
+
+  const rootDb = getRootPgDb();
+  try {
+    await rootDb.execute(sql`SELECT 1`);
+  } catch (err) {
+    throw new StartupInvariantError(`PostgreSQL cannot be reached: ${(err as Error).message}`);
+  }
+
+  if (!options?.skipSchemaCheck) {
+    for (const table of REQUIRED_PG_TABLES) {
+      const check = await rootDb.execute<{ reg: string | null }>(
+        sql`SELECT to_regclass(${`public.${table}`}) AS reg`
+      );
+      if (!check[0]?.reg) {
+        throw new StartupInvariantError(
+          `Required PostgreSQL table "${table}" is missing. Run "pnpm --filter @insightloop/api drizzle:migrate" before starting the API.`
+        );
+      }
+    }
+  }
+}
+
 export async function assertStartupInvariants(
   database: Db,
   options?: {
@@ -28,24 +90,8 @@ export async function assertStartupInvariants(
     rawEnv?: NodeJS.ProcessEnv;
   }
 ): Promise<void> {
-  const currentEnv = options?.nodeEnv ?? env.NODE_ENV;
-  const currentSecret = options?.jwtSecret ?? env.JWT_SECRET;
   const expectedVer = options?.expectedVersion ?? EXPECTED_SCHEMA_VERSION;
-
-  // 1. Validate required environment variables
-  try {
-    validateEnv(options?.rawEnv ?? process.env);
-  } catch (err) {
-    throw new StartupInvariantError(`Required environment variables are invalid or missing: ${(err as Error).message}`);
-  }
-
-  // 2. Validate JWT secret length and default security
-  if (!currentSecret || currentSecret.length < 32) {
-    throw new StartupInvariantError('JWT secret is default or <32 chars. Minimum 32 characters required.');
-  }
-  if (currentEnv === 'production' && KNOWN_INSECURE_SECRETS.has(currentSecret)) {
-    throw new StartupInvariantError('JWT secret is default or insecure in production.');
-  }
+  validateStartupEnvAndJwt(options);
 
   // 3. Verify MongoDB Reachability
   try {
@@ -85,5 +131,20 @@ export async function assertStartupInvariants(
       { $set: { version: expectedVer, applied_at: new Date() } },
       { upsert: true }
     );
+  }
+}
+
+export async function assertRuntimeStartupInvariants(mongoDb: Db | null): Promise<void> {
+  const backend = env.DB_BACKEND;
+  if (backend === 'postgres') {
+    await assertPostgresStartupInvariants();
+    return;
+  }
+  if (!mongoDb) {
+    throw new StartupInvariantError(`MongoDB connection is required for DB_BACKEND=${backend}.`);
+  }
+  await assertStartupInvariants(mongoDb);
+  if (isPgConfigured()) {
+    await assertPostgresStartupInvariants({ skipSchemaCheck: backend !== 'dual_shadow' });
   }
 }

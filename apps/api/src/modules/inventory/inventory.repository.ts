@@ -1,8 +1,10 @@
 import { ObjectId, type Document, type Filter } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgInventoryRepository } from '../../db/pg/inventory.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
-export interface InventoryItemDoc extends Document {
+export interface InventoryItemDoc {
   _id: ObjectId;
   company_id: string;
   type: string;
@@ -15,11 +17,12 @@ export interface InventoryItemDoc extends Document {
   warehouse_id?: string | null;
   image_url?: string | null;
   sku?: string;
+  cost_auto_calculated?: boolean;
   created_at?: Date;
   updated_at?: Date;
 }
 
-export interface WarehouseDoc extends Document {
+export interface WarehouseDoc {
   _id: ObjectId;
   company_id: string;
   name: string;
@@ -27,12 +30,12 @@ export interface WarehouseDoc extends Document {
   created_at?: Date;
 }
 
-export interface CounterDoc extends Document {
+export interface CounterDoc {
   _id: string;
   seq: number;
 }
 
-export interface OpenAssignmentDoc extends Document {
+export interface OpenAssignmentDoc {
   _id: ObjectId;
   company_id: string;
   status: string;
@@ -52,27 +55,27 @@ export interface OpenAssignmentDoc extends Document {
   produced_quantity?: number;
 }
 
-export interface StockMovementDoc extends Document {
+export interface StockMovementDoc {
   _id: ObjectId;
   company_id: string;
-  date: Date;
+  date: Date | string;
   type: 'raw_issue' | 'raw_return' | 'production_in' | 'shipment_out';
   item_id: ObjectId | string;
   item_name: string;
   quantity: number;
-  bill_id: string;
+  bill_id?: string | null;
   assignment_id: string | null;
   worker_id: string | null;
   notes: string;
   created_at: Date;
 }
 
-export interface InventoryWorkerDoc extends Document {
+export interface InventoryWorkerDoc {
   _id: ObjectId;
   name?: string;
 }
 
-export interface InventoryBillDoc extends Document {
+export interface InventoryBillDoc {
   _id: ObjectId;
   invoice_number?: string;
   order_status?: string;
@@ -80,57 +83,37 @@ export interface InventoryBillDoc extends Document {
   products?: { name?: string; unit?: string }[];
 }
 
-export class InventoryRepository {
+class MongoInventoryRepository {
   static async getNextSku(scope: TenantScope, forceResync = false): Promise<string> {
     const countersCol = getCollection<CounterDoc>('counters');
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
 
     const counterId = `sku_${scope.companyId}`;
-
-    const resyncCounter = async (): Promise<number> => {
-      const lastItem = await itemsCol
-        .find({ company_id: scope.companyId, sku: { $regex: /^SKU-\d+$/ } })
-        .sort({ sku: -1 })
-        .limit(1)
-        .toArray();
-
-      let currentMax = 0;
-      if (lastItem.length > 0 && lastItem[0].sku) {
-        const match = /^SKU-(\d+)$/.exec(lastItem[0].sku);
-        if (match) currentMax = parseInt(match[1], 10);
-      }
-
-      await countersCol.updateOne(
-        { _id: counterId },
-        { $max: { seq: currentMax } },
-        { upsert: true }
-      );
-      return currentMax;
+    const parseSkuNum = (sku?: string): number => {
+      if (!sku) return 0;
+      const match = /^SKU-(\d+)$/.exec(sku);
+      return match ? parseInt(match[1], 10) || 0 : 0;
     };
 
     const counter = await countersCol.findOne({ _id: counterId });
-    if (!counter || forceResync) {
-      await resyncCounter();
-    } else {
-      const lastItem = await itemsCol
-        .find({ company_id: scope.companyId, sku: { $regex: /^SKU-\d+$/ } })
-        .sort({ sku: -1 })
-        .limit(1)
-        .toArray();
-      if (lastItem.length > 0 && lastItem[0].sku) {
-        const match = /^SKU-(\d+)$/.exec(lastItem[0].sku);
-        if (match) {
-          const itemMax = parseInt(match[1], 10);
-          const currentSeq = counter.seq ?? 0;
-          if (itemMax >= currentSeq) {
-            await countersCol.updateOne(
-              { _id: counterId },
-              { $max: { seq: itemMax } },
-              { upsert: true }
-            );
-          }
-        }
-      }
+    const lastItems = await itemsCol
+      .find(
+        { company_id: scope.companyId, sku: { $gte: 'SKU-0', $lt: 'SKU-:' } },
+        { projection: { _id: 0, sku: 1 } }
+      )
+      .sort({ sku: -1 })
+      .limit(1)
+      .toArray();
+
+    const itemMax = lastItems.length > 0 ? parseSkuNum(lastItems[0].sku) : 0;
+    const currentSeq = counter?.seq ?? 0;
+
+    if (!counter || forceResync || itemMax >= currentSeq) {
+      await countersCol.updateOne(
+        { _id: counterId },
+        { $max: { seq: itemMax } },
+        { upsert: true }
+      );
     }
 
     const updated = await countersCol.findOneAndUpdate(
@@ -145,7 +128,7 @@ export class InventoryRepository {
 
   static async insertItemWithRetry(
     scope: TenantScope,
-    doc: Omit<InventoryItemDoc, '_id' | 'company_id'>,
+    doc: Omit<InventoryItemDoc, '_id' | 'company_id'> & { company_id?: string },
     maxAttempts = 5
   ): Promise<InventoryItemDoc> {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
@@ -190,7 +173,7 @@ export class InventoryRepository {
     return itemsCol.findOne({ _id: objId, company_id: scope.companyId });
   }
 
-  static async insertItem(scope: TenantScope, doc: Omit<InventoryItemDoc, '_id' | 'company_id'>): Promise<InventoryItemDoc> {
+  static async insertItem(scope: TenantScope, doc: Omit<InventoryItemDoc, '_id' | 'company_id'> & { company_id?: string }): Promise<InventoryItemDoc> {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
     const fullDoc = { ...doc, company_id: scope.companyId } as InventoryItemDoc;
     const res = await itemsCol.insertOne(fullDoc);
@@ -200,8 +183,11 @@ export class InventoryRepository {
   static async updateItem(scope: TenantScope, id: ObjectId | string, update: Partial<InventoryItemDoc>): Promise<InventoryItemDoc | null> {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await itemsCol.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return itemsCol.findOne({ _id: objId, company_id: scope.companyId });
+    return itemsCol.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deleteItem(scope: TenantScope, id: ObjectId | string): Promise<boolean> {
@@ -238,8 +224,11 @@ export class InventoryRepository {
   static async updateWarehouse(scope: TenantScope, id: ObjectId | string, update: Partial<WarehouseDoc>): Promise<WarehouseDoc | null> {
     const col = getCollection<WarehouseDoc>('warehouses');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deleteWarehouse(scope: TenantScope, id: ObjectId | string): Promise<boolean> {
@@ -275,6 +264,16 @@ export class InventoryRepository {
     return billsCol.findOne({ _id: objId, company_id: scope.companyId } as Document);
   }
 
+  static async findBillsByIds(scope: TenantScope, ids: (ObjectId | string)[]): Promise<InventoryBillDoc[]> {
+    if (ids.length === 0) return [];
+    const billsCol = getCollection<InventoryBillDoc>('bills');
+    const objIds = ids
+      .filter((id) => typeof id !== 'string' || ObjectId.isValid(id))
+      .map((id) => (typeof id === 'string' ? new ObjectId(id) : id));
+    if (objIds.length === 0) return [];
+    return billsCol.find({ company_id: scope.companyId, _id: { $in: objIds } } as Document).toArray();
+  }
+
   static async findItemByNameAndType(scope: TenantScope, name: string, type: string): Promise<InventoryItemDoc | null> {
     const itemsCol = getCollection<InventoryItemDoc>('inventory_items');
     const trimmed = name.trim();
@@ -289,7 +288,7 @@ export class InventoryRepository {
 
   static async insertStockMovement(
     scope: TenantScope,
-    doc: Omit<StockMovementDoc, '_id' | 'company_id'>
+    doc: Omit<StockMovementDoc, '_id' | 'company_id'> & { company_id?: string }
   ): Promise<StockMovementDoc> {
     const col = getCollection<StockMovementDoc>('stock_movements');
     const fullDoc = { ...doc, company_id: scope.companyId } as StockMovementDoc;
@@ -342,3 +341,5 @@ export class InventoryRepository {
     return res.matchedCount > 0;
   }
 }
+
+export const InventoryRepository = createModuleRepoProxy('inventory', MongoInventoryRepository, PgInventoryRepository);

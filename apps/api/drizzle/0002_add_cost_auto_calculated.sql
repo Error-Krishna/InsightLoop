@@ -1,0 +1,1 @@
+ALTER TABLE "inventory_items" ADD COLUMN "cost_auto_calculated" boolean DEFAULT false NOT NULL;

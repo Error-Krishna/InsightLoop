@@ -8,7 +8,9 @@ import {
 } from './bills.service.js';
 import type { TenantScope } from '../../types/tenant.js';
 import { ValidationError } from '../../utils/errors.js';
+import { WhatsAppFoundationService } from '../whatsapp/whatsapp.service.js';
 import { wsEvents } from '../../ws/gateway.js';
+import { applyPaginationHeaders, parseOptionalPagination } from '../../utils/pagination.js';
 
 export class BillsController {
   // Collections & filters
@@ -16,7 +18,7 @@ export class BillsController {
     const scope: TenantScope = { companyId: req.companyId! };
     const billType = req.query.type as string | undefined;
     const list = await BillsService.listBills(scope, billType);
-    res.status(200).json(list);
+    res.status(200).json(applyPaginationHeaders(res, list, parseOptionalPagination(req)));
   }
 
   static async createBill(req: Request, res: Response): Promise<void> {
@@ -151,6 +153,7 @@ export class BillsController {
   }
 
   static async shareWhatsApp(req: Request, res: Response): Promise<void> {
+    WhatsAppFoundationService.assertFeatureAvailable();
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     const body = req.body as

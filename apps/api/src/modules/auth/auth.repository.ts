@@ -1,8 +1,10 @@
-import { ObjectId, type Document } from 'mongodb';
+import { ObjectId } from 'mongodb';
 import type { UserRole } from '@insightloop/shared';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgAuthRepository } from '../../db/pg/tenants.pg.js';
 
-export interface UserDoc extends Document {
+export interface UserDoc {
   _id: ObjectId;
   name?: string;
   email: string;
@@ -20,7 +22,7 @@ export interface UserDoc extends Document {
   last_login?: Date;
 }
 
-export interface CompanyDoc extends Document {
+export interface CompanyDoc {
   _id: ObjectId;
   company_id: string;
   name: string;
@@ -38,16 +40,14 @@ export interface CompanyDoc extends Document {
   ifsc_code?: string;
   bank_name?: string;
   branch_name?: string;
+  updated_at?: Date;
 }
 
-export class AuthRepository {
+class MongoAuthRepository {
   static async findUserByEmail(email: string): Promise<UserDoc | null> {
     const usersCol = getCollection<UserDoc>('user');
-    const sanitizedEmail = email.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return usersCol.findOne({
-      // eslint-disable-next-line security/detect-non-literal-regexp -- reason: sanitizedEmail is escaped to prevent injection
-      email: { $regex: new RegExp(`^${sanitizedEmail}$`, 'i') },
-    });
+    const normalizedEmail = email.trim().toLowerCase();
+    return usersCol.findOne({ email: normalizedEmail });
   }
 
   static async findUserById(id: string | ObjectId): Promise<UserDoc | null> {
@@ -56,9 +56,13 @@ export class AuthRepository {
     return usersCol.findOne({ _id: objId });
   }
 
-  static async updateLastLogin(id: ObjectId): Promise<void> {
+  static async updateLastLogin(id: ObjectId, newPasswordHash?: string): Promise<void> {
     const usersCol = getCollection<UserDoc>('user');
-    await usersCol.updateOne({ _id: id }, { $set: { last_login: new Date() } });
+    const $set: Partial<UserDoc> = { last_login: new Date() };
+    if (newPasswordHash) {
+      $set.password = newPasswordHash;
+    }
+    await usersCol.updateOne({ _id: id }, { $set });
   }
 
   static async findCompany(query: { _id?: ObjectId; company_id?: string }): Promise<CompanyDoc | null> {
@@ -83,3 +87,5 @@ export class AuthRepository {
     await companiesCol.deleteOne({ _id: id });
   }
 }
+
+export const AuthRepository = createModuleRepoProxy('auth', MongoAuthRepository, PgAuthRepository);

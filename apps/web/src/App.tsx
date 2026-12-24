@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
 import ErrorBoundary from "./components/ErrorBoundary";
+import DashboardLayout from "./features/dashboard/DashboardLayout";
 
 // Route-level code splitting: each page is only fetched when its route is
 // actually visited, instead of every page (charts, PDF/WhatsApp flows,
@@ -14,7 +15,6 @@ const SignupPage = lazy(() => import("./features/auth/SignupPage"));
 const KachaBillPage = lazy(() => import("./features/bills/KachaBillPage"));
 const PakkaBillPage = lazy(() => import("./features/bills/PakkaBillPage"));
 const OrderDetailPage = lazy(() => import("./features/bills/OrderDetailPage"));
-const DashboardLayout = lazy(() => import("./features/dashboard/DashboardLayout"));
 const DashboardPage = lazy(() => import("./features/dashboard/DashboardPage"));
 const FinishedInventoryPage = lazy(() => import("./features/inventory/FinishedInventoryPage"));
 const SemiFinishedInventoryPage = lazy(() => import("./features/inventory/SemiFinishedInventoryPage"));

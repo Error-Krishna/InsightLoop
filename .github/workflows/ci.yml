@@ -19,6 +19,19 @@ jobs:
         image: redis:7.2-alpine
         ports:
           - 6379:6379
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: insightloop_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: insightloop_ci_pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d insightloop_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Checkout repository
@@ -37,8 +50,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install System Dependencies (poppler-utils)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Install System Dependencies (poppler-utils, postgresql-client)
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils postgresql-client
 
       - name: Build Monorepo
         run: pnpm build
@@ -63,6 +76,15 @@ jobs:
       - name: Verify Python & Django Permanent Decommissioning
         run: node scripts/check_no_python.mjs
 
+      - name: Initialize PostgreSQL Test Database & Migrations
+        env:
+          PGPASSWORD: insightloop_ci_pw
+          DATABASE_URL: postgresql://postgres:insightloop_ci_pw@127.0.0.1:5432/insightloop_test
+          DATABASE_URL_UNPOOLED: postgresql://postgres:insightloop_ci_pw@127.0.0.1:5432/insightloop_test
+        run: |
+          psql -h 127.0.0.1 -p 5432 -U postgres -d insightloop_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'insightloop_app') THEN CREATE ROLE insightloop_app WITH LOGIN PASSWORD 'insightloop_dev_pw'; END IF; END \$\$;"
+          pnpm --filter @insightloop/api drizzle:migrate
+
       - name: Unit & Math Tests & Coverage
         run: |
           pnpm test
@@ -84,6 +106,8 @@ jobs:
           NODE_ENV: test
           PORT: 4000
           HOST: 127.0.0.1
+          DB_BACKEND: mongo
+          STORAGE_DRIVER: gridfs
           MONGODB_URI: "mongodb://localhost:27017/InsightLoop_test"
           MONGODB_DB_NAME: "InsightLoop_test"
           JWT_SECRET: "ci-secret-key-must-be-long-enough-32-chars"

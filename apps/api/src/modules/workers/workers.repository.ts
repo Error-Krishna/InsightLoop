@@ -1,14 +1,16 @@
 import { ObjectId, type Document, type Filter } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgWorkersRepository } from '../../db/pg/workers.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
-export interface WorkerDoc extends Document {
+export interface WorkerDoc {
   _id: ObjectId;
   company_id: string;
   name: string;
   age?: number | null;
-  address?: string;
-  phone?: string;
+  address?: string | null;
+  phone?: string | null;
   image_url?: string | null;
   joining_date?: Date;
   is_active?: boolean;
@@ -16,7 +18,7 @@ export interface WorkerDoc extends Document {
   updated_at?: Date;
 }
 
-export interface MaterialAssignmentDoc extends Document {
+export interface MaterialAssignmentDoc {
   _id: ObjectId;
   company_id: string;
   worker_id?: string;
@@ -61,7 +63,7 @@ export interface MaterialAssignmentDoc extends Document {
   updated_at?: Date;
 }
 
-export interface PayRecordDoc extends Document {
+export interface PayRecordDoc {
   _id: ObjectId;
   company_id: string;
   worker_id?: string;
@@ -79,7 +81,7 @@ export interface PayRecordDoc extends Document {
   updated_at?: Date;
 }
 
-export class WorkersRepository {
+class MongoWorkersRepository {
   static async findWorkers(scope: TenantScope, filter: Filter<WorkerDoc> = {}): Promise<WorkerDoc[]> {
     const col = getCollection<WorkerDoc>('workers');
     return col.find({ ...filter, company_id: scope.companyId }).sort({ created_at: -1 }).toArray();
@@ -101,8 +103,11 @@ export class WorkersRepository {
   static async updateWorker(scope: TenantScope, id: ObjectId | string, update: Partial<WorkerDoc>): Promise<WorkerDoc | null> {
     const col = getCollection<WorkerDoc>('workers');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deleteWorker(scope: TenantScope, id: ObjectId | string): Promise<boolean> {
@@ -135,7 +140,10 @@ export class WorkersRepository {
     return col.findOne({ _id: objId, company_id: scope.companyId });
   }
 
-  static async insertAssignment(scope: TenantScope, doc: Omit<MaterialAssignmentDoc, '_id' | 'company_id'>): Promise<MaterialAssignmentDoc> {
+  static async insertAssignment(
+    scope: TenantScope,
+    doc: Omit<MaterialAssignmentDoc, '_id' | 'company_id'> & { _id?: ObjectId }
+  ): Promise<MaterialAssignmentDoc> {
     const col = getCollection<MaterialAssignmentDoc>('material_assignments');
     const fullDoc = { ...doc, company_id: scope.companyId } as MaterialAssignmentDoc;
     const res = await col.insertOne(fullDoc);
@@ -145,21 +153,24 @@ export class WorkersRepository {
   static async updateAssignment(scope: TenantScope, id: ObjectId | string, update: Partial<MaterialAssignmentDoc>): Promise<MaterialAssignmentDoc | null> {
     const col = getCollection<MaterialAssignmentDoc>('material_assignments');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async addBatchToAssignment(scope: TenantScope, id: ObjectId | string, batch: Document): Promise<MaterialAssignmentDoc | null> {
     const col = getCollection<MaterialAssignmentDoc>('material_assignments');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne(
+    return col.findOneAndUpdate(
       { _id: objId, company_id: scope.companyId },
       {
         $push: { batches: batch } as Document,
         $set: { updated_at: new Date() },
-      }
+      },
+      { returnDocument: 'after' }
     );
-    return col.findOne({ _id: objId, company_id: scope.companyId });
   }
 
   static async findOpenAssignmentsByWorker(scope: TenantScope, workerId: string): Promise<MaterialAssignmentDoc[]> {
@@ -264,7 +275,7 @@ export class WorkersRepository {
       { _id: objId, company_id: scope.companyId, status: 'open' },
       {
         $set: {
-          status: 'completing' as unknown as 'open',
+          status: 'completing',
           raw_returned_quantity: rawReturnedQuantity,
           updated_at: new Date(),
         },
@@ -284,7 +295,7 @@ export class WorkersRepository {
       { _id: objId, company_id: scope.companyId, status: 'open' },
       {
         $set: {
-          status: 'cancelling' as unknown as 'open',
+          status: 'cancelling',
           raw_returned_quantity: rawReturnedQuantity,
           updated_at: new Date(),
         },
@@ -397,8 +408,11 @@ export class WorkersRepository {
   static async updatePayment(scope: TenantScope, id: ObjectId | string, update: Partial<PayRecordDoc>): Promise<PayRecordDoc | null> {
     const col = getCollection<PayRecordDoc>('pay_records');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async deletePaymentsByWorker(scope: TenantScope, workerId: string): Promise<void> {
@@ -500,4 +514,6 @@ export class WorkersRepository {
     ]).toArray();
   }
 }
+
+export const WorkersRepository = createModuleRepoProxy('workers', MongoWorkersRepository, PgWorkersRepository);
 

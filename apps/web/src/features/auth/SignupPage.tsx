@@ -1,5 +1,8 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { SignupSchema, type SignupInput } from "@insightloop/shared";
 import { toast } from "sonner";
 import api from "../../lib/api";
 import { setSession, User } from "../../lib/auth";
@@ -13,13 +16,27 @@ interface SignupResponse {
   user: User;
 }
 
+interface SignupFormValues {
+  name: string;
+  email: string;
+  company: string;
+  password: string;
+}
+
 export default function SignupPage() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ name: "", email: "", company: "", password: "" });
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  const {
+    register,
+    handleSubmit: handleFormSubmit,
+    formState: { errors },
+  } = useForm<SignupFormValues, unknown, SignupInput>({
+    resolver: zodResolver(SignupSchema) as never,
+    defaultValues: { name: "", email: "", company: "", password: "" },
+  });
+
+  async function onSubmit(form: SignupInput) {
     setLoading(true);
     try {
       const { data } = await api.post<SignupResponse>("/auth/signup/", form);
@@ -38,7 +55,7 @@ export default function SignupPage() {
     }
   }
 
-  const fields: { key: keyof typeof form; label: string; type: string; placeholder: string }[] = [
+  const fields: { key: keyof SignupFormValues; label: string; type: string; placeholder: string }[] = [
     { key: "name", label: "Full Name", type: "text", placeholder: "Alex Morgan" },
     { key: "email", label: "Email", type: "email", placeholder: "alex@company.com" },
     { key: "company", label: "Company", type: "text", placeholder: "Acme Industries" },
@@ -62,24 +79,31 @@ export default function SignupPage() {
           <p className="text-xl font-bold tracking-tight text-slate-900">InsightLoop</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="rounded-3xl bg-white p-8 sm:p-10 shadow-[0_10px_35px_-5px_rgba(15,23,42,0.06),0_2px_10px_rgba(15,23,42,0.02)] border border-slate-100">
+        <form onSubmit={handleFormSubmit(onSubmit)} className="rounded-3xl bg-white p-8 sm:p-10 shadow-[0_10px_35px_-5px_rgba(15,23,42,0.06),0_2px_10px_rgba(15,23,42,0.02)] border border-slate-100">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Start your free trial</h1>
           <p className="mt-2 text-sm text-slate-500">Create a workspace for billing, inventory, analytics, and AI.</p>
           
           <div className="mt-8 grid gap-4 md:grid-cols-2">
-            {fields.map((field) => (
-              <label key={field.key} className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
-                {field.label}
-                <input
-                  type={field.type}
-                  required
-                  placeholder={field.placeholder}
-                  value={form[field.key]}
-                  onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))}
-                  className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm font-medium text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100 outline-none transition-all"
-                />
-              </label>
-            ))}
+            {fields.map((field) => {
+              const fieldErr =
+                errors[field.key]?.message ??
+                (field.key === "company" ? (errors as { company_name?: { message?: string } }).company_name?.message : undefined);
+              return (
+                <label key={field.key} className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  {field.label}
+                  <input
+                    type={field.type}
+                    required
+                    placeholder={field.placeholder}
+                    {...register(field.key)}
+                    className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm font-medium text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100 outline-none transition-all"
+                  />
+                  {fieldErr && (
+                    <span className="mt-1 block text-xs font-medium normal-case tracking-normal text-rose-600">{fieldErr}</span>
+                  )}
+                </label>
+              );
+            })}
           </div>
 
           <button

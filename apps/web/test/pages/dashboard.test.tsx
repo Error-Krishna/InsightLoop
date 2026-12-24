@@ -22,23 +22,18 @@ describe("DashboardPage - Lifecycle States", () => {
 
   it("empty state displays zeroed metrics and empty list notices", async () => {
     vi.spyOn(api, "get").mockImplementation(async (url: string) => {
-      if (url.includes("/summary")) {
-        return { data: { total_revenue: 0, total_profit: 0, active_workers: 0 } };
-      }
-      if (url.includes("/rev-exp")) {
-        return { data: { labels: [], revenue: [], expenses: [] } };
-      }
-      if (url.includes("/profit-trends")) {
-        return { data: { labels: [], profit: [] } };
-      }
-      if (url.includes("/workers")) {
-        return { data: { workers: [] } };
-      }
-      if (url.includes("/top-workers")) {
-        return { data: { workers: [] } };
-      }
       if (url.includes("/overview")) {
-        return { data: { billsCount: 0, billsChange: null } };
+        return {
+          data: {
+            summary: { total_revenue: 0, total_profit: 0, active_workers: 0 },
+            revExp: { labels: [], revenue: [], expenses: [] },
+            profitTrends: { labels: [], profit: [] },
+            workers: [],
+            topWorkers: [],
+            billsCount: 0,
+            billsChange: null,
+          },
+        };
       }
       return { data: {} };
     });
@@ -64,33 +59,26 @@ describe("DashboardPage - Lifecycle States", () => {
   });
 
   it("success state renders chart metrics and worker distributions", async () => {
-    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
-      if (url.includes("/summary")) {
+    const getSpy = vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/overview")) {
         return {
           data: {
-            total_revenue: 760400,
-            total_profit: 304000,
-            active_workers: 12,
-            revenue_change: 15.4,
-            profit_change: 10.2,
-            workers_change: 5.0,
+            summary: {
+              total_revenue: 760400,
+              total_profit: 304000,
+              active_workers: 12,
+              revenue_change: 15.4,
+              profit_change: 10.2,
+              workers_change: 5.0,
+            },
+            revExp: { labels: ["Jan", "Feb"], revenue: [40000, 60000], expenses: [20000, 30000] },
+            profitTrends: { labels: ["Jan", "Feb"], profit: [20000, 30000] },
+            workers: [{ name: "Sunita Devi", month: "March", amount: 12500, status: "Paid" }],
+            topWorkers: [{ name: "Sunita Devi", total_payout: 45000, units_produced: 150 }],
+            billsCount: 4,
+            billsChange: 33.3,
           },
         };
-      }
-      if (url.includes("/rev-exp")) {
-        return { data: { labels: ["Jan", "Feb"], revenue: [40000, 60000], expenses: [20000, 30000] } };
-      }
-      if (url.includes("/profit-trends")) {
-        return { data: { labels: ["Jan", "Feb"], profit: [20000, 30000] } };
-      }
-      if (url.includes("/workers")) {
-        return { data: { workers: [{ name: "Sunita Devi", month: "March", amount: 12500, status: "Paid" }] } };
-      }
-      if (url.includes("/top-workers")) {
-        return { data: { workers: [{ name: "Sunita Devi", total_payout: 45000, units_produced: 150 }] } };
-      }
-      if (url.includes("/overview")) {
-        return { data: { billsCount: 4, billsChange: 33.3 } };
       }
       return { data: {} };
     });
@@ -99,10 +87,12 @@ describe("DashboardPage - Lifecycle States", () => {
 
     await waitFor(() => {
       expect(screen.getAllByText("Sunita Devi").length).toBeGreaterThan(0);
-      expect(screen.getByText("₹7,60,400")).toBeInTheDocument();
-      expect(screen.getByText("4")).toBeInTheDocument();
-      expect(screen.getByText(/33\.3%/)).toBeInTheDocument();
-      expect(screen.queryByText(/12\.4%/)).not.toBeInTheDocument();
     });
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith("/dashboard/overview/");
+    expect(screen.getByText("₹7,60,400")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.getByText(/33\.3%/)).toBeInTheDocument();
+    expect(screen.queryByText(/12\.4%/)).not.toBeInTheDocument();
   });
 });

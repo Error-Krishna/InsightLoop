@@ -17,6 +17,7 @@ export class WhatsAppController {
   }
 
   static async connect(req: Request, res: Response): Promise<void> {
+    WhatsAppFoundationService.assertFeatureAvailable();
     const scope: TenantScope = { companyId: req.companyId! };
     const input = WhatsAppConnectSchema.parse(req.body);
     const status = await WhatsAppFoundationService.connect(scope, req.user?.email ?? 'owner', input);
@@ -30,6 +31,7 @@ export class WhatsAppController {
   }
 
   static async testSend(req: Request, res: Response): Promise<void> {
+    WhatsAppFoundationService.assertFeatureAvailable();
     const scope: TenantScope = { companyId: req.companyId! };
     const input = WhatsAppTestSendSchema.parse(req.body);
     const result = await WhatsAppFoundationService.sendTestMessage(scope, input);
@@ -68,6 +70,7 @@ export class WhatsAppController {
   }
 
   static async sendMessage(req: Request, res: Response): Promise<void> {
+    WhatsAppFoundationService.assertFeatureAvailable();
     const scope: TenantScope = { companyId: req.companyId! };
     const input = SendInboxMessageSchema.parse(req.body);
     const creds = await WhatsAppFoundationService.getActiveMetaCredentials(scope);

@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Card from "../../components/Card";
+import TablePagination from "../../components/TablePagination";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 
 export interface InventoryItem {
   id: string;
@@ -54,25 +57,43 @@ export interface InventoryItemsPageProps {
   title: string;
 }
 
-export default function InventoryItemsPage({ itemType, title }: InventoryItemsPageProps) {
-  const [items, setItems] = useState<InventoryItem[]>([]);
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+function InventoryItemsPage({ itemType, title }: InventoryItemsPageProps) {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [form, setForm] = useState<InventoryItemFormData>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
+  const [page, setPage] = useState(1);
+  const pageSize = 24;
   const [showLowStockOnly, setShowLowStockOnly] = useState(false);
 
+  const itemsQuery = useQuery({
+    queryKey: queryKeys.inventory.items(tenantKey, itemType),
+    queryFn: async () => {
+      const { data } = await api.get<InventoryItem[]>(`/inventory/${itemType}/`);
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const warehousesQuery = useQuery({
+    queryKey: queryKeys.inventory.warehouses(tenantKey),
+    queryFn: async () => {
+      const { data } = await api.get<Warehouse[]>("/inventory/warehouses/");
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
+  const warehouses = warehousesQuery.data ?? [];
+
   const load = useCallback(async () => {
-    const [itemsResponse, warehousesResponse] = await Promise.all([
-      api.get<InventoryItem[]>(`/inventory/${itemType}/`),
-      api.get<Warehouse[]>("/inventory/warehouses/"),
-    ]);
-    setItems(itemsResponse.data);
-    setWarehouses(warehousesResponse.data);
-  }, [itemType]);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
+  }, [queryClient, tenantKey]);
 
   const filteredItems = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     return items.filter((item) => {
       const matchesQuery =
         !query ||
@@ -82,7 +103,14 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
       const isLowStock = Number(item.quantity || 0) <= Number(item.reorder_level || 0);
       return matchesQuery && (!showLowStockOnly || isLowStock);
     });
-  }, [items, search, showLowStockOnly]);
+  }, [items, deferredSearch, showLowStockOnly]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = useMemo(
+    () => filteredItems.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredItems, safePage]
+  );
 
   const inventoryStats = useMemo(() => {
     const totalQuantity = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
@@ -97,8 +125,10 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
   }, [items]);
 
   useEffect(() => {
-    load().catch(() => toast.error(`Failed to load ${title.toLowerCase()}`));
-  }, [load, title]);
+    if (itemsQuery.isError || warehousesQuery.isError) {
+      toast.error(`Failed to load ${title.toLowerCase()}`);
+    }
+  }, [itemsQuery.isError, warehousesQuery.isError, title]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -283,7 +313,7 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
       </div>
 
       <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-        {filteredItems.map((item) => {
+        {pagedItems.map((item) => {
           const lowStock = Number(item.quantity || 0) <= Number(item.reorder_level || 0);
           return (
             <Card key={item.id} className="overflow-hidden hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)] transition-all">
@@ -305,8 +335,8 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                       lowStock
-                        ? "border border-amber-150 bg-amber-50 text-amber-700"
-                        : "border border-emerald-150 bg-emerald-50 text-emerald-700"
+                        ? "border border-amber-200 bg-amber-50 text-amber-700"
+                        : "border border-emerald-200 bg-emerald-50 text-emerald-700"
                     }`}
                   >
                     {lowStock ? "Low Stock" : item.status}
@@ -388,7 +418,7 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
                           toast.error("Unable to delete inventory item");
                         }
                       }}
-                      className="rounded-xl border border-rose-150 bg-white px-3.5 py-2 text-xs font-semibold text-rose-600 shadow-2xs transition hover:bg-rose-50"
+                      className="rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-600 shadow-2xs transition hover:bg-rose-50"
                     >
                       Delete
                     </button>
@@ -404,6 +434,12 @@ export default function InventoryItemsPage({ itemType, title }: InventoryItemsPa
           </Card>
         )}
       </div>
+      <TablePagination
+        totalItems={filteredItems.length}
+        page={safePage}
+        pageSize={pageSize}
+        onPageChange={setPage}
+      />
     </div>
   );
 }
@@ -416,3 +452,6 @@ function MetricCard({ label, value }: { label: string; value: string | number })
     </Card>
   );
 }
+
+const WrappedInventoryItemsPage = withQueryBoundary(InventoryItemsPage);
+export default WrappedInventoryItemsPage;

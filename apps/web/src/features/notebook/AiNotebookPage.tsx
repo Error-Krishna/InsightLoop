@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   BookOpenText,
@@ -13,6 +14,9 @@ import {
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
+import { useDebouncedValue } from "../../lib/useDebouncedValue";
+import { useTenantWsEvent } from "../../lib/wsHub";
 
 export interface BusinessNoteItem {
   id: string;
@@ -33,10 +37,9 @@ export interface BusinessNoteItem {
   updated_at: string;
 }
 
-export default function AiNotebookPage() {
-  const [notes, setNotes] = useState<BusinessNoteItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function AiNotebookPage() {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [noteText, setNoteText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -44,31 +47,48 @@ export default function AiNotebookPage() {
   const [channelFilter, setChannelFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const [flushedSearch, setFlushedSearch] = useState<string | null>(null);
+  const effectiveSearch = (flushedSearch ?? debouncedSearch).trim();
 
-  async function loadNotes() {
-    setLoading(true);
-    setError(null);
-    try {
+  const notesQuery = useQuery({
+    queryKey: queryKeys.notebook.list(tenantKey, {
+      channel: channelFilter,
+      status: statusFilter,
+      search: effectiveSearch,
+    }),
+    queryFn: async () => {
       const params = new URLSearchParams();
       if (channelFilter) params.set("channel", channelFilter);
       if (statusFilter) params.set("status", statusFilter);
-      if (search.trim()) params.set("search", search.trim());
+      if (effectiveSearch) params.set("search", effectiveSearch);
       const q = params.toString();
       const res = await api.get<BusinessNoteItem[]>(`/business-notes/${q ? `?${q}` : ""}`);
-      setNotes(Array.isArray(res.data) ? res.data : []);
-    } catch {
-      const msg = "Failed to load business notes";
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setLoading(false);
-    }
-  }
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const notes = notesQuery.data ?? [];
+  const loading = notesQuery.isLoading;
+  const error = notesQuery.isError ? "Failed to load business notes" : null;
 
   useEffect(() => {
-    void loadNotes();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: reload when filter dropdowns change
-  }, [channelFilter, statusFilter]);
+    if (notesQuery.isError) {
+      toast.error("Failed to load business notes");
+    }
+  }, [notesQuery.isError]);
+
+  async function loadNotes() {
+    setFlushedSearch(search);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.notebook.all(tenantKey) });
+  }
+
+  useTenantWsEvent("whatsapp", (payload) => {
+    if (payload.type === "notebook.note_processed") {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notebook.all(tenantKey) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.approvals.all(tenantKey) });
+    }
+  });
 
   async function handleCreateNote(e: React.FormEvent) {
     e.preventDefault();
@@ -86,6 +106,8 @@ export default function AiNotebookPage() {
       setNoteText("");
       if (res.data?.note?.interpretation_status === "FAILED") {
         toast.info("Note saved safely; AI interpretation unavailable for retry");
+      } else if (res.data?.note?.interpretation_status === "INTERPRETING") {
+        toast.info("Note saved; AI interpretation running in background");
       } else {
         toast.success("Note recorded and AI proposal queued for approval");
       }
@@ -145,7 +167,7 @@ export default function AiNotebookPage() {
           />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500">
-              Also accepts deliberate WhatsApp commands from the owner number (prefix: <code>/note ...</code> or <code>NOTE: ...</code>).
+              Record operational notes for AI proposal interpretation. (WhatsApp <code>/note</code> ingestion is currently in development.)
             </p>
             <button
               type="submit"
@@ -166,7 +188,10 @@ export default function AiNotebookPage() {
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setFlushedSearch(null);
+              setSearch(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") void loadNotes();
             }}
@@ -190,6 +215,7 @@ export default function AiNotebookPage() {
             className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700"
           >
             <option value="">All statuses</option>
+            <option value="INTERPRETING">INTERPRETING</option>
             <option value="PROPOSAL_CREATED">PROPOSAL_CREATED</option>
             <option value="NEEDS_CLARIFICATION">NEEDS_CLARIFICATION</option>
             <option value="FAILED">FAILED</option>
@@ -253,6 +279,8 @@ export default function AiNotebookPage() {
                           ? "bg-rose-100 text-rose-800"
                           : n.interpretation_status === "NEEDS_CLARIFICATION"
                           ? "bg-amber-100 text-amber-800"
+                          : n.interpretation_status === "INTERPRETING" || n.interpretation_status === "RECEIVED"
+                          ? "bg-indigo-100 text-indigo-800"
                           : "bg-emerald-100 text-emerald-800"
                       }`}
                     >
@@ -313,3 +341,6 @@ export default function AiNotebookPage() {
     </div>
   );
 }
+
+const WrappedAiNotebookPage = withQueryBoundary(AiNotebookPage);
+export default WrappedAiNotebookPage;

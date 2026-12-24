@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { LlmNotebookOperation, NoteInterpretationStatus } from '@insightloop/shared';
 import { env } from '../../config/env.js';
-import type { TenantScope } from '../../types/tenant.js';
+import { getScopeCompanyId, type TenantScope } from '../../types/tenant.js';
 import { ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 import { AiIntelligenceService, registerWhatsAppNoteIngestHandler } from '../ai-intelligence/aiIntelligence.service.js';
@@ -10,6 +10,8 @@ import { type ProposalOperationItem } from '../approvals/approvals.repository.js
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import { AuthRepository } from '../auth/auth.repository.js';
 import { NotebookRepository, type BusinessNoteDoc } from './notebook.repository.js';
+import { enqueueAiNotebookJob, isQueueSystemEnabled } from '../../queues/queue.config.js';
+import { wsEvents } from '../../ws/gateway.js';
 
 function serializeNote(doc: BusinessNoteDoc) {
   return {
@@ -39,6 +41,7 @@ export class NotebookService {
       throw new ForbiddenError('AI Business Notebook is disabled for this workspace.');
     }
 
+    const useQueue = isQueueSystemEnabled();
     const now = new Date();
     const note = await NotebookRepository.insertNote(scope, {
       original_text: text,
@@ -47,11 +50,28 @@ export class NotebookService {
       source_message_id: null,
       source_phone: null,
       interpretation_version: 0,
-      interpretation_status: 'RECEIVED',
+      interpretation_status: useQueue ? 'INTERPRETING' : 'RECEIVED',
       proposal_ids: [],
       created_at: now,
       updated_at: now,
     });
+
+    if (useQueue) {
+      await enqueueAiNotebookJob(
+        {
+          companyId: getScopeCompanyId(scope),
+          noteId: note._id.toString(),
+          conversationId: null,
+          cleanText: text,
+        },
+        note.interpretation_version
+      );
+      return {
+        note: serializeNote(note),
+        proposal: null,
+        queued: true,
+      };
+    }
 
     return this.interpretAndPropose(scope, note, null);
   }
@@ -94,7 +114,48 @@ export class NotebookService {
       note.channel === 'whatsapp'
         ? AiIntelligenceService.stripNoteCommandPrefix(note.original_text) || note.original_text
         : note.original_text;
+
+    if (isQueueSystemEnabled()) {
+      const updated = await NotebookRepository.updateInterpretation(scope, noteId, {
+        interpretation_status: 'INTERPRETING',
+        error_message: null,
+      });
+      await enqueueAiNotebookJob(
+        {
+          companyId: getScopeCompanyId(scope),
+          noteId,
+          conversationId: null,
+          cleanText,
+        },
+        updated?.interpretation_version ?? note.interpretation_version + 1
+      );
+      return {
+        note: serializeNote(updated ?? note),
+        proposal: null,
+        queued: true,
+      };
+    }
+
     return this.interpretAndPropose(scope, note, null, cleanText);
+  }
+
+  static async processQueuedNote(
+    scope: TenantScope,
+    noteId: string,
+    conversationId: string | null,
+    cleanText?: string
+  ) {
+    const note = await NotebookRepository.findNoteById(scope, noteId);
+    if (!note) return null;
+    const result = await this.interpretAndPropose(scope, note, conversationId, cleanText);
+    wsEvents.emit('whatsapp.event', {
+      companyId: scope.companyId,
+      type: 'notebook.note_processed',
+      noteId: result.note.id,
+      interpretationStatus: result.note.interpretation_status,
+      proposalId: result.proposal?.id ?? null,
+    });
+    return result;
   }
 
   static async listNotes(

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRightLeft,
   BadgeCheck,
@@ -14,7 +15,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
+import TablePagination from "../../components/TablePagination";
+import { useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import type { Bill, BillItem, ProfitPreviewResponse } from "./types";
 
 const GST_RATES = [0, 5, 12, 18, 28];
@@ -34,11 +38,15 @@ interface BillManagerProps {
   onChanged?: () => void;
 }
 
-export default function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
+function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
   const navigate = useNavigate();
-  const [bills, setBills] = useState<Bill[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
+  const billsQueryKey = queryKeys.bills.list(tenantKey, billType);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
   const [sort, setSort] = useState("created_at:desc");
   const [minAmount, setMinAmount] = useState("");
   const [maxAmount, setMaxAmount] = useState("");
@@ -50,26 +58,34 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
   const [confirmingBill, setConfirmingBill] = useState<Bill | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const { isInDevelopment: isWhatsAppInDevelopment } = useWhatsAppFeatureStatus();
 
-  async function load() {
-    setLoading(true);
-    try {
+  const billsQuery = useQuery({
+    queryKey: billsQueryKey,
+    queryFn: async () => {
       const { data } = await api.get<Bill[]>(`/bills/?type=${billType}`);
-      setBills(data);
-    } catch {
-      toast.error("Failed to load bills");
-    } finally {
-      setLoading(false);
-    }
-  }
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const bills = useMemo(() => billsQuery.data ?? [], [billsQuery.data]);
+  const loading = billsQuery.isLoading;
 
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: load runs when billType or refreshKey changes
-  }, [billType, refreshKey]);
+    if (billsQuery.isError) {
+      toast.error("Failed to load bills");
+    }
+  }, [billsQuery.isError]);
+
+  useEffect(() => {
+    if (refreshKey && refreshKey > 0) {
+      void queryClient.invalidateQueries({ queryKey: billsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
+    }
+  }, [refreshKey, queryClient, billsQueryKey, tenantKey]);
 
   const filteredSortedBills = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     const min = minAmount !== "" ? Number(minAmount) : null;
     const max = maxAmount !== "" ? Number(maxAmount) : null;
     const from = dateFrom ? new Date(dateFrom) : null;
@@ -113,7 +129,14 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
     });
 
     return result;
-  }, [bills, search, sort, minAmount, maxAmount, dateFrom, dateTo]);
+  }, [bills, deferredSearch, sort, minAmount, maxAmount, dateFrom, dateTo]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredSortedBills.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedBills = useMemo(
+    () => filteredSortedBills.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredSortedBills, safePage]
+  );
 
   function clearFilters() {
     setSearch("");
@@ -166,7 +189,10 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
     try {
       await api.delete(`/bills/${bill.id}/`);
       toast.success("Bill deleted");
-      setBills((c) => c.filter((b) => b.id !== bill.id));
+      queryClient.setQueryData<Bill[]>(billsQueryKey, (c) => (c ?? []).filter((b) => b.id !== bill.id));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(tenantKey) });
       onChanged?.();
     } catch (err: unknown) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
@@ -177,20 +203,26 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
   }
 
   function handleSaved(updatedBill: Bill) {
-    setBills((c) => c.map((b) => (b.id === updatedBill.id ? updatedBill : b)));
+    queryClient.setQueryData<Bill[]>(billsQueryKey, (c) => (c ?? []).map((b) => (b.id === updatedBill.id ? updatedBill : b)));
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
     setEditingBill(null);
     onChanged?.();
   }
 
   function handleConverted(updatedBill: Bill) {
-    setBills((c) => c.filter((b) => b.id !== updatedBill.id));
+    queryClient.setQueryData<Bill[]>(billsQueryKey, (c) => (c ?? []).filter((b) => b.id !== updatedBill.id));
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
     setConvertingBill(null);
     onChanged?.();
     toast.success(`Converted to pakka bill ${updatedBill.invoice_number}`);
   }
 
   function handleBillUpdated(updatedBill: Bill) {
-    setBills((c) => c.map((b) => (b.id === updatedBill.id ? updatedBill : b)));
+    queryClient.setQueryData<Bill[]>(billsQueryKey, (c) => (c ?? []).map((b) => (b.id === updatedBill.id ? updatedBill : b)));
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
     onChanged?.();
   }
 
@@ -292,7 +324,7 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100/70">
-              {filteredSortedBills.map((bill) => (
+              {pagedBills.map((bill) => (
                 <tr key={bill.id} className="transition-colors hover:bg-slate-50/70">
                   <td className="whitespace-nowrap px-5 py-4 font-semibold text-slate-900">
                     <button
@@ -321,7 +353,7 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
                   </td>
                   <td className="px-5 py-4">
                     {bill.profit_confirmed ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-150 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
                         <BadgeCheck className="h-3 w-3" /> ₹{Number(bill.profit_confirmed_amount || 0).toLocaleString("en-IN")}
                       </span>
                     ) : (
@@ -348,10 +380,16 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
                         <Download className="h-3.5 w-3.5" />
                       </ActionButton>
                       <ActionButton
-                        title={bill.buyer?.phone ? "Share via WhatsApp" : "Add buyer phone to enable WhatsApp share"}
+                        title={
+                          isWhatsAppInDevelopment
+                            ? "WhatsApp sharing is in development — use Download PDF instead"
+                            : bill.buyer?.phone
+                            ? "Share via WhatsApp"
+                            : "Add buyer phone to enable WhatsApp share"
+                        }
                         onClick={() => shareBillOnWhatsApp(bill)}
-                        disabled={sharingId === bill.id}
-                        tone="emerald"
+                        disabled={isWhatsAppInDevelopment || sharingId === bill.id}
+                        tone={isWhatsAppInDevelopment ? "slate" : "emerald"}
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
                       </ActionButton>
@@ -413,6 +451,12 @@ export default function BillManager({ billType, refreshKey, onChanged }: BillMan
               ))}
             </tbody>
           </table>
+          <TablePagination
+            totalItems={filteredSortedBills.length}
+            page={safePage}
+            pageSize={pageSize}
+            onPageChange={setPage}
+          />
         </div>
       )}
 
@@ -474,8 +518,8 @@ function ActionButton({ title, onClick, disabled, tone = "slate", children }: Ac
 function PaymentStatusBadge({ bill }: { bill: Bill }) {
   const status = bill.payment_status || "unpaid";
   const styles: Record<string, string> = {
-    paid: "border border-emerald-150 bg-emerald-50 text-emerald-700",
-    partial: "border border-amber-150 bg-amber-50 text-amber-700",
+    paid: "border border-emerald-200 bg-emerald-50 text-emerald-700",
+    partial: "border border-amber-200 bg-amber-50 text-amber-700",
     unpaid: "border border-slate-200 bg-slate-100 text-slate-500",
   };
   const labels: Record<string, string> = {
@@ -493,12 +537,12 @@ function PaymentStatusBadge({ bill }: { bill: Bill }) {
 export function OrderStatusBadge({ status }: { status?: string }) {
   const styles: Record<string, string> = {
     draft: "border border-slate-200 bg-slate-100 text-slate-600",
-    confirmed: "border border-indigo-150 bg-indigo-50 text-[#4F6BF5]",
-    in_production: "border border-amber-150 bg-amber-50 text-amber-700",
-    ready_to_ship: "border border-purple-150 bg-purple-50 text-purple-700",
-    partially_shipped: "border border-cyan-150 bg-cyan-50 text-cyan-700",
-    shipped: "border border-teal-150 bg-teal-50 text-teal-700",
-    closed: "border border-emerald-150 bg-emerald-50 text-emerald-700",
+    confirmed: "border border-indigo-200 bg-indigo-50 text-[#4F6BF5]",
+    in_production: "border border-amber-200 bg-amber-50 text-amber-700",
+    ready_to_ship: "border border-purple-200 bg-purple-50 text-purple-700",
+    partially_shipped: "border border-cyan-200 bg-cyan-50 text-cyan-700",
+    shipped: "border border-teal-200 bg-teal-50 text-teal-700",
+    closed: "border border-emerald-200 bg-emerald-50 text-emerald-700",
   };
   const labels: Record<string, string> = {
     draft: "Draft",
@@ -643,7 +687,7 @@ function EditBillModal({ bill, billType, onClose, onSaved }: EditBillModalProps)
                 <button
                   type="button"
                   onClick={() => removeProduct(i)}
-                  className="flex items-center justify-center rounded-xl border border-rose-150 bg-white text-rose-500 shadow-2xs transition hover:bg-rose-50"
+                  className="flex items-center justify-center rounded-xl border border-rose-200 bg-white text-rose-500 shadow-2xs transition hover:bg-rose-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -901,7 +945,7 @@ function RecordPaymentModal({ bill, onClose, onUpdated }: RecordPaymentModalProp
         </form>
 
         {payments.length > 0 && (
-          <div className="mt-5 border-t border-slate-150 pt-4">
+          <div className="mt-5 border-t border-slate-200 pt-4">
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Previous Payments</h4>
             <div className="space-y-1.5 max-h-40 overflow-y-auto">
               {payments.map((p, i) => (
@@ -1030,7 +1074,7 @@ export function ProfitConfirmationModal({ bill, onClose, onConfirmed }: ProfitCo
             </div>
 
             {suggestion.lines && suggestion.lines.length > 0 && (
-              <div className="mt-3 rounded-2xl border border-slate-150 bg-white p-3.5 text-xs shadow-2xs">
+              <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-xs shadow-2xs">
                 <p className="font-bold text-slate-800 mb-2">Material Cost Breakdown</p>
                 <div className="space-y-1.5 max-h-36 overflow-y-auto">
                   {suggestion.lines.map((l, idx) => {
@@ -1108,3 +1152,6 @@ export function ProfitConfirmationModal({ bill, onClose, onConfirmed }: ProfitCo
     </div>
   );
 }
+
+const WrappedBillManager = withQueryBoundary(BillManager);
+export default WrappedBillManager;

@@ -1,6 +1,8 @@
 import type { Request, Response } from 'express';
 import { InventoryService, type ItemInput, type WarehouseInput } from './inventory.service.js';
 import type { TenantScope } from '../../types/tenant.js';
+import { applyPaginationHeaders, parseOptionalPagination } from '../../utils/pagination.js';
+import { wsEvents } from '../../ws/gateway.js';
 
 export class InventoryController {
   // Warehouses
@@ -41,13 +43,14 @@ export class InventoryController {
   static async listFinished(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const items = await InventoryService.listItems(scope, 'finished');
-    res.status(200).json(items);
+    res.status(200).json(applyPaginationHeaders(res, items, parseOptionalPagination(req)));
   }
 
   static async updateFinished(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     const item = await InventoryService.updateItem(scope, 'finished', id, req.body as ItemInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(item);
   }
 
@@ -70,12 +73,13 @@ export class InventoryController {
   static async listRaw(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const items = await InventoryService.listItems(scope, 'raw');
-    res.status(200).json(items);
+    res.status(200).json(applyPaginationHeaders(res, items, parseOptionalPagination(req)));
   }
 
   static async createRaw(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const item = await InventoryService.createItem(scope, 'raw', req.body as ItemInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(201).json(item);
   }
 
@@ -83,6 +87,7 @@ export class InventoryController {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     const item = await InventoryService.updateItem(scope, 'raw', id, req.body as ItemInput);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(200).json(item);
   }
 
@@ -90,6 +95,7 @@ export class InventoryController {
     const scope: TenantScope = { companyId: req.companyId! };
     const id = req.params.id as string;
     await InventoryService.deleteItem(scope, 'raw', id);
+    wsEvents.emit('dashboard.update', { companyId: scope.companyId });
     res.status(204).send();
   }
 }

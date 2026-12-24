@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
-import { InventoryRepository, type InventoryItemDoc, type WarehouseDoc, type InventoryBillDoc } from './inventory.repository.js';
+import { isValidEntityId } from '../../db/migration/idMap.js';
+import { InventoryRepository, type InventoryItemDoc, type WarehouseDoc } from './inventory.repository.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
 import { roundPy } from '@insightloop/shared';
 import { formatDjangoIso } from '../../utils/timezone.js';
@@ -86,7 +87,7 @@ export class InventoryService {
     });
 
     let warehouse: WarehouseDoc | null = null;
-    if (created.warehouse_id && ObjectId.isValid(created.warehouse_id)) {
+    if (created.warehouse_id && isValidEntityId(created.warehouse_id)) {
       warehouse = await InventoryRepository.findWarehouseById(scope, created.warehouse_id);
     }
 
@@ -94,7 +95,7 @@ export class InventoryService {
   }
 
   static async updateItem(scope: TenantScope, itemType: string, id: string, data: ItemInput) {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidEntityId(id)) {
       throw new ValidationError('Invalid id.');
     }
 
@@ -127,7 +128,7 @@ export class InventoryService {
     }
 
     let warehouse: WarehouseDoc | null = null;
-    if (updated.warehouse_id && ObjectId.isValid(updated.warehouse_id)) {
+    if (updated.warehouse_id && isValidEntityId(updated.warehouse_id)) {
       warehouse = await InventoryRepository.findWarehouseById(scope, updated.warehouse_id);
     }
 
@@ -135,7 +136,7 @@ export class InventoryService {
   }
 
   static async deleteItem(scope: TenantScope, itemType: string, id: string) {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidEntityId(id)) {
       throw new ValidationError('Invalid id.');
     }
 
@@ -164,20 +165,27 @@ export class InventoryService {
     const workers = await InventoryRepository.findWorkersByIds(scope, workerIds);
     const workerMap = new Map(workers.map((w) => [w._id.toString(), w]));
 
+    const billIds = [
+      ...new Set(
+        openAssignments
+          .map((a) => (a.bill_id ? String(a.bill_id) : null))
+          .filter((id): id is string => Boolean(id && isValidEntityId(id)))
+      ),
+    ];
+    const bills = await InventoryRepository.findBillsByIds(scope, billIds);
+    const billMap = new Map(bills.map((b) => [b._id.toString(), b]));
+
     const derivedRows = [];
     for (const assignment of openAssignments) {
       let orderInfo: { bill_id: string; invoice_number: string; order_status?: string; buyer_name: string | null } | null = null;
-      let bill: InventoryBillDoc | null = null;
-      if (assignment.bill_id && ObjectId.isValid(String(assignment.bill_id))) {
-        bill = await InventoryRepository.findBillById(scope, String(assignment.bill_id));
-        if (bill) {
-          orderInfo = {
-            bill_id: bill._id.toString(),
-            invoice_number: bill.invoice_number ?? '',
-            order_status: bill.order_status ?? '',
-            buyer_name: bill.buyer?.name ?? null,
-          };
-        }
+      const bill = assignment.bill_id ? billMap.get(String(assignment.bill_id)) ?? null : null;
+      if (bill) {
+        orderInfo = {
+          bill_id: bill._id.toString(),
+          invoice_number: bill.invoice_number ?? '',
+          order_status: bill.order_status ?? '',
+          buyer_name: bill.buyer?.name ?? null,
+        };
       }
 
       let workerId: string | undefined;
@@ -297,7 +305,7 @@ export class InventoryService {
   }
 
   static async updateWarehouse(scope: TenantScope, id: string, data: WarehouseInput) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid id.');
 
     const existing = await InventoryRepository.findWarehouseById(scope, id);
     if (!existing) throw new NotFoundError('Warehouse not found.');
@@ -313,7 +321,7 @@ export class InventoryService {
   }
 
   static async deleteWarehouse(scope: TenantScope, id: string) {
-    if (!ObjectId.isValid(id)) throw new ValidationError('Invalid id.');
+    if (!isValidEntityId(id)) throw new ValidationError('Invalid id.');
 
     const existing = await InventoryRepository.findWarehouseById(scope, id);
     if (!existing) throw new NotFoundError('Warehouse not found.');
@@ -323,10 +331,22 @@ export class InventoryService {
 
   static async getWarehouseSummary(scope: TenantScope) {
     const warehouses = await InventoryRepository.findWarehouses(scope);
+    const warehouseIds = warehouses.map((w) => w._id.toString());
+    const allItems = warehouseIds.length > 0
+      ? await InventoryRepository.findItems(scope, { warehouse_id: { $in: warehouseIds } })
+      : [];
+    const itemsByWarehouse = new Map<string, InventoryItemDoc[]>();
+    for (const item of allItems) {
+      if (!item.warehouse_id) continue;
+      const list = itemsByWarehouse.get(item.warehouse_id);
+      if (list) list.push(item);
+      else itemsByWarehouse.set(item.warehouse_id, [item]);
+    }
+
     const summary = [];
 
     for (const warehouse of warehouses) {
-      const items = await InventoryRepository.findItems(scope, { warehouse_id: warehouse._id.toString() });
+      const items = itemsByWarehouse.get(warehouse._id.toString()) ?? [];
 
       const byType: Record<string, { items_count: number; total_quantity: number; stock_value: number }> = {
         raw: { items_count: 0, total_quantity: 0, stock_value: 0 },

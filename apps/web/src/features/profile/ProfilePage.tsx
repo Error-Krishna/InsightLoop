@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 
 interface ProfileValues {
   name: string;
@@ -41,32 +43,57 @@ const initialFiles: ProfileFiles = {
   signature: null,
 };
 
-export default function ProfilePage() {
+function ProfilePage() {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [values, setValues] = useState<ProfileValues>(initialValues);
   const [files, setFiles] = useState<ProfileFiles>(initialFiles);
+  const [saving, setSaving] = useState(false);
+
+  const profileQuery = useQuery({
+    queryKey: queryKeys.profile.current(tenantKey),
+    queryFn: async () => {
+      const { data } = await api.get<{
+        user?: { name?: string };
+        company?: Partial<Record<string, string>>;
+      }>("/profile/");
+      return data;
+    },
+  });
 
   useEffect(() => {
-    api
-      .get("/profile/")
-      .then(({ data }) => {
-        setValues({
-          name: data.user?.name || "",
-          company_name: data.company?.name || "",
-          address: data.company?.address || "",
-          company_email: data.company?.email || "",
-          company_phone: data.company?.phone || "",
-          gst_number: data.company?.gst_number || "",
-          bank_account_number: data.company?.bank_account_number || "",
-          ifsc_code: data.company?.ifsc_code || "",
-          bank_name: data.company?.bank_name || "",
-          branch_name: data.company?.branch_name || "",
-        });
-      })
-      .catch(() => toast.error("Failed to load profile"));
-  }, []);
+    const data = profileQuery.data;
+    if (!data) return;
+    setValues({
+      name: data.user?.name || "",
+      company_name: data.company?.name || "",
+      address: data.company?.address || "",
+      company_email: data.company?.email || "",
+      company_phone: data.company?.phone || "",
+      gst_number: data.company?.gst_number || "",
+      bank_account_number: data.company?.bank_account_number || "",
+      ifsc_code: data.company?.ifsc_code || "",
+      bank_name: data.company?.bank_name || "",
+      branch_name: data.company?.branch_name || "",
+    });
+  }, [profileQuery.data]);
+
+  useEffect(() => {
+    if (profileQuery.isError) {
+      toast.error("Failed to load profile");
+    }
+  }, [profileQuery.isError]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    const maxBytes = 5 * 1024 * 1024;
+    for (const [key, file] of Object.entries(files)) {
+      if (file && file.size > maxBytes) {
+        toast.error(`${key.charAt(0).toUpperCase() + key.slice(1)} image must be 5 MB or smaller.`);
+        return;
+      }
+    }
+
     const payload = new FormData();
     Object.entries(values).forEach(([key, value]) => {
       if (value !== null && value !== undefined) {
@@ -79,14 +106,18 @@ export default function ProfilePage() {
       }
     });
 
+    setSaving(true);
     try {
       await api.put("/profile/", payload, {
         headers: { "Content-Type": "multipart/form-data" },
       });
       toast.success("Profile updated");
       setFiles(initialFiles);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.profile.all(tenantKey) });
     } catch {
       toast.error("Failed to update profile");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -191,6 +222,7 @@ export default function ProfilePage() {
                   <span className="block text-[11px] text-slate-400 mt-0.5">{hint}</span>
                   <input
                     type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
                     onChange={(event) => setFiles((current) => ({ ...current, [key]: event.target.files?.[0] || null }))}
                     className="mt-3 block w-full text-xs text-slate-500 file:mr-2.5 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-indigo-600 hover:file:bg-indigo-100 transition-all cursor-pointer"
                   />
@@ -202,9 +234,10 @@ export default function ProfilePage() {
           <div className="flex items-center justify-end border-t border-slate-100 pt-6">
             <button
               type="submit"
-              className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-200 hover:from-indigo-700 hover:to-indigo-800 transition-all active:scale-[0.99]"
+              disabled={saving}
+              className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-200 hover:from-indigo-700 hover:to-indigo-800 disabled:cursor-not-allowed disabled:opacity-50 transition-all active:scale-[0.99]"
             >
-              Save Profile
+              {saving ? "Saving..." : "Save Profile"}
             </button>
           </div>
         </form>
@@ -212,3 +245,6 @@ export default function ProfilePage() {
     </div>
   );
 }
+
+const WrappedProfilePage = withQueryBoundary(ProfilePage);
+export default WrappedProfilePage;

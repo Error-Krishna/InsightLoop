@@ -163,7 +163,7 @@ describe('A1: Google Login Audience & Security', () => {
     expect(res.body.detail).toBe('Could not verify Google credential.');
   });
 
-  it('creates Google user with Django-compatible PBKDF2 hash, company, and fields', async () => {
+  it('creates Google user with async Argon2id hash, company, and fields', async () => {
     serverMode = 'valid';
     const db = getDb();
     await db.collection('user').deleteMany({ email: 'valid-google-user@example.com' });
@@ -180,7 +180,7 @@ describe('A1: Google Login Audience & Security', () => {
     // Check user document directly in Mongo
     const userDoc = await db.collection('user').findOne({ email: 'valid-google-user@example.com' });
     expect(userDoc).toBeDefined();
-    expect(userDoc!.password).toMatch(/^pbkdf2_sha256\$600000\$[A-Za-z0-9.+/]+\$[A-Za-z0-9+/=]+$/);
+    expect(userDoc!.password).toMatch(/^\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[^$]+\$[^$]+$/);
     expect(userDoc!.company).toBeDefined();
     expect(userDoc!.username).toBe('valid-google-user');
     expect(userDoc!.subscription).toBe('Pro Plan (₹499/mo)');

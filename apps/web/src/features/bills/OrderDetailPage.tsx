@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -15,7 +16,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
+import { useWhatsAppFeatureStatus, WhatsAppInDevBadge, WhatsAppInDevBanner } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import { OrderStatusBadge, ProfitConfirmationModal } from "./BillManager";
 import type {
   Bill,
@@ -33,54 +36,96 @@ interface WorkerRef {
   is_active?: boolean;
 }
 
-export default function OrderDetailPage() {
+function normalizeBillDetail(raw: Bill | null | undefined): Bill | null {
+  if (!raw) return null;
+  return {
+    ...raw,
+    lines: (raw.lines || []).map((l) => ({
+      ...l,
+      product_name: l.product_name || l.name || "",
+    })),
+  };
+}
+
+function OrderDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [bill, setBill] = useState<Bill | null>(null);
-  const [assignments, setAssignments] = useState<WorkerAssignment[]>([]);
-  const [workers, setWorkers] = useState<WorkerRef[]>([]);
-  const [rawItems, setRawItems] = useState<InventoryItemRef[]>([]);
-  const [movements, setMovements] = useState<StockMovement[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
   const [confirmingProfit, setConfirmingProfit] = useState(false);
+
+  const billQuery = useQuery({
+    queryKey: queryKeys.bills.detail(tenantKey, id || ""),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<Bill | null>(`/bills/${id}/`);
+      return normalizeBillDetail(res.data);
+    },
+  });
+
+  const assignmentsQuery = useQuery({
+    queryKey: queryKeys.bills.assignments(tenantKey, id || ""),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<WorkerAssignment[]>(`/bills/${id}/assignments/`);
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const workersQuery = useQuery({
+    queryKey: queryKeys.workers.list(tenantKey),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<WorkerRef[]>("/workers/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const rawItemsQuery = useQuery({
+    queryKey: queryKeys.inventory.items(tenantKey, "raw"),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<InventoryItemRef[]>("/inventory/raw/");
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const movementsQuery = useQuery({
+    queryKey: [tenantKey, "bills", "movements", id || ""] as const,
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const res = await api.get<StockMovement[]>(`/inventory/movements?bill_id=${id}`);
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  useEffect(() => {
+    const err = billQuery.error as { response?: { data?: { detail?: string } } } | null;
+    if (err) {
+      toast.error(err?.response?.data?.detail ?? "Failed to load order");
+    }
+  }, [billQuery.error]);
 
   async function loadAll() {
     if (!id) return;
-    setLoading(true);
-    try {
-      const [billRes, assignmentsRes, workersRes, rawRes, movementsRes] = await Promise.all([
-        api.get<Bill>(`/bills/${id}/`),
-        api.get<WorkerAssignment[]>(`/bills/${id}/assignments/`),
-        api.get<WorkerRef[]>("/workers/"),
-        api.get<InventoryItemRef[]>("/inventory/raw/"),
-        api.get<StockMovement[]>(`/inventory/movements?bill_id=${id}`),
-      ]);
-      // API returns each line as `name`; the page reads `product_name`. Normalize once here.
-      setBill({
-        ...billRes.data,
-        lines: (billRes.data.lines || []).map((l) => ({
-          ...l,
-          product_name: l.product_name || l.name || "",
-        })),
-      });
-      setAssignments(assignmentsRes.data);
-      setWorkers(workersRes.data);
-      setRawItems(rawRes.data);
-      setMovements(movementsRes.data || []);
-    } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      toast.error(detail ?? "Failed to load order");
-    } finally {
-      setLoading(false);
-    }
+    await Promise.all([
+      billQuery.refetch(),
+      assignmentsQuery.refetch(),
+      movementsQuery.refetch(),
+    ]);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(tenantKey) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
   }
 
-  useEffect(() => {
-    void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: loadAll depends only on id
-  }, [id]);
+  const bill = billQuery.data ?? null;
+  const assignments = assignmentsQuery.data ?? [];
+  const workers = workersQuery.data ?? [];
+  const rawItems = rawItemsQuery.data ?? [];
+  const movements = movementsQuery.data ?? [];
+  const loading = billQuery.isLoading;
 
-  if (loading) {
+  if (loading && !bill) {
     return <div className="p-8 text-center text-sm font-medium text-slate-400">Loading order…</div>;
   }
   if (!bill) {
@@ -124,7 +169,14 @@ export default function OrderDetailPage() {
           bill={bill}
           onClose={() => setConfirmingProfit(false)}
           onConfirmed={(updated) => {
-            setBill(updated);
+            if (id) {
+              queryClient.setQueryData<Bill | null>(
+                queryKeys.bills.detail(tenantKey, id),
+                normalizeBillDetail(updated)
+              );
+            }
+            void queryClient.invalidateQueries({ queryKey: queryKeys.bills.all(tenantKey) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all(tenantKey) });
             setConfirmingProfit(false);
           }}
         />
@@ -150,6 +202,7 @@ function OrderHeader({ bill }: { bill: Bill }) {
   const [recipientPhone, setRecipientPhone] = useState(bill.buyer?.phone || "");
   const [templateName, setTemplateName] = useState("");
   const [deliveryHistory, setDeliveryHistory] = useState<BillWhatsAppMessage[]>([]);
+  const { isInDevelopment: isWhatsAppInDevelopment } = useWhatsAppFeatureStatus();
 
   useEffect(() => {
     setRecipientPhone(bill.buyer?.phone || "");
@@ -272,10 +325,24 @@ function OrderHeader({ bill }: { bill: Bill }) {
             type="button"
             onClick={() => setShowWhatsappModal(true)}
             disabled={sharing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 shadow-2xs transition hover:bg-emerald-100/60 disabled:opacity-50"
+            title={
+              isWhatsAppInDevelopment
+                ? "WhatsApp delivery is currently in development"
+                : "Send invoice via WhatsApp"
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-2xs transition disabled:opacity-50 ${
+              isWhatsAppInDevelopment
+                ? "border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100/70"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/60"
+            }`}
           >
             <MessageCircle className="h-3.5 w-3.5" />
             WhatsApp
+            {isWhatsAppInDevelopment && (
+              <span className="rounded bg-amber-200/80 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-900">
+                In Dev
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -288,8 +355,11 @@ function OrderHeader({ bill }: { bill: Bill }) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">Send Invoice via WhatsApp</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900">Send Invoice via WhatsApp</h2>
+                {isWhatsAppInDevelopment && <WhatsAppInDevBadge />}
+              </div>
               <button
                 type="button"
                 aria-label="Close modal"
@@ -299,6 +369,15 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {isWhatsAppInDevelopment && (
+              <div className="mt-3">
+                <WhatsAppInDevBanner
+                  compact
+                  title="WhatsApp Sharing — In Development"
+                  description="Automated WhatsApp delivery is currently in development. Please use the PDF button to download and share this invoice directly."
+                />
+              </div>
+            )}
             <p className="mt-1 text-xs text-slate-500">
               Confirm recipient and document before dispatching via your connected WhatsApp Business number.
             </p>
@@ -313,10 +392,11 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 <input
                   id="wa-recipient-phone"
                   type="text"
+                  disabled={isWhatsAppInDevelopment}
                   value={recipientPhone}
                   onChange={(e) => setRecipientPhone(e.target.value)}
                   placeholder="919876543210"
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                 />
               </div>
               <div>
@@ -324,10 +404,11 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 <input
                   id="wa-template-mode"
                   type="text"
+                  disabled={isWhatsAppInDevelopment}
                   value={templateName}
                   onChange={(e) => setTemplateName(e.target.value)}
                   placeholder="Default template (or 'document' inside 24h window)"
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
@@ -340,8 +421,8 @@ function OrderHeader({ bill }: { bill: Bill }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={sharing}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  disabled={sharing || isWhatsAppInDevelopment}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {sharing ? "Sending..." : "Confirm & Send"}
                 </button>
@@ -583,10 +664,10 @@ function AssignmentRow({
             <span
               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                 isCompleted
-                  ? "border border-emerald-150 bg-emerald-50 text-emerald-700"
+                  ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
                   : isCancelled
                   ? "border border-slate-200 bg-slate-100 text-slate-500"
-                  : "border border-indigo-150 bg-indigo-50 text-[#4F6BF5]"
+                  : "border border-indigo-200 bg-indigo-50 text-[#4F6BF5]"
               }`}
             >
               {isCompleted ? "Completed" : isCancelled ? "Cancelled" : "Open"}
@@ -1215,7 +1296,7 @@ function ShipmentSection({ bill, onChanged }: { bill: Bill; onChanged: () => voi
                 </span>
                 {s.notes && <p className="text-xs font-medium text-slate-500 mt-0.5">{s.notes}</p>}
               </div>
-              <span className="rounded-full border border-emerald-150 bg-emerald-50 px-3 py-0.5 text-xs font-semibold text-emerald-700">
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-0.5 text-xs font-semibold text-emerald-700">
                 Shipped
               </span>
             </div>
@@ -1417,7 +1498,7 @@ function ProfitSection({
 
         <div>
           {bill.profit_confirmed ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-150 bg-emerald-50 px-3.5 py-1 text-xs font-semibold text-emerald-700">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-xs font-semibold text-emerald-700">
               <CheckCircle2 className="h-3.5 w-3.5" />
               Profit Confirmed: ₹{Number(bill.profit_confirmed_amount || 0).toLocaleString("en-IN")}
             </span>
@@ -1572,10 +1653,10 @@ function MovementHistorySection({
   workers?: WorkerRef[];
 }) {
   const typeLabels: Record<string, { label: string; tone: string }> = {
-    raw_issue: { label: "Raw Issue", tone: "bg-indigo-50 text-[#4F6BF5] border-indigo-150" },
-    raw_return: { label: "Raw Return", tone: "bg-amber-50 text-amber-700 border-amber-150" },
-    production_in: { label: "Production In", tone: "bg-emerald-50 text-emerald-700 border-emerald-150" },
-    shipment_out: { label: "Shipment Out", tone: "bg-purple-50 text-purple-700 border-purple-150" },
+    raw_issue: { label: "Raw Issue", tone: "bg-indigo-50 text-[#4F6BF5] border-indigo-200" },
+    raw_return: { label: "Raw Return", tone: "bg-amber-50 text-amber-700 border-amber-200" },
+    production_in: { label: "Production In", tone: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    shipment_out: { label: "Shipment Out", tone: "bg-purple-50 text-purple-700 border-purple-200" },
   };
 
   return (
@@ -1646,3 +1727,6 @@ function MovementHistorySection({
     </Card>
   );
 }
+
+const WrappedOrderDetailPage = withQueryBoundary(OrderDetailPage);
+export default WrappedOrderDetailPage;

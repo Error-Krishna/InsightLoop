@@ -347,8 +347,9 @@ describe("OrderDetailPage - Lifecycle States", () => {
     expect(await screen.findByText("Partially Shipped")).toBeInTheDocument();
   });
 
-  it("opens WhatsApp recipient confirmation modal and dispatches via /bills/:id/whatsapp/", async () => {
+  it("opens WhatsApp recipient confirmation modal and dispatches via /bills/:id/whatsapp/ when WhatsApp is enabled", async () => {
     vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/connection")) return { data: { connected: true, feature_status: "available" } };
       if (url.includes("/whatsapp/")) return { data: [] };
       if (url.includes("/assignments/")) return { data: [] };
       if (url.includes("/workers/")) return { data: [] };
@@ -398,5 +399,43 @@ describe("OrderDetailPage - Lifecycle States", () => {
       expect(toast.success).toHaveBeenCalledWith("Bill sent to 9876543210 on WhatsApp");
       expect(screen.getByText("WhatsApp: sent")).toBeInTheDocument();
     });
+  });
+
+  it("shows In Development badge and disables WhatsApp send modal when feature_status is in_development", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/connection")) return { data: { connected: false, feature_status: "in_development" } };
+      if (url.includes("/whatsapp/")) return { data: [] };
+      if (url.includes("/assignments/")) return { data: [] };
+      if (url.includes("/workers/")) return { data: [] };
+      if (url.includes("/inventory/raw/")) return { data: [] };
+      if (url.includes("/inventory/movements")) return { data: [] };
+      return {
+        data: {
+          id: "order-wa-dev",
+          invoice_number: "INV-2026-0778",
+          bill_type: "pakka",
+          workflow: "order_first",
+          order_status: "confirmed",
+          buyer: { name: "Dev Buyer", phone: "9876543210" },
+          products: [{ name: "Desk", quantity: 1, rate: 5000 }],
+          grand_total: 5000,
+          created_at: new Date().toISOString(),
+        },
+      };
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/bills/order/order-wa-dev"]}>
+        <Routes>
+          <Route path="/bills/order/:id" element={<OrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const waBtn = await screen.findByRole("button", { name: /WhatsApp\s*In Dev/i });
+    fireEvent.click(waBtn);
+
+    expect(await screen.findByText(/WhatsApp Sharing — In Development/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Confirm & Send/i })).toBeDisabled();
   });
 });

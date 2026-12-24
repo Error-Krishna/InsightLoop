@@ -1,11 +1,11 @@
 services:
   # -------------------------------------------------------------
-  # InsightLoop Node.js TypeScript Backend API Service
+  # InsightLoop Node.js TypeScript Backend API (₹0 Free Tier Config)
   # -------------------------------------------------------------
   - name: insightloop-api
     type: web
     env: node
-    plan: standard
+    plan: free
     buildCommand: pnpm install --frozen-lockfile && pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build
     startCommand: node apps/api/dist/server.js
     healthCheckPath: /health
@@ -20,10 +20,16 @@ services:
         value: 1
       - key: APP_TIME_ZONE
         value: UTC
-      - key: MONGODB_URI
+      - key: HTTP_REQUEST_TIMEOUT_MS
+        value: 30000
+      - key: DATABASE_URL
         sync: false
-      - key: MONGODB_DB_NAME
-        sync: false
+      - key: PG_POOL_MAX
+        value: 10
+      - key: DB_BACKEND
+        value: postgres
+      - key: PG_MODULES
+        value: ""
       - key: JWT_SECRET
         sync: false
       - key: JWT_ACCESS_EXPIRES_IN
@@ -32,14 +38,28 @@ services:
         value: 7d
       - key: REDIS_URL
         sync: false
+      - key: DASHBOARD_CACHE_TTL_SEC
+        value: 30
+      - key: QUEUE_ENABLED
+        value: false
+      - key: RUN_EMBEDDED_WORKERS
+        value: false
+      - key: QUEUE_JOB_ATTEMPTS
+        value: 4
       - key: CORS_ORIGIN
         sync: false
       - key: WHATSAPP_ENABLED
-        sync: false
-      - key: WHATSAPP_PROVIDER
-        sync: false
-      - key: REHASH_PASSWORDS_ON_LOGIN
         value: false
+      - key: WHATSAPP_PROVIDER
+        value: meta
+      - key: REHASH_PASSWORDS_ON_LOGIN
+        value: true
+      - key: ARGON2_MEMORY_COST
+        value: 19456
+      - key: ARGON2_TIME_COST
+        value: 2
+      - key: ARGON2_PARALLELISM
+        value: 1
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: AUTH_RATE_LIMIT_WINDOW_MS
@@ -47,9 +67,15 @@ services:
       - key: AUTH_RATE_LIMIT_MAX_ATTEMPTS
         value: 10
       - key: STORAGE_DRIVER
-        value: gridfs
+        value: postgres
       - key: S3_BUCKET_NAME
         sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_FORCE_PATH_STYLE
+        value: false
+      - key: STORAGE_MAX_FILE_MB
+        value: 5
       - key: AWS_REGION
         sync: false
       - key: AWS_ACCESS_KEY_ID
@@ -122,8 +148,9 @@ services:
         value: admin@insightloop.io
 
   # ----------------------------------------------------------------------------
-  # Frontend Web Deployment Note:
-  # The InsightLoop React SPA is deployed on Vercel.
-  # Configuration details (VITE_API_BASE_URL ending in /api/v1, VITE_WS_BASE_URL, VITE_GOOGLE_CLIENT_ID)
-  # are defined in vercel.json and documented in docs/runbooks/staging.md.
+  # Frontend Web Deployment Note (₹0 Free Tier):
+  # Deploy apps/web as a static SPA on Cloudflare Pages Free (unlimited bandwidth,
+  # commercial use permitted) or Vercel Hobby (see vercel.json).
+  # Frontend environment variables (VITE_API_BASE_URL, VITE_WS_BASE_URL,
+  # VITE_GOOGLE_CLIENT_ID) live in apps/web/.env.example.
   # ----------------------------------------------------------------------------

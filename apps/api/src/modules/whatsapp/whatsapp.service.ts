@@ -10,6 +10,7 @@ import type { TenantScope } from '../../types/tenant.js';
 import {
   ConflictError,
   ForbiddenError,
+  ServiceUnavailableError,
   UnauthorizedError,
   ValidationError,
 } from '../../utils/errors.js';
@@ -17,10 +18,16 @@ import { logger } from '../../utils/logger.js';
 import { decryptSecret, encryptSecret } from '../../utils/tokenCrypto.js';
 import { MetaApiError, MetaWhatsAppAdapter } from './meta.adapter.js';
 import { WhatsAppRepository, type WhatsAppConnectionDoc, type WhatsAppMessageDoc } from './whatsapp.repository.js';
+import { isPgErrorCode } from '../../db/pg/compat.js';
 import { WhatsAppInboxRepository } from './inbox.repository.js';
 import { WhatsAppInboxService } from './inbox.service.js';
 import { wsEvents } from '../../ws/gateway.js';
 import { appMetrics } from '../../utils/metrics.js';
+import {
+  enqueueWhatsAppMediaJob,
+  enqueueWhatsAppMessageJob,
+  isQueueSystemEnabled,
+} from '../../queues/queue.config.js';
 
 type PostIngestMessageHook = (
   scope: TenantScope,
@@ -35,9 +42,11 @@ export function registerWhatsAppPostIngestHook(hook: PostIngestMessageHook | nul
 }
 
 function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConnectionStatus {
+  const featureStatus = env.WHATSAPP_ENABLED ? ('available' as const) : ('in_development' as const);
   if (!doc) {
     return {
       connected: false,
+      feature_status: featureStatus,
       provider: 'meta',
       onboarding_mode: null,
       status: 'NOT_CONNECTED',
@@ -57,6 +66,7 @@ function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConne
 
   return {
     connected: doc.status === 'CONNECTED',
+    feature_status: doc.status === 'CONNECTED' ? 'available' : featureStatus,
     provider: doc.provider,
     onboarding_mode: doc.onboarding_mode,
     status: doc.status,
@@ -82,6 +92,15 @@ function timingSafeEqualString(a: string, b: string): boolean {
 }
 
 export class WhatsAppFoundationService {
+  static assertFeatureAvailable(): void {
+    if (!env.WHATSAPP_ENABLED && env.NODE_ENV !== 'test' && !process.env.VITEST) {
+      throw new ServiceUnavailableError(
+        'WhatsApp integration is currently in development and disabled. Please download invoice PDFs to share manually.',
+        'WHATSAPP_IN_DEVELOPMENT'
+      );
+    }
+  }
+
   static async getConnectionStatus(scope: TenantScope): Promise<WhatsAppConnectionStatus> {
     const doc = await WhatsAppRepository.findConnectionByCompany(scope);
     return toConnectionStatusDto(doc);
@@ -124,6 +143,7 @@ export class WhatsAppFoundationService {
     } catch (err: unknown) {
       const isDupKey =
         (err as { code?: number })?.code === 11000 ||
+        isPgErrorCode(err, '23505') ||
         /E11000|duplicate key/i.test((err as Error)?.message || '');
       if (isDupKey) {
         throw new ConflictError(
@@ -636,18 +656,37 @@ export class WhatsAppFoundationService {
             messageId: storedMsg._id.toString(),
           });
 
-          if (msg.mediaId && mediaCreds) {
-            await WhatsAppInboxService.downloadAndStoreInboundMedia(scope, mediaCreds, storedMsg);
-          }
-          if (postIngestHook) {
-            setImmediate(() => {
-              void postIngestHook?.(scope, storedMsg, connection.display_number).catch((hookErr: unknown) => {
-                logger.error(
-                  { err: hookErr, companyId: scope.companyId, messageId: storedMsg._id.toString() },
-                  'Async post-ingest AI processing failed'
-                );
+          if (isQueueSystemEnabled()) {
+            const tenantCompanyId = scope.companyId ?? connection.company_id;
+            if (msg.mediaId && mediaCreds) {
+              await enqueueWhatsAppMediaJob({
+                companyId: tenantCompanyId,
+                messageId: storedMsg._id.toString(),
+                creds: mediaCreds,
               });
-            });
+            }
+            if (postIngestHook) {
+              await enqueueWhatsAppMessageJob({
+                companyId: tenantCompanyId,
+                messageId: storedMsg._id.toString(),
+                conversationId,
+                connectionDisplayNumber: connection.display_number,
+              });
+            }
+          } else {
+            if (msg.mediaId && mediaCreds) {
+              await WhatsAppInboxService.downloadAndStoreInboundMedia(scope, mediaCreds, storedMsg);
+            }
+            if (postIngestHook) {
+              setImmediate(() => {
+                void postIngestHook?.(scope, storedMsg, connection.display_number).catch((hookErr: unknown) => {
+                  logger.error(
+                    { err: hookErr, companyId: scope.companyId, messageId: storedMsg._id.toString() },
+                    'Async post-ingest AI processing failed'
+                  );
+                });
+              });
+            }
           }
         }
       }

@@ -1,11 +1,13 @@
 import { ObjectId } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgEntityResolverRepository } from '../../db/pg/notebookAndWhatsapp.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 import type { BillDoc } from '../bills/bills.repository.js';
 import type { InventoryItemDoc } from '../inventory/inventory.repository.js';
 import type { PayRecordDoc, WorkerDoc } from '../workers/workers.repository.js';
 
-export class EntityResolverRepository {
+class MongoEntityResolverRepository {
   static async findMatchingBills(scope: TenantScope, orFilters: Record<string, unknown>[]): Promise<BillDoc[]> {
     return getCollection<BillDoc>('bills')
       .find({ company_id: scope.companyId, $or: orFilters })
@@ -40,3 +42,9 @@ export class EntityResolverRepository {
       .toArray();
   }
 }
+
+export const EntityResolverRepository = createModuleRepoProxy(
+  'approvals',
+  MongoEntityResolverRepository,
+  PgEntityResolverRepository
+);

@@ -42,16 +42,22 @@ describe("WhatsAppInboxPage - Lifecycle States", () => {
   });
 
   it("error state surfaces toast and banner when loading fails", async () => {
-    vi.spyOn(api, "get").mockRejectedValueOnce(new Error("Network error"));
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/connection")) {
+        return { data: { connected: false, feature_status: "in_development" } };
+      }
+      throw new Error("Network error");
+    });
     renderInbox();
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("Failed to load WhatsApp conversations");
       expect(screen.getByText("Failed to load WhatsApp conversations")).toBeInTheDocument();
+      expect(screen.getByText(/WhatsApp Inbox — In Development/i)).toBeInTheDocument();
     });
   });
 
-  it("success state shows conversations, messages, AI badge, customer context, and sends reply", async () => {
+  it("success state shows conversations, messages, AI badge, customer context, and sends reply when enabled", async () => {
     const conv = {
       id: "conv-1",
       contact_id: "contact-1",
@@ -124,6 +130,9 @@ describe("WhatsAppInboxPage - Lifecycle States", () => {
     };
 
     vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/connection")) {
+        return { data: { connected: true, feature_status: "available" } };
+      }
       if (url.includes("/whatsapp/conversations/conv-1/messages")) {
         return { data: detail };
       }
@@ -138,6 +147,7 @@ describe("WhatsAppInboxPage - Lifecycle States", () => {
       expect(screen.getAllByText("Need 200 Jute bags").length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText(/INV-2026-0001/)).toBeInTheDocument();
       expect(screen.getByText(/24h Window Open/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Send Reply/i })).toBeEnabled();
     });
 
     fireEvent.change(screen.getByPlaceholderText(/Type reply within 24h customer window/i), {
@@ -155,6 +165,57 @@ describe("WhatsAppInboxPage - Lifecycle States", () => {
         })
       );
       expect(toast.success).toHaveBeenCalledWith("Message sent");
+    });
+  });
+
+  it("disables reply composer and displays In Development banner when feature_status is in_development", async () => {
+    const conv = {
+      id: "conv-dev",
+      contact_id: "contact-dev",
+      normalized_phone: "919876543210",
+      display_name: "Preview Buyer",
+      last_message_preview: "Sample message",
+      last_message_direction: "inbound",
+      last_message_at: "2026-12-02T00:00:00.000Z",
+      last_customer_message_at: "2026-12-02T00:00:00.000Z",
+      service_window_open: true,
+      last_intent: null,
+      last_processing_status: "processed",
+      unread_count: 0,
+      has_customer_match: false,
+      status: "open",
+    };
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/connection")) {
+        return { data: { connected: false, feature_status: "in_development" } };
+      }
+      if (url.includes("/whatsapp/conversations/conv-dev/messages")) {
+        return {
+          data: {
+            conversation: conv,
+            messages: [],
+            customerContext: {
+              hasCustomerMatch: false,
+              customerName: null,
+              totalInvoiced: 0,
+              totalReceived: 0,
+              outstandingBalance: 0,
+              matchingBills: [],
+              recentPayments: [],
+            },
+            linkedProposals: [],
+          },
+        };
+      }
+      return { data: [conv] };
+    });
+
+    renderInbox();
+
+    await waitFor(() => {
+      expect(screen.getByText(/WhatsApp Inbox — In Development/i)).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/WhatsApp messaging is currently in development/i)).toBeDisabled();
+      expect(screen.getByRole("button", { name: /Send Reply/i })).toBeDisabled();
     });
   });
 });

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Area,
   AreaChart,
@@ -14,11 +15,11 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { Activity, IndianRupee, ReceiptText, Users } from "lucide-react";
-import { buildWsUrl } from "../../lib/ws";
 import Card from "../../components/Card";
 import MetricCard from "../../components/MetricCard";
 import api from "../../lib/api";
-import { getAccessToken, getCompanyId } from "../../lib/auth";
+import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
+import { useTenantWsEvent } from "../../lib/wsHub";
 
 interface SummaryData {
   total_revenue?: number;
@@ -88,8 +89,8 @@ function StatusBadge({ status }: { status: string }) {
     <span
       className={`inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold ${
         isPaid
-          ? "border border-emerald-150 bg-emerald-50 text-emerald-600"
-          : "border border-amber-150 bg-amber-50 text-amber-600"
+          ? "border border-emerald-200 bg-emerald-50 text-emerald-600"
+          : "border border-amber-200 bg-amber-50 text-amber-600"
       }`}
     >
       {status}
@@ -108,71 +109,79 @@ const customTooltipStyle = {
   color: "#0f172a",
 };
 
-export default function DashboardPage() {
-  const [data, setData] = useState<DashboardState>(EMPTY_DATA);
-  const [loading, setLoading] = useState(true);
+function normalizeDashboardOverview(raw: Record<string, unknown> | null | undefined, prev: DashboardState = EMPTY_DATA): DashboardState {
+  if (!raw || typeof raw !== "object") return prev;
+  const revExpRaw = raw.revExp as Partial<RevExpData> | undefined;
+  const profitRaw = raw.profitTrends as Partial<ProfitTrendsData> | undefined;
+  const workersRaw = raw.workers as WorkerPaymentItem[] | { workers?: WorkerPaymentItem[] } | undefined;
+  const topWorkersRaw = raw.topWorkers as TopWorkerItem[] | { workers?: TopWorkerItem[] } | undefined;
+
+  const workersList = Array.isArray(workersRaw)
+    ? workersRaw
+    : Array.isArray(workersRaw?.workers)
+    ? workersRaw.workers
+    : prev.workers;
+  const topWorkersList = Array.isArray(topWorkersRaw)
+    ? topWorkersRaw
+    : Array.isArray(topWorkersRaw?.workers)
+    ? topWorkersRaw.workers
+    : prev.topWorkers;
+
+  return {
+    summary: (raw.summary as SummaryData | null | undefined) ?? prev.summary,
+    revExp: revExpRaw
+      ? {
+          labels: Array.isArray(revExpRaw.labels) ? revExpRaw.labels : prev.revExp.labels,
+          revenue: Array.isArray(revExpRaw.revenue) ? revExpRaw.revenue : prev.revExp.revenue,
+          expenses: Array.isArray(revExpRaw.expenses) ? revExpRaw.expenses : prev.revExp.expenses,
+        }
+      : prev.revExp,
+    profitTrends: profitRaw
+      ? {
+          labels: Array.isArray(profitRaw.labels) ? profitRaw.labels : prev.profitTrends.labels,
+          profit: Array.isArray(profitRaw.profit) ? profitRaw.profit : prev.profitTrends.profit,
+        }
+      : prev.profitTrends,
+    workers: workersList,
+    topWorkers: topWorkersList,
+    billsCount: raw.billsCount !== undefined ? Number(raw.billsCount ?? 0) : prev.billsCount,
+    billsChange:
+      raw.billsChange !== undefined
+        ? raw.billsChange !== null
+          ? Number(raw.billsChange)
+          : null
+        : prev.billsChange,
+  };
+}
+
+function DashboardPage() {
+  const queryClient = useQueryClient();
+  const tenantKey = getTenantCacheKey();
+  const overviewQueryKey = queryKeys.dashboard.overview(tenantKey);
+
+  const {
+    data = EMPTY_DATA,
+    isLoading: loading,
+    isError,
+  } = useQuery({
+    queryKey: overviewQueryKey,
+    queryFn: async () => {
+      const response = await api.get<Record<string, unknown>>("/dashboard/overview/");
+      return normalizeDashboardOverview(response.data, EMPTY_DATA);
+    },
+  });
 
   useEffect(() => {
-    let socket: WebSocket | undefined;
-
-    async function bootstrap() {
-      try {
-        const [summary, revExp, profitTrends, workers, topWorkers, overview] = await Promise.all([
-          api.get("/dashboard/summary/"),
-          api.get("/dashboard/rev-exp/"),
-          api.get("/dashboard/profit-trends/"),
-          api.get("/dashboard/workers/"),
-          api.get("/dashboard/top-workers/"),
-          api.get("/dashboard/overview/"),
-        ]);
-        setData({
-          summary: summary.data,
-          revExp: revExp.data,
-          profitTrends: profitTrends.data,
-          workers: workers.data.workers || [],
-          topWorkers: topWorkers.data.workers || [],
-          billsCount: Number(overview.data?.billsCount ?? 0),
-          billsChange:
-            overview.data?.billsChange !== undefined && overview.data?.billsChange !== null
-              ? Number(overview.data.billsChange)
-              : null,
-        });
-      } catch {
-        toast.error("Failed to load dashboard data");
-      } finally {
-        setLoading(false);
-      }
+    if (isError) {
+      toast.error("Failed to load dashboard data");
     }
+  }, [isError]);
 
-    function connectSocket() {
-      const companyId = getCompanyId();
-      if (!companyId) return;
-      const token = getAccessToken();
-      const url = buildWsUrl(`/ws/dashboard/${companyId}/?token=${token}`);
-      socket = new WebSocket(url);
-      socket.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          setData((prev) => ({
-            ...prev,
-            summary: payload.summary ?? prev.summary,
-            revExp: payload.revExp ?? prev.revExp,
-            profitTrends: payload.profitTrends ?? prev.profitTrends,
-            workers: Array.isArray(payload.workers) ? payload.workers : prev.workers,
-            topWorkers: Array.isArray(payload.topWorkers) ? payload.topWorkers : prev.topWorkers,
-            billsCount: payload.billsCount ?? prev.billsCount,
-            billsChange: payload.billsChange !== undefined ? payload.billsChange : prev.billsChange,
-          }));
-        } catch {
-          // ignore malformed frames
-        }
-      };
-    }
-
-    void bootstrap();
-    connectSocket();
-    return () => socket?.close();
-  }, []);
+  useTenantWsEvent("dashboard", (payload) => {
+    queryClient.setQueryData<DashboardState>(overviewQueryKey, (prev) =>
+      normalizeDashboardOverview(payload, prev ?? EMPTY_DATA)
+    );
+  });
 
   const revenueSeries = useMemo(
     () =>
@@ -452,3 +461,6 @@ export default function DashboardPage() {
     </div>
   );
 }
+
+const WrappedDashboardPage = withQueryBoundary(DashboardPage);
+export default WrappedDashboardPage;

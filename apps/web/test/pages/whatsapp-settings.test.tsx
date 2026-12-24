@@ -58,12 +58,13 @@ describe("WhatsAppSettingsPage - Lifecycle States", () => {
     });
   });
 
-  it("success state connects credentials, sends test message, and disconnects cleanly", async () => {
+  it("success state connects credentials, sends test message, and disconnects cleanly when feature is available", async () => {
     let currentState: "NOT_CONNECTED" | "CONNECTED" | "DISCONNECTED" = "NOT_CONNECTED";
 
     vi.spyOn(api, "get").mockImplementation(async () => ({
       data: {
         connected: currentState === "CONNECTED",
+        feature_status: "available",
         provider: "meta",
         onboarding_mode: currentState === "NOT_CONNECTED" ? null : "manual_pilot",
         status: currentState,
@@ -87,6 +88,7 @@ describe("WhatsAppSettingsPage - Lifecycle States", () => {
         return {
           data: {
             connected: true,
+            feature_status: "available",
             provider: "meta",
             onboarding_mode: "manual_pilot",
             status: "CONNECTED",
@@ -112,6 +114,7 @@ describe("WhatsAppSettingsPage - Lifecycle States", () => {
         return {
           data: {
             connected: false,
+            feature_status: "available",
             provider: "meta",
             onboarding_mode: "manual_pilot",
             status: "DISCONNECTED",
@@ -165,5 +168,39 @@ describe("WhatsAppSettingsPage - Lifecycle States", () => {
       expect(screen.getByText("DISCONNECTED")).toBeInTheDocument();
       expect(toast.success).toHaveBeenCalledWith("WhatsApp account disconnected cleanly (history preserved)");
     });
+  });
+
+  it("marks page as In Development and disables connect/send controls when feature_status is in_development", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({
+      data: {
+        connected: false,
+        feature_status: "in_development",
+        provider: "meta",
+        onboarding_mode: null,
+        status: "NOT_CONNECTED",
+        waba_id: null,
+        phone_number_id: null,
+        display_number: null,
+        permissions: [],
+        token_configured: false,
+        connected_by: null,
+        last_webhook_at: null,
+        last_send_at: null,
+        last_receive_at: null,
+        last_error: null,
+        updated_at: null,
+      },
+    });
+
+    render(<WhatsAppSettingsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/WhatsApp Business Integration — In Development/i)).toBeInTheDocument();
+      expect(screen.getByText("In Development")).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole("button", { name: /Save Connection/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Send Test Message/i })).toBeDisabled();
+    expect(screen.getByLabelText("WABA ID")).toBeDisabled();
   });
 });

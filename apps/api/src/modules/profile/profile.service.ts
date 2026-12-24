@@ -1,5 +1,5 @@
 import { ProfileRepository } from './profile.repository.js';
-import { UnauthorizedError } from '../../utils/errors.js';
+import { ForbiddenError, UnauthorizedError } from '../../utils/errors.js';
 import type { TenantScope } from '../../types/tenant.js';
 
 export interface UpdateProfileInput {
@@ -70,7 +70,7 @@ export class ProfileService {
     };
   }
 
-  static async updateProfile(userId: string, scope: TenantScope, data: UpdateProfileInput) {
+  static async updateProfile(userId: string, scope: TenantScope, data: UpdateProfileInput, actorRole = 'owner') {
     const userUpdate: Record<string, unknown> = {};
     if (data.name !== undefined) userUpdate.name = data.name;
     if (data.phone !== undefined) userUpdate.phone = data.phone;
@@ -96,6 +96,9 @@ export class ProfileService {
     if (data.signature_url !== undefined) companyUpdate.signature_url = data.signature_url;
 
     if (Object.keys(companyUpdate).length > 0) {
+      if (actorRole !== 'owner' && actorRole !== 'admin') {
+        throw new ForbiddenError('Only a workspace owner or admin may modify company profile settings.');
+      }
       await ProfileRepository.updateCompany(scope, companyUpdate);
     }
 
@@ -108,14 +111,13 @@ export class ProfileService {
 
     return {
       workspace_settings: company?.workspace_settings ?? {
-        realtime_dashboard_refresh: true,
-        jwt_session_authentication: true,
         ai_assistant_enabled: true,
-        inventory_workspace_mode: true,
+        ai_order_intelligence_enabled: true,
+        ai_notebook_enabled: true,
       },
       notifications: user?.notifications ?? {
         comments: true,
-        weekly_summary: true,
+        weekly_summary: false,
         updates: true,
       },
     };

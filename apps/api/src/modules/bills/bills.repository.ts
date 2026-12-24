@@ -1,9 +1,11 @@
 import { ObjectId, type Document, type Filter } from 'mongodb';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgBillsRepository } from '../../db/pg/bills.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 import type { MaterialAssignmentDoc } from '../workers/workers.repository.js';
 
-export interface BillDoc extends Document {
+export interface BillDoc {
   _id: ObjectId;
   company_id: string;
   bill_type: string;
@@ -12,7 +14,7 @@ export interface BillDoc extends Document {
   buyer?: {
     name?: string;
     address?: string;
-    gst_number?: string;
+    gst_number?: string | null;
     phone?: string;
   };
   products?: {
@@ -31,8 +33,12 @@ export interface BillDoc extends Document {
   subtotal?: number;
   gst_percentage?: number;
   gst_amount?: number;
+  tax_rate?: number;
+  tax_amount?: number;
   discount?: number;
+  discount_amount?: number;
   grand_total?: number;
+  total_amount?: number;
   profit_suggested_amount?: number | null;
   profit_confirmed?: boolean;
   profit_confirmed_at?: Date | null;
@@ -76,72 +82,56 @@ export interface BillDoc extends Document {
     }[];
   }[];
   worker_assignment_ids?: string[];
+  date?: Date | string;
   created_at?: Date;
   updated_at?: Date;
 }
 
-export class BillsRepository {
+class MongoBillsRepository {
   static async getNextInvoiceNumber(scope: TenantScope, forceResync = false): Promise<string> {
     const year = new Date().getFullYear();
-    const countersCol = getCollection('counters');
+    const countersCol = getCollection<{ _id: string; seq?: number }>('counters');
     const billsCol = getCollection<BillDoc>('bills');
 
     const counterId = `invoice_${scope.companyId}_${year}`;
     const prefix = `INV-${year}-`;
-
-    const resyncCounter = async (): Promise<number> => {
-      const lastBill = await billsCol
-        // eslint-disable-next-line security/detect-non-literal-regexp -- reason: prefix is hardcoded billing prefix
-        .find({ company_id: scope.companyId, invoice_number: { $regex: new RegExp(`^${prefix}\\d+$`) } })
-        .sort({ invoice_number: -1 })
-        .limit(1)
-        .toArray();
-
-      let currentMax = 0;
-      if (lastBill.length > 0 && lastBill[0].invoice_number) {
-        const numPart = lastBill[0].invoice_number.slice(prefix.length);
-        currentMax = parseInt(numPart, 10) || 0;
-      }
-
-      await countersCol.updateOne(
-        { _id: counterId as unknown as ObjectId },
-        { $max: { seq: currentMax } },
-        { upsert: true }
-      );
-      return currentMax;
+    const rangeFilter = {
+      company_id: scope.companyId,
+      invoice_number: { $gte: `${prefix}0`, $lt: `${prefix}:` },
     };
 
-    const counter = await countersCol.findOne({ _id: counterId as unknown as ObjectId });
-    if (!counter || forceResync) {
-      await resyncCounter();
-    } else {
-      const lastBill = await billsCol
-        // eslint-disable-next-line security/detect-non-literal-regexp -- reason: prefix is hardcoded billing prefix
-        .find({ company_id: scope.companyId, invoice_number: { $regex: new RegExp(`^${prefix}\\d+$`) } })
-        .sort({ invoice_number: -1 })
-        .limit(1)
-        .toArray();
-      if (lastBill.length > 0 && lastBill[0].invoice_number) {
-        const numPart = lastBill[0].invoice_number.slice(prefix.length);
-        const billMax = parseInt(numPart, 10) || 0;
-        const currentSeq = (counter as { seq?: number }).seq ?? 0;
-        if (billMax >= currentSeq) {
-          await countersCol.updateOne(
-            { _id: counterId as unknown as ObjectId },
-            { $max: { seq: billMax } },
-            { upsert: true }
-          );
-        }
-      }
+    const parseNumericSuffix = (invoiceNumber?: string): number => {
+      if (!invoiceNumber?.startsWith(prefix)) return 0;
+      const numPart = invoiceNumber.slice(prefix.length);
+      return /^\d+$/.test(numPart) ? parseInt(numPart, 10) || 0 : 0;
+    };
+
+    const counter = await countersCol.findOne({ _id: counterId });
+    const lastBills = await billsCol
+      .find(rangeFilter, { projection: { _id: 0, invoice_number: 1 } })
+      .sort({ invoice_number: -1 })
+      .limit(1)
+      .toArray();
+
+    const billMax = lastBills.length > 0 ? parseNumericSuffix(lastBills[0].invoice_number) : 0;
+    const currentSeq = counter?.seq ?? 0;
+
+    if (!counter || forceResync || billMax >= currentSeq) {
+      const targetMax = billMax;
+      await countersCol.updateOne(
+        { _id: counterId },
+        { $max: { seq: targetMax } },
+        { upsert: true }
+      );
     }
 
     const updated = await countersCol.findOneAndUpdate(
-      { _id: counterId as unknown as ObjectId },
+      { _id: counterId },
       { $inc: { seq: 1 } },
       { returnDocument: 'after', upsert: true }
     );
 
-    const seq = (updated as { seq?: number } | null)?.seq ?? 1;
+    const seq = updated?.seq ?? 1;
     return `INV-${year}-${String(seq).padStart(5, '0')}`;
   }
 
@@ -194,15 +184,21 @@ export class BillsRepository {
   static async updateBill(scope: TenantScope, id: ObjectId | string, update: Partial<BillDoc>): Promise<BillDoc | null> {
     const col = getCollection<BillDoc>('bills');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, { $set: update });
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      { $set: update },
+      { returnDocument: 'after' }
+    );
   }
 
   static async updateBillRaw(scope: TenantScope, id: ObjectId | string, updateOps: Document): Promise<BillDoc | null> {
     const col = getCollection<BillDoc>('bills');
     const objId = typeof id === 'string' ? new ObjectId(id) : id;
-    await col.updateOne({ _id: objId, company_id: scope.companyId }, updateOps);
-    return col.findOne({ _id: objId, company_id: scope.companyId });
+    return col.findOneAndUpdate(
+      { _id: objId, company_id: scope.companyId },
+      updateOps,
+      { returnDocument: 'after' }
+    );
   }
 
   static async deleteBill(scope: TenantScope, id: ObjectId | string): Promise<boolean> {
@@ -292,4 +288,6 @@ export class BillsRepository {
     return companyCol.findOne({ company_id: scope.companyId });
   }
 }
+
+export const BillsRepository = createModuleRepoProxy('bills', MongoBillsRepository, PgBillsRepository);
 

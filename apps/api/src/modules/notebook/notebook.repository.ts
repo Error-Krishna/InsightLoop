@@ -1,6 +1,8 @@
 import { ObjectId } from 'mongodb';
 import type { NoteChannel, NoteIntent, NoteInterpretationStatus } from '@insightloop/shared';
 import { getCollection } from '../../db/mongo.js';
+import { createModuleRepoProxy } from '../../db/pg/router.js';
+import { PgNotebookRepository } from '../../db/pg/notebookAndWhatsapp.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 
 export interface BusinessNoteDoc {
@@ -23,7 +25,7 @@ export interface BusinessNoteDoc {
   updated_at: Date;
 }
 
-export class NotebookRepository {
+class MongoNotebookRepository {
   static async insertNote(
     scope: TenantScope,
     doc: Omit<BusinessNoteDoc, '_id' | 'company_id'>
@@ -81,3 +83,5 @@ export class NotebookRepository {
     );
   }
 }
+
+export const NotebookRepository = createModuleRepoProxy('notebook', MongoNotebookRepository, PgNotebookRepository);
