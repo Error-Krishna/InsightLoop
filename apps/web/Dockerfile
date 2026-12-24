@@ -9,6 +9,7 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY packages/ ./packages/
 COPY apps/web/ ./apps/web/
 RUN pnpm install --frozen-lockfile
+RUN pnpm --filter @insightloop/shared build
 RUN pnpm --filter @insightloop/web build
 
 FROM nginx:alpine AS runner
