@@ -57,7 +57,7 @@ All changes must preserve compatibility with existing enforcement scripts in `sc
 - `scripts/check_silent_errors.mjs` (zero raw `console.*` in `apps/api/src`, explicit catch handling)
 - `scripts/check_branch_coverage.mjs` (`>=90%` core financial services/repos, `>=85%` other services/repos/`ws/gateway.ts`, `>=95%` `.routes.ts`)
 - `scripts/check_routed_page_tests.mjs` (every routed React page maintains loading/empty/error/success tests)
-- `scripts/check_doc_shape.mjs` (9 core collections conform to `docs/migration/django-model-schema.json` during Mongo phases)
+- `scripts/check_doc_shape.mjs` (9 core collections conform to the frozen schema under `docs/migration/` during Mongo phases)
 - `scripts/check_citations.mjs` & `scripts/check_no_python.mjs`
 
 ---
@@ -117,7 +117,7 @@ Cutover strictly follows foreign-key dependencies from independent roots to fina
 1. **Git Rollback Point**: `main` remains untouched at `ab5d2347dc865efddf489199ce6b9e3860b78470`; all work proceeds in reviewable phase commits on `feat/modernisation-postgres`.
 2. **Non-Destructive Additive Index & Schema Policy**: `scripts/apply_indexes_additive.mjs` never drops collections/indexes; Phase 4 creates PostgreSQL schemas separately without deleting or mutating production MongoDB documents or GridFS binaries.
 3. **Module Cutover Feature Flags**: Per-module storage/DB router (`DB_DRIVER` / per-module repository routing flags) allows instant rollback of any single domain back to MongoDB prior to decommissioning MongoDB.
-4. **Auth Password Hash Backwards Compatibility**: Legacy Django/Node `pbkdf2_sha256$...` hashes continue verifying seamlessly alongside new Argon2id hashes (`REHASH_PASSWORDS_ON_LOGIN` toggleable).
+4. **Auth Password Hash Backwards Compatibility**: Legacy `pbkdf2_sha256$...` hashes continue verifying seamlessly alongside new Argon2id hashes (`REHASH_PASSWORDS_ON_LOGIN` toggleable).
 
 ---
 

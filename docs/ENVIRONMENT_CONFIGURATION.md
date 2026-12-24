@@ -70,6 +70,6 @@ openssl rand -hex 32
 ```
 
 Store generated secrets **only** in:
-- Local untracked `apps/api/.env`
+- Local untracked `.env` inside `apps/api/` (never committed)
 - Render Dashboard -> Environment -> Secret Variables (`sync: false` in `render-blueprint.yaml`)
 - Cloudflare Pages / Vercel Project Settings -> Environment Variables (strictly `VITE_*` public vars only)
