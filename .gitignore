@@ -63,3 +63,4 @@ Thumbs.db
 *.pid
 *.seed
 _stale_files_safe_to_delete/
+.neon
