@@ -292,7 +292,7 @@ export default function DashboardLayout() {
           { label: "Home", to: "/dashboard", icon: LayoutDashboard },
           { label: "Bills", to: "/bills/pakka", icon: ReceiptIndianRupee },
           { label: "Stock", to: "/inventory/finished", icon: PackageSearch },
-          { label: "AI", to: "/ai-assistant", icon: Bot },
+          { label: "AI", to: "/ai-notebook", icon: Bot },
           { label: "Settings", to: "/settings", icon: Settings },
         ].map((item) => (
           <NavLink
