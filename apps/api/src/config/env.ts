@@ -1,7 +1,9 @@
+import path from 'node:path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
 if (!process.env.VITEST && process.env.NODE_ENV !== 'test') {
+  dotenv.config({ path: path.resolve(import.meta.dirname, '../../.env') });
   dotenv.config();
 }
 
