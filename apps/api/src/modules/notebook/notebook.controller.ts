@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { CreateBusinessNoteSchema } from '@insightloop/shared';
+import { CreateBusinessNoteSchema, FollowupBusinessNoteSchema } from '@insightloop/shared';
 import type { TenantScope } from '../../types/tenant.js';
 import { NotebookService } from './notebook.service.js';
 
@@ -32,6 +32,18 @@ export class NotebookController {
   static async retryNote(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const result = await NotebookService.retryNote(scope, req.params.id as string);
+    res.status(200).json(result);
+  }
+
+  static async followupNote(req: Request, res: Response): Promise<void> {
+    const scope: TenantScope = { companyId: req.companyId! };
+    const input = FollowupBusinessNoteSchema.parse(req.body);
+    const result = await NotebookService.followupNote(
+      scope,
+      req.params.id as string,
+      input.answer,
+      req.user?.email ?? 'owner'
+    );
     res.status(200).json(result);
   }
 }

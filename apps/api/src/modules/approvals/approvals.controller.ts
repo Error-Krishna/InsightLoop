@@ -36,6 +36,7 @@ export class ApprovalsController {
     const result = await ApprovalsService.approveAndExecute(scope, req.params.id as string, input, {
       email: req.user?.email ?? 'owner',
       role: req.user?.role ?? 'owner',
+      userId: req.user?.user_id ?? req.user?.email ?? 'owner',
     });
     res.status(200).json(result);
   }

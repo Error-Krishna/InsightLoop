@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import { isPgErrorCode } from '../../db/pg/compat.js';
 import { isValidEntityId } from '../../db/migration/idMap.js';
 import { InventoryRepository, type InventoryItemDoc, type WarehouseDoc } from './inventory.repository.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
@@ -145,7 +146,14 @@ export class InventoryService {
       throw new NotFoundError('Inventory item not found.');
     }
 
-    await InventoryRepository.deleteItem(scope, id);
+    try {
+      await InventoryRepository.deleteItem(scope, id);
+    } catch (err) {
+      if (isPgErrorCode(err, '23503')) {
+        throw new ValidationError('Inventory item has stock or production history and cannot be deleted.');
+      }
+      throw err;
+    }
   }
 
   static async getLiveSemiFinished(scope: TenantScope) {

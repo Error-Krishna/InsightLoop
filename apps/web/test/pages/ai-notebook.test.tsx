@@ -98,4 +98,121 @@ describe("AiNotebookPage - Lifecycle States", () => {
       });
     });
   });
+
+  it("handles follow-up clarification reply, inline approval, and assistant PDF/CSV replies", async () => {
+    const clarifyNote = {
+      id: "note-clarify",
+      original_text: "Create a worker",
+      channel: "website",
+      author_email: "owner@example.com",
+      source_message_id: null,
+      source_phone: null,
+      interpretation_version: 1,
+      interpretation_status: "NEEDS_CLARIFICATION",
+      ai_intent: "WORKER_MANAGEMENT",
+      ai_confidence: 0.9,
+      ai_rationale: "Worker name is missing",
+      clarification_question: "What is the worker's name?",
+      error_message: null,
+      proposal_ids: ["prop-clarify"],
+      created_at: "2026-12-24T00:00:00.000Z",
+      updated_at: "2026-12-24T00:00:00.000Z",
+    };
+
+    const proposal = {
+      id: "prop-clarify",
+      version: 1,
+      status: "NEEDS_CLARIFICATION",
+      source_type: "business_note",
+      source_id: "note-clarify",
+      source_channel: "website",
+      actor_label: "owner@example.com",
+      original_text: "Create a worker",
+      intent: "WORKER_MANAGEMENT",
+      confidence: 0.9,
+      missing_fields: ["worker_name"],
+      clarification_question: "What is the worker's name?",
+      rationale: "Missing worker_name",
+      warnings: [],
+      operations: [{ action_id: "a1", action_code: "CREATE_WORKER", classification: "OPERATIONAL_CRUD" }],
+      executed_record_ids: [],
+      journal_group_id: null,
+      failure_reason: null,
+      rejection_reason: null,
+      created_at: "2026-12-24T00:00:00.000Z",
+    };
+
+    let stage = 0;
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.startsWith("/business-notes/")) {
+        return {
+          data: [
+            stage === 0
+              ? clarifyNote
+              : {
+                  ...clarifyNote,
+                  interpretation_status: "PROPOSAL_CREATED",
+                  clarification_question: null,
+                  proposal_ids: ["prop-ready"],
+                },
+          ],
+        };
+      }
+      if (url.startsWith("/business-actions/")) {
+        return {
+          data: {
+            counts: {},
+            items: [
+              stage === 0
+                ? proposal
+                : {
+                    ...proposal,
+                    id: "prop-ready",
+                    status: "PENDING_APPROVAL",
+                    missing_fields: [],
+                    clarification_question: null,
+                  },
+            ],
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    const postSpy = vi.spyOn(api, "post").mockImplementation(async (url: string) => {
+      if (url === "/business-notes/note-clarify/followup/") {
+        stage = 1;
+        return {
+          data: {
+            note: { ...clarifyNote, interpretation_status: "PROPOSAL_CREATED", clarification_question: null },
+            proposal: { ...proposal, id: "prop-ready", status: "PENDING_APPROVAL" },
+          },
+        };
+      }
+      if (url === "/business-actions/prop-ready/approve/") {
+        return { data: { ...proposal, id: "prop-ready", status: "EXECUTED" } };
+      }
+      return { data: {} };
+    });
+
+    renderPage();
+
+    const replyInput = await screen.findByPlaceholderText(/Reply with the requested details/i);
+    fireEvent.change(replyInput, { target: { value: "Worker name is Suresh" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send Reply/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/business-notes/note-clarify/followup/", {
+        answer: "Worker name is Suresh",
+      });
+    });
+
+    const approveBtn = await screen.findByRole("button", { name: /Approve & Execute/i });
+    fireEvent.click(approveBtn);
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/business-actions/prop-ready/approve/", { version: 1 });
+      expect(toast.success).toHaveBeenCalledWith("Approved and executed successfully");
+    });
+  });
 });

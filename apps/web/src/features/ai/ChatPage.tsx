@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Bot, Send, Sparkles, Download, Navigation, AlertCircle } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { getAccessToken } from "../../lib/auth";
 import { buildWsUrl } from "../../lib/ws";
@@ -280,9 +280,18 @@ export default function ChatPage() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 rounded-full border border-slate-200/80 bg-slate-50/80 px-3 py-1 shadow-2xs">
-          <span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-500 animate-pulse" : "bg-red-400"}`} />
-          <span className="text-xs font-semibold text-slate-600">{connected ? "Connected" : "Disconnected"}</span>
+        <div className="flex items-center gap-3">
+          <Link
+            to="/ai-notebook"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Unified AI Notebook &amp; Agent
+          </Link>
+          <div className="flex items-center gap-2 rounded-full border border-slate-200/80 bg-slate-50/80 px-3 py-1 shadow-2xs">
+            <span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-500 animate-pulse" : "bg-red-400"}`} />
+            <span className="text-xs font-semibold text-slate-600">{connected ? "Connected" : "Disconnected"}</span>
+          </div>
         </div>
       </div>
 
