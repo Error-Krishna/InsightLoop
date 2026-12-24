@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import ChatPage from "../../src/features/ai/ChatPage";
@@ -13,6 +13,11 @@ vi.mock("sonner", () => ({
 describe("ChatPage - Lifecycle States", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv("VITE_API_BASE_URL", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("loading / initial state renders assistant greeting, starter prompts, and chat input", () => {
