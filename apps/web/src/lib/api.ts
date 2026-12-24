@@ -121,7 +121,7 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
 
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !isPublicAuthUrl(originalRequest?.url)) {
       if (originalRequest && !originalRequest._retry && getRefreshToken()) {
         originalRequest._retry = true;
 

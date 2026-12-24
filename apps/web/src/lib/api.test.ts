@@ -110,4 +110,28 @@ describe('apps/web api.ts Client Hardening', () => {
     expect(refreshCalls).toBe(1);
     expect(protectedCalls).toBe(2);
   });
+
+  it('does not trigger /auth/refresh or redirect when /auth/login/ returns 401', async () => {
+    let refreshCalls = 0;
+    server.use(
+      http.post('*auth/login*', () => {
+        return HttpResponse.json({ detail: 'Invalid email or password.' }, { status: 401 });
+      }),
+      http.post('*auth/refresh*', () => {
+        refreshCalls++;
+        return HttpResponse.json({ detail: 'Refresh token invalid' }, { status: 401 });
+      })
+    );
+
+    vi.spyOn(auth, 'getRefreshToken').mockReturnValue('stale-refresh-token');
+    const clearSpy = vi.spyOn(auth, 'clearSession');
+
+    await expect(api.post('/auth/login/', { email: 'a@b.com', password: 'wrong' })).rejects.toMatchObject({
+      response: { status: 401, data: { detail: 'Invalid email or password.' } },
+    });
+
+    expect(refreshCalls).toBe(0);
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
 });
