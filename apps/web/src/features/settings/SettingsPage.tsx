@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowRight, Building2, Lock, RefreshCw, ShieldCheck, SlidersHorizontal, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
-import { WhatsAppInDevBadge } from "../../components/WhatsAppStatusBanner";
+import { WhatsAppInDevBadge, useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
 import { getCurrentUser } from "../../lib/auth";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
@@ -42,9 +42,9 @@ function SettingsPage() {
   const user = getCurrentUser();
   const userRole = user?.role ?? "owner";
   const canEditWorkspaceSettings = userRole === "owner" || userRole === "admin";
+  const { isInDevelopment: isWhatsAppInDev, connection: waConnection } = useWhatsAppFeatureStatus();
 
-  const [settings, setSettings] = useState<Record<string, boolean>>({});
-  const [savedSnapshot, setSavedSnapshot] = useState<Record<string, boolean>>({});
+  const [draftSettings, setDraftSettings] = useState<Record<string, boolean> | null>(null);
   const [saving, setSaving] = useState(false);
 
   const settingsQuery = useQuery({
@@ -59,17 +59,17 @@ function SettingsPage() {
 
   const loading = settingsQuery.isLoading;
 
-  useEffect(() => {
-    if (!settingsQuery.data) return;
-    const initial = {
-      ai_assistant_enabled: settingsQuery.data.workspace_settings?.ai_assistant_enabled ?? true,
-      ai_notebook_enabled: settingsQuery.data.workspace_settings?.ai_notebook_enabled ?? true,
+  const savedSnapshot = useMemo(
+    () => ({
+      ai_assistant_enabled: settingsQuery.data?.workspace_settings?.ai_assistant_enabled ?? true,
+      ai_notebook_enabled: settingsQuery.data?.workspace_settings?.ai_notebook_enabled ?? true,
       ai_order_intelligence_enabled:
-        settingsQuery.data.workspace_settings?.ai_order_intelligence_enabled ?? true,
-    };
-    setSettings(initial);
-    setSavedSnapshot(initial);
-  }, [settingsQuery.data]);
+        settingsQuery.data?.workspace_settings?.ai_order_intelligence_enabled ?? true,
+    }),
+    [settingsQuery.data]
+  );
+
+  const settings = draftSettings ?? savedSnapshot;
 
   useEffect(() => {
     if (settingsQuery.isError) {
@@ -78,10 +78,11 @@ function SettingsPage() {
   }, [settingsQuery.isError]);
 
   const hasUnsavedChanges = useMemo(() => {
+    if (!draftSettings) return false;
     return WORKSPACE_FEATURE_CONTROLS.some(
-      (ctrl) => Boolean(settings[ctrl.key]) !== Boolean(savedSnapshot[ctrl.key])
+      (ctrl) => Boolean(draftSettings[ctrl.key]) !== Boolean(savedSnapshot[ctrl.key])
     );
-  }, [settings, savedSnapshot]);
+  }, [draftSettings, savedSnapshot]);
 
   async function saveSettings() {
     if (!canEditWorkspaceSettings) {
@@ -105,8 +106,11 @@ function SettingsPage() {
         ai_order_intelligence_enabled:
           data.workspace_settings?.ai_order_intelligence_enabled ?? payload.ai_order_intelligence_enabled,
       };
-      setSettings(updated);
-      setSavedSnapshot(updated);
+      queryClient.setQueryData(queryKeys.profile.settings(tenantKey), {
+        ...data,
+        workspace_settings: updated,
+      });
+      setDraftSettings(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.profile.settings(tenantKey) });
       toast.success("Settings updated");
     } catch (err: unknown) {
@@ -199,17 +203,27 @@ function SettingsPage() {
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <p className="text-xs font-semibold text-slate-900">WhatsApp Business Cloud API</p>
-                  <WhatsAppInDevBadge />
+                  {isWhatsAppInDev ? (
+                    <WhatsAppInDevBadge />
+                  ) : (
+                    <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                      {waConnection?.connected ? "Connected" : "Ready"}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500">
-                  WhatsApp messaging is currently in development and disabled until official setup is complete.
+                  {isWhatsAppInDev
+                    ? "WhatsApp messaging is currently in development and disabled until official setup is complete."
+                    : waConnection?.connected
+                    ? "WhatsApp Business Cloud API is active for customer notifications, inbox, and admin assistant."
+                    : "Connect your official WhatsApp Business Account to enable customer notifications and admin assistant."}
                 </p>
               </div>
               <Link
                 to="/settings/integrations/whatsapp"
-                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
               >
-                View Status
+                {isWhatsAppInDev ? "View Status" : "Manage WhatsApp"}
               </Link>
             </div>
           </div>
@@ -261,28 +275,55 @@ function SettingsPage() {
                   description={ctrl.description}
                   checked={Boolean(settings[ctrl.key])}
                   disabled={loading || saving || !canEditWorkspaceSettings}
-                  onChange={(checked) => setSettings((current) => ({ ...current, [ctrl.key]: checked }))}
+                  onChange={(checked) =>
+                    setDraftSettings((current) => ({
+                      ...(current ?? savedSnapshot),
+                      [ctrl.key]: checked,
+                    }))
+                  }
                 />
               ))}
 
-              <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-200/70 bg-slate-50/40 px-4 py-3.5 opacity-75">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-slate-700">WhatsApp Inbox & Invoice Share</span>
-                    <WhatsAppInDevBadge />
+              {isWhatsAppInDev ? (
+                <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-200/70 bg-slate-50/40 px-4 py-3.5 opacity-75">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-slate-700">WhatsApp Inbox & Invoice Share</span>
+                      <WhatsAppInDevBadge />
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Unavailable while Meta Cloud API approval and onboarding are in development.
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Unavailable while Meta Cloud API approval and onboarding are in development.
-                  </p>
+                  <input
+                    type="checkbox"
+                    checked={false}
+                    disabled
+                    aria-label="WhatsApp Inbox & Invoice Share (In Development)"
+                    className="mt-1 h-4 w-4 cursor-not-allowed rounded border-slate-300 text-slate-400"
+                  />
                 </div>
-                <input
-                  type="checkbox"
-                  checked={false}
-                  disabled
-                  aria-label="WhatsApp Inbox & Invoice Share (In Development)"
-                  className="mt-1 h-4 w-4 cursor-not-allowed rounded border-slate-300 text-slate-400"
-                />
-              </div>
+              ) : (
+                <div className="flex items-start justify-between gap-4 rounded-xl border border-emerald-200/70 bg-emerald-50/30 px-4 py-3.5">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-slate-800">WhatsApp Inbox & Invoice Share</span>
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                        Active
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Configure automated notifications, templates, and team permissions in WhatsApp Settings.
+                    </p>
+                  </div>
+                  <Link
+                    to="/settings/integrations/whatsapp"
+                    className="rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-indigo-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                  >
+                    Configure
+                  </Link>
+                </div>
+              )}
             </div>
           )}
         </Card>
