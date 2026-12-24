@@ -9,9 +9,12 @@ import {
   FileText,
   MessageCircle,
   Paperclip,
+  PauseCircle,
+  PlayCircle,
   RefreshCw,
   Search,
   Send,
+  ShieldAlert,
   UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -37,6 +40,12 @@ export interface ConversationSummary {
   unread_count: number;
   has_customer_match: boolean;
   status: string;
+  automation_paused?: boolean;
+  paused_by?: string | null;
+  assigned_to?: string | null;
+  needs_human?: boolean;
+  is_admin_thread?: boolean;
+  opt_in_status?: "unknown" | "opted_in" | "opted_out";
 }
 
 export interface InboxMessage {
@@ -54,6 +63,8 @@ export interface InboxMessage {
     media_status?: string | null;
     mime_type?: string | null;
     filename?: string | null;
+    transcript?: string | null;
+    extracted_summary?: string | null;
   } | null;
   bill_id: string | null;
   provider_status: string;
@@ -121,6 +132,8 @@ function WhatsAppInboxPage() {
   const [sendMode, setSendMode] = useState<"text" | "template">("text");
   const [templateName, setTemplateName] = useState("hello_world");
   const [sending, setSending] = useState(false);
+  const [updatingControl, setUpdatingControl] = useState(false);
+  const [dispatchingBillId, setDispatchingBillId] = useState<string | null>(null);
   const { isInDevelopment } = useWhatsAppFeatureStatus();
   const wsFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingConvIdsRef = useRef<Set<string>>(new Set());
@@ -269,6 +282,86 @@ function WhatsAppInboxPage() {
       setTimeout(() => window.URL.revokeObjectURL(url), 10000);
     } catch {
       toast.error("Failed to download private attachment");
+    }
+  }
+
+  async function toggleAutomationPause() {
+    if (!selectedDetail?.conversation) return;
+    setUpdatingControl(true);
+    try {
+      const nextPaused = !selectedDetail.conversation.automation_paused;
+      await api.put(`/whatsapp/conversations/${selectedDetail.conversation.id}/control`, {
+        automation_paused: nextPaused,
+        ...(nextPaused ? {} : { needs_human: false }),
+      });
+      toast.success(nextPaused ? "AI automation paused (Human Takeover active)" : "AI automation resumed");
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.whatsapp.conversation(tenantKey, selectedDetail.conversation.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.whatsapp.conversations(tenantKey),
+      });
+    } catch {
+      toast.error("Failed to update conversation takeover status");
+    } finally {
+      setUpdatingControl(false);
+    }
+  }
+
+  async function updateOptInStatus(nextStatus: "opted_in" | "opted_out") {
+    if (!selectedDetail?.conversation) return;
+    setUpdatingControl(true);
+    try {
+      await api.put(`/whatsapp/conversations/${selectedDetail.conversation.id}/control`, {
+        opt_in_status: nextStatus,
+      });
+      toast.success(`Customer marked as ${nextStatus.replace("_", " ")}`);
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.whatsapp.conversation(tenantKey, selectedDetail.conversation.id),
+      });
+    } catch {
+      toast.error("Failed to update customer consent status");
+    } finally {
+      setUpdatingControl(false);
+    }
+  }
+
+  async function quickSendBillInvoice(billId: string) {
+    if (!selectedDetail?.conversation) return;
+    setDispatchingBillId(billId);
+    try {
+      await api.post(`/bills/${billId}/whatsapp`, {
+        phone: selectedDetail.conversation.normalized_phone,
+      });
+      toast.success("Invoice PDF sent via WhatsApp");
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.whatsapp.conversation(tenantKey, selectedDetail.conversation.id),
+      });
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      toast.error(detail ?? "Failed to send invoice via WhatsApp");
+    } finally {
+      setDispatchingBillId(null);
+    }
+  }
+
+  async function quickSendReminder(billId: string) {
+    if (!selectedDetail?.conversation) return;
+    setDispatchingBillId(billId);
+    try {
+      await api.post("/whatsapp/reminders", {
+        billId,
+        phone: selectedDetail.conversation.normalized_phone,
+      });
+      toast.success("Payment reminder sent");
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.whatsapp.conversation(tenantKey, selectedDetail.conversation.id),
+      });
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      toast.error(detail ?? "Failed to send payment reminder");
+    } finally {
+      setDispatchingBillId(null);
     }
   }
 
@@ -432,6 +525,21 @@ function WhatsAppInboxPage() {
                           AI Retry Needed
                         </span>
                       )}
+                      {conv.needs_human && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Needs Human
+                        </span>
+                      )}
+                      {conv.automation_paused && !conv.needs_human && (
+                        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                          Manual Mode
+                        </span>
+                      )}
+                      {conv.is_admin_thread && (
+                        <span className="rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">
+                          Admin Chat
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -450,21 +558,53 @@ function WhatsAppInboxPage() {
           ) : (
             <>
               <div className="border-b border-slate-100 pb-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-bold text-slate-900">{activeConv.display_name}</h2>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-bold text-slate-900">{activeConv.display_name}</h2>
+                      {activeConv.needs_human && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          <ShieldAlert className="h-3 w-3" />
+                          Human Requested
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-slate-500">{activeConv.normalized_phone}</p>
                   </div>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      activeConv.service_window_open
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-amber-50 text-amber-700"
-                    }`}
-                  >
-                    <Clock className="h-3 w-3" />
-                    {activeConv.service_window_open ? "24h Window Open" : "Template Required"}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={updatingControl}
+                      onClick={() => void toggleAutomationPause()}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        activeConv.automation_paused
+                          ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      {activeConv.automation_paused ? (
+                        <>
+                          <PlayCircle className="h-3.5 w-3.5" />
+                          Resume AI
+                        </>
+                      ) : (
+                        <>
+                          <PauseCircle className="h-3.5 w-3.5" />
+                          Take Over
+                        </>
+                      )}
+                    </button>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        activeConv.service_window_open
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      <Clock className="h-3 w-3" />
+                      {activeConv.service_window_open ? "24h Window Open" : "Template Required"}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -495,19 +635,31 @@ function WhatsAppInboxPage() {
                         <p className="whitespace-pre-wrap text-sm">{m.text || `[${m.type}]`}</p>
 
                         {m.media_ref && (
-                          <div className="mt-2 flex items-center gap-2 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px]">
-                            <Paperclip className="h-3.5 w-3.5" />
-                            <span className="truncate">{m.media_ref.filename || m.media_ref.mime_type || "Attachment"}</span>
-                            {m.media_ref.storage_key ? (
-                              <button
-                                type="button"
-                                onClick={() => void openPrivateMedia(m)}
-                                className="ml-auto font-semibold underline"
-                              >
-                                View
-                              </button>
-                            ) : (
-                              <span className="ml-auto opacity-75">{m.media_ref.media_status || "pending"}</span>
+                          <div className="mt-2 space-y-1.5">
+                            <div className="flex items-center gap-2 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px]">
+                              <Paperclip className="h-3.5 w-3.5" />
+                              <span className="truncate">{m.media_ref.filename || m.media_ref.mime_type || "Attachment"}</span>
+                              {m.media_ref.storage_key ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void openPrivateMedia(m)}
+                                  className="ml-auto font-semibold underline"
+                                >
+                                  View
+                                </button>
+                              ) : (
+                                <span className="ml-auto opacity-75">{m.media_ref.media_status || "pending"}</span>
+                              )}
+                            </div>
+                            {m.media_ref.transcript && (
+                              <p className="rounded-lg bg-indigo-50/70 px-2.5 py-1.5 text-[11px] text-slate-700">
+                                <strong>Voice Transcript:</strong> {m.media_ref.transcript}
+                              </p>
+                            )}
+                            {m.media_ref.extracted_summary && !m.media_ref.transcript && (
+                              <p className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] text-slate-700">
+                                <strong>Extracted:</strong> {m.media_ref.extracted_summary}
+                              </p>
                             )}
                           </div>
                         )}
@@ -530,7 +682,13 @@ function WhatsAppInboxPage() {
                         {isOutbound && (
                           <div className="mt-1 flex items-center justify-end gap-1 text-[10px] opacity-75">
                             <CheckCheck className="h-3 w-3" />
-                            <span>{m.provider_status}</span>
+                            <span>
+                              {m.provider_status === "sent"
+                                ? "Accepted by Meta"
+                                : m.provider_status === "failed"
+                                ? `Failed${m.failure_reason ? `: ${m.failure_reason}` : ""}`
+                                : m.provider_status}
+                            </span>
                           </div>
                         )}
                       </div>
@@ -613,6 +771,39 @@ function WhatsAppInboxPage() {
             <p className="text-xs text-slate-400">Open a conversation to inspect customer bills and proposals.</p>
           ) : (
             <>
+              <div className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-xs">
+                <div>
+                  <span className="font-semibold text-slate-700">Consent: </span>
+                  <span
+                    className={`font-semibold ${
+                      selectedDetail.conversation.opt_in_status === "opted_out"
+                        ? "text-rose-600"
+                        : selectedDetail.conversation.opt_in_status === "opted_in"
+                        ? "text-emerald-700"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    {selectedDetail.conversation.opt_in_status === "opted_out"
+                      ? "Opted Out"
+                      : selectedDetail.conversation.opt_in_status === "opted_in"
+                      ? "Opted In"
+                      : "Unknown"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={updatingControl}
+                  onClick={() =>
+                    void updateOptInStatus(
+                      selectedDetail.conversation.opt_in_status === "opted_out" ? "opted_in" : "opted_out"
+                    )
+                  }
+                  className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100"
+                >
+                  {selectedDetail.conversation.opt_in_status === "opted_out" ? "Opt In" : "Opt Out"}
+                </button>
+              </div>
+
               {selectedDetail.customerContext.hasCustomerMatch ? (
                 <div className="space-y-2 text-xs">
                   <div className="rounded-xl bg-slate-50 p-3">
@@ -625,17 +816,40 @@ function WhatsAppInboxPage() {
                   </div>
                   <div className="space-y-1.5">
                     {selectedDetail.customerContext.matchingBills.slice(0, 5).map((b) => (
-                      <Link
-                        key={b.id}
-                        to={`/bills/order/${b.id}`}
-                        className="flex items-center justify-between rounded-xl border border-slate-100 p-2 hover:bg-slate-50"
-                      >
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                          <FileText className="h-3.5 w-3.5 text-slate-400" />
-                          {b.invoice_number}
-                        </span>
-                        <span className="text-slate-600">₹{b.grand_total.toLocaleString("en-IN")}</span>
-                      </Link>
+                      <div key={b.id} className="rounded-xl border border-slate-100 p-2 space-y-1.5">
+                        <Link
+                          to={`/bills/order/${b.id}`}
+                          className="flex items-center justify-between hover:underline"
+                        >
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                            <FileText className="h-3.5 w-3.5 text-slate-400" />
+                            {b.invoice_number}
+                          </span>
+                          <span className="text-slate-600">₹{b.grand_total.toLocaleString("en-IN")}</span>
+                        </Link>
+                        {!isInDevelopment && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={dispatchingBillId === b.id}
+                              onClick={() => void quickSendBillInvoice(b.id)}
+                              className="rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              Send PDF
+                            </button>
+                            {b.balance_due > 0 && (
+                              <button
+                                type="button"
+                                disabled={dispatchingBillId === b.id}
+                                onClick={() => void quickSendReminder(b.id)}
+                                className="rounded-lg bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                              >
+                                Remind (₹{b.balance_due.toLocaleString("en-IN")})
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>

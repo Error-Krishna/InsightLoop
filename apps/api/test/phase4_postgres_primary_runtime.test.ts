@@ -20,6 +20,17 @@ const PG_TEST_URL =
 
 async function cleanPg(): Promise<void> {
   await withSystemBypassRls(async (tx) => {
+    await tx.execute(sql`DELETE FROM whatsapp_assistant_logs`);
+    await tx.execute(sql`DELETE FROM whatsapp_outbox_jobs`);
+    await tx.execute(sql`DELETE FROM whatsapp_admin_users`);
+    await tx.execute(sql`DELETE FROM whatsapp_automation_rules`);
+    await tx.execute(sql`DELETE FROM whatsapp_templates`);
+    await tx.execute(sql`DELETE FROM whatsapp_processing_jobs`);
+    await tx.execute(sql`DELETE FROM whatsapp_webhook_events`);
+    await tx.execute(sql`DELETE FROM whatsapp_messages`);
+    await tx.execute(sql`DELETE FROM whatsapp_conversations`);
+    await tx.execute(sql`DELETE FROM whatsapp_contacts`);
+    await tx.execute(sql`DELETE FROM whatsapp_connections`);
     await tx.execute(sql`DELETE FROM storage_objects`);
     await tx.execute(sql`DELETE FROM migration_id_mappings`);
     await tx.execute(sql`DELETE FROM contact_messages`);

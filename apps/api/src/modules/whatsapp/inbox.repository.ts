@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import type { WhatsAppMessageIntent, WhatsAppProcessingStatus } from '@insightloop/shared';
+import type { WhatsAppAdminSessionContext } from '../../db/schema/comms.js';
 import { getCollection } from '../../db/mongo.js';
 import { createModuleRepoProxy } from '../../db/pg/router.js';
 import { PgWhatsAppInboxRepository } from '../../db/pg/notebookAndWhatsapp.pg.js';
@@ -37,6 +38,13 @@ export interface WhatsAppConversationDoc {
   unread_count: number;
   has_customer_match: boolean;
   status: 'open' | 'archived';
+  automation_paused?: boolean;
+  paused_by?: string | null;
+  paused_at?: Date | null;
+  assigned_to?: string | null;
+  needs_human?: boolean;
+  is_admin_thread?: boolean;
+  admin_session_context?: WhatsAppAdminSessionContext | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -244,6 +252,45 @@ class MongoWhatsAppInboxRepository {
     await getCollection<WhatsAppConversationDoc>('whatsapp_conversations').updateOne(
       { _id: new ObjectId(conversationId), company_id: scope.companyId },
       { $set: setFields }
+    );
+  }
+
+  static async updateConversationControl(
+    scope: TenantScope,
+    conversationId: string,
+    update: {
+      automationPaused?: boolean;
+      pausedBy?: string | null;
+      pausedAt?: Date | null;
+      assignedTo?: string | null;
+      needsHuman?: boolean;
+      isAdminThread?: boolean;
+    }
+  ): Promise<WhatsAppConversationDoc | null> {
+    if (!ObjectId.isValid(conversationId)) return null;
+    const setFields: Record<string, unknown> = { updated_at: new Date() };
+    if (update.automationPaused !== undefined) setFields.automation_paused = update.automationPaused;
+    if (update.pausedBy !== undefined) setFields.paused_by = update.pausedBy;
+    if (update.pausedAt !== undefined) setFields.paused_at = update.pausedAt;
+    if (update.assignedTo !== undefined) setFields.assigned_to = update.assignedTo;
+    if (update.needsHuman !== undefined) setFields.needs_human = update.needsHuman;
+    if (update.isAdminThread !== undefined) setFields.is_admin_thread = update.isAdminThread;
+    return getCollection<WhatsAppConversationDoc>('whatsapp_conversations').findOneAndUpdate(
+      { _id: new ObjectId(conversationId), company_id: scope.companyId },
+      { $set: setFields },
+      { returnDocument: 'after' }
+    );
+  }
+
+  static async updateAdminSessionContext(
+    scope: TenantScope,
+    conversationId: string,
+    context: WhatsAppAdminSessionContext
+  ): Promise<void> {
+    if (!ObjectId.isValid(conversationId)) return;
+    await getCollection<WhatsAppConversationDoc>('whatsapp_conversations').updateOne(
+      { _id: new ObjectId(conversationId), company_id: scope.companyId },
+      { $set: { admin_session_context: context, is_admin_thread: true, updated_at: new Date() } }
     );
   }
 

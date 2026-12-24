@@ -78,6 +78,11 @@ async function cleanPgDatabase(): Promise<void> {
     await tx.execute(sql`DELETE FROM media_assets`);
     await tx.execute(sql`DELETE FROM dead_letter_jobs`);
     await tx.execute(sql`DELETE FROM contact_messages`);
+    await tx.execute(sql`DELETE FROM whatsapp_assistant_logs`);
+    await tx.execute(sql`DELETE FROM whatsapp_outbox_jobs`);
+    await tx.execute(sql`DELETE FROM whatsapp_admin_users`);
+    await tx.execute(sql`DELETE FROM whatsapp_automation_rules`);
+    await tx.execute(sql`DELETE FROM whatsapp_templates`);
     await tx.execute(sql`DELETE FROM whatsapp_processing_jobs`);
     await tx.execute(sql`DELETE FROM whatsapp_webhook_events`);
     await tx.execute(sql`DELETE FROM whatsapp_messages`);

@@ -76,6 +76,55 @@ export type WhatsAppProcessingStatus = typeof WHATSAPP_PROCESSING_STATUSES[numbe
 export const USER_ROLES = ['owner', 'admin', 'staff'] as const;
 export type UserRole = typeof USER_ROLES[number];
 
+export const WHATSAPP_ADMIN_ROLES = [
+  'owner',
+  'admin',
+  'accountant',
+  'sales',
+  'operations',
+  'staff',
+] as const;
+export type WhatsAppAdminRole = typeof WHATSAPP_ADMIN_ROLES[number];
+
+export const WHATSAPP_AUTOMATION_EVENTS = [
+  'invoice_created',
+  'invoice_converted_pakka',
+  'payment_received',
+  'payment_reminder',
+  'order_confirmed',
+  'order_in_production',
+  'order_ready_to_ship',
+  'order_dispatched',
+] as const;
+export type WhatsAppAutomationEvent = typeof WHATSAPP_AUTOMATION_EVENTS[number];
+
+export const WHATSAPP_AUTOMATION_MODES = ['auto_send', 'require_approval', 'disabled'] as const;
+export type WhatsAppAutomationMode = typeof WHATSAPP_AUTOMATION_MODES[number];
+
+export const WHATSAPP_TEMPLATE_CATEGORIES = ['UTILITY', 'MARKETING', 'AUTHENTICATION'] as const;
+export type WhatsAppTemplateCategory = typeof WHATSAPP_TEMPLATE_CATEGORIES[number];
+
+export const WHATSAPP_TEMPLATE_STATUSES = [
+  'APPROVED',
+  'PENDING',
+  'REJECTED',
+  'PAUSED',
+  'DISABLED',
+] as const;
+export type WhatsAppTemplateStatus = typeof WHATSAPP_TEMPLATE_STATUSES[number];
+
+export const WHATSAPP_OUTBOX_STATUSES = [
+  'queued',
+  'processing',
+  'submitted',
+  'sent',
+  'delivered',
+  'read',
+  'failed',
+  'cancelled',
+] as const;
+export type WhatsAppOutboxStatus = typeof WHATSAPP_OUTBOX_STATUSES[number];
+
 export const WHATSAPP_MESSAGE_INTENTS = [
   'ORDER_INTENT',
   'PRODUCT_ENQUIRY',

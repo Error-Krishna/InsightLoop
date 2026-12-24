@@ -4,6 +4,7 @@ import { createModuleRepoProxy } from '../../db/pg/router.js';
 import { PgWhatsAppRepository } from '../../db/pg/notebookAndWhatsapp.pg.js';
 import type { TenantScope } from '../../types/tenant.js';
 import type {
+  WhatsAppBusinessProfile,
   WhatsAppConnectionState,
   WhatsAppMessageDirection,
   WhatsAppMessageIntent,
@@ -30,6 +31,12 @@ export interface WhatsAppConnectionDoc {
   last_send_at?: Date | null;
   last_receive_at?: Date | null;
   last_error?: string | null;
+  verified_name?: string | null;
+  quality_rating?: string | null;
+  messaging_limit_tier?: string | null;
+  is_official_business_account?: boolean;
+  coexistence_status?: string | null;
+  business_profile?: WhatsAppBusinessProfile | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -68,6 +75,8 @@ export interface WhatsAppMessageDoc {
     mime_type?: string | null;
     filename?: string | null;
     size_bytes?: number | null;
+    transcript?: string | null;
+    extracted_summary?: string | null;
   } | null;
   bill_id?: string | null;
   correlation_id?: string | null;

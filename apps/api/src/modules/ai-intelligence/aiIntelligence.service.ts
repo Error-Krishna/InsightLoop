@@ -16,6 +16,9 @@ import { WhatsAppInboxRepository } from '../whatsapp/inbox.repository.js';
 import { type WhatsAppMessageDoc } from '../whatsapp/whatsapp.repository.js';
 import { registerWhatsAppPostIngestHook } from '../whatsapp/whatsapp.service.js';
 import { AuthRepository } from '../auth/auth.repository.js';
+import { WhatsAppAdminAssistantService } from '../whatsapp/adminAssistant.service.js';
+import { WhatsAppCustomerAgentService } from '../whatsapp/customerAgent.service.js';
+import { WhatsAppFoundationService } from '../whatsapp/whatsapp.service.js';
 import { EntityResolverService } from './entityResolver.service.js';
 import { LlmClient } from './llm.client.js';
 
@@ -136,7 +139,7 @@ export class AiIntelligenceService {
   static async processWhatsAppMessage(
     scope: TenantScope,
     message: WhatsAppMessageDoc,
-    connectionDisplayNumber: string
+    _connectionDisplayNumber: string
   ): Promise<void> {
     const messageId = message._id.toString();
     const rawText = (message.text || '').trim();
@@ -150,12 +153,20 @@ export class AiIntelligenceService {
       return;
     }
 
-    const companyPhone = company?.phone ? normalizePhoneNumber(company.phone) : '';
-    const displayNorm = normalizePhoneNumber(connectionDisplayNumber);
     const senderNorm = normalizePhoneNumber(message.from_phone);
+    const adminUser =
+      message.direction === 'inbound'
+        ? await WhatsAppAdminAssistantService.resolveAuthorizedAdmin(scope, senderNorm, company)
+        : null;
     const isVerifiedOwnerSender =
-      message.direction === 'owner_echo' ||
-      (senderNorm.length > 0 && (senderNorm === displayNorm || (companyPhone.length > 0 && senderNorm === companyPhone)));
+      message.direction === 'owner_echo' || Boolean(adminUser);
+
+    let activeCreds: { phoneNumberId: string; accessToken: string; apiVersion: string; displayNumber: string } | null = null;
+    try {
+      activeCreds = await WhatsAppFoundationService.getActiveMetaCredentials(scope);
+    } catch {
+      // SILENT-FALLBACK-REASON: Inbound processing continues even if outbound send credentials are inactive
+    }
 
     // 1. Handle Owner Business App Echoes safely (§7.4): never treat ordinary echoes as notebook commands
     if (message.direction === 'owner_echo' && !this.isExplicitOwnerNoteCommand(rawText)) {
@@ -165,7 +176,7 @@ export class AiIntelligenceService {
       return;
     }
 
-    // 2. Deliberate owner-authenticated WhatsApp notebook command (§9.1)
+    // 2. Deliberate owner-authenticated WhatsApp /note command (§9.1)
     if (isVerifiedOwnerSender && this.isExplicitOwnerNoteCommand(rawText)) {
       const stripped = this.stripNoteCommandPrefix(rawText);
       if (whatsAppNoteHandler && stripped) {
@@ -196,7 +207,19 @@ export class AiIntelligenceService {
       }
     }
 
-    if (!rawText) {
+    // 3. Conversational Admin WhatsApp Assistant (text, voice notes, images, PDFs)
+    if (adminUser && message.direction === 'inbound') {
+      await WhatsAppAdminAssistantService.handleInboundAdminMessage({
+        scope,
+        message,
+        admin: adminUser,
+        company,
+        creds: activeCreds,
+      });
+      return;
+    }
+
+    if (!rawText && !message.media_ref?.storage_key) {
       await WhatsAppInboxRepository.updateMessageFields(scope, messageId, {
         processing_status: 'processed',
       });
@@ -276,6 +299,16 @@ export class AiIntelligenceService {
           });
         }
       }
+
+      await WhatsAppCustomerAgentService.handleCustomerReply({
+        scope,
+        message,
+        intent: effectiveIntent,
+        suggestedBillNumber: classification.suggestedBillNumber,
+        company,
+        creds: activeCreds,
+        autoReplyEnabled: company?.workspace_settings?.whatsapp_auto_reply_enabled !== false,
+      });
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
       logger.warn({ err, companyId: scope.companyId, messageId }, 'AI message processing failed; retained for retry');

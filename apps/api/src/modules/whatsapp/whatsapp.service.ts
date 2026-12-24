@@ -43,6 +43,9 @@ export function registerWhatsAppPostIngestHook(hook: PostIngestMessageHook | nul
 
 function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConnectionStatus {
   const featureStatus = env.WHATSAPP_ENABLED ? ('available' as const) : ('in_development' as const);
+  const embeddedSignupEnabled = Boolean(
+    env.META_APP_ID?.trim() && env.META_EMBEDDED_SIGNUP_CONFIG_ID?.trim() && env.META_APP_SECRET?.trim()
+  );
   if (!doc) {
     return {
       connected: false,
@@ -61,6 +64,13 @@ function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConne
       last_receive_at: null,
       last_error: null,
       updated_at: null,
+      verified_name: null,
+      quality_rating: null,
+      messaging_limit_tier: null,
+      is_official_business_account: false,
+      coexistence_status: null,
+      business_profile: null,
+      embedded_signup_enabled: embeddedSignupEnabled,
     };
   }
 
@@ -81,6 +91,13 @@ function toConnectionStatusDto(doc: WhatsAppConnectionDoc | null): WhatsAppConne
     last_receive_at: doc.last_receive_at ? doc.last_receive_at.toISOString() : null,
     last_error: doc.last_error ?? null,
     updated_at: doc.updated_at ? doc.updated_at.toISOString() : null,
+    verified_name: doc.verified_name ?? null,
+    quality_rating: doc.quality_rating ?? null,
+    messaging_limit_tier: doc.messaging_limit_tier ?? null,
+    is_official_business_account: Boolean(doc.is_official_business_account),
+    coexistence_status: doc.coexistence_status ?? null,
+    business_profile: doc.business_profile ?? null,
+    embedded_signup_enabled: embeddedSignupEnabled,
   };
 }
 

@@ -12,6 +12,7 @@ import type {
   WhatsAppProvider,
   WhatsAppProviderStatus,
 } from '@insightloop/shared';
+import type { WhatsAppAdminSessionContext } from '../schema/comms.js';
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { ObjectId } from 'mongodb';
 import type { BusinessActionProposalDoc } from '../../modules/approvals/approvals.repository.js';
@@ -89,6 +90,12 @@ function mapConnectionRow(row: typeof whatsappConnections.$inferSelect, legacyCo
     last_send_at: row.lastSendAt ?? null,
     last_receive_at: row.lastReceiveAt ?? null,
     last_error: row.lastError ?? null,
+    verified_name: row.verifiedName ?? null,
+    quality_rating: row.qualityRating ?? null,
+    messaging_limit_tier: row.messagingLimitTier ?? null,
+    is_official_business_account: row.isOfficialBusinessAccount,
+    coexistence_status: row.coexistenceStatus ?? null,
+    business_profile: row.businessProfile ?? null,
     created_at: row.createdAt,
     updated_at: row.updatedAt,
   };
@@ -162,6 +169,13 @@ function mapConversationRow(row: typeof whatsappConversations.$inferSelect, lega
     unread_count: row.unreadCount,
     has_customer_match: row.hasCustomerMatch,
     status: row.status as 'open' | 'archived',
+    automation_paused: row.automationPaused,
+    paused_by: row.pausedBy ?? null,
+    paused_at: row.pausedAt ?? null,
+    assigned_to: row.assignedTo ?? null,
+    needs_human: row.needsHuman,
+    is_admin_thread: row.isAdminThread,
+    admin_session_context: row.adminSessionContext ?? null,
     created_at: row.createdAt,
     updated_at: row.updatedAt,
   };
@@ -444,6 +458,12 @@ export class PgWhatsAppRepository {
           lastSendAt: data.last_send_at ?? null,
           lastReceiveAt: data.last_receive_at ?? null,
           lastError: data.last_error ?? null,
+          verifiedName: data.verified_name ?? null,
+          qualityRating: data.quality_rating ?? null,
+          messagingLimitTier: data.messaging_limit_tier ?? null,
+          isOfficialBusinessAccount: data.is_official_business_account ?? false,
+          coexistenceStatus: data.coexistence_status ?? null,
+          businessProfile: data.business_profile ?? null,
           createdAt: now,
           updatedAt: now,
         })
@@ -460,6 +480,14 @@ export class PgWhatsAppRepository {
             status: data.status,
             connectedBy: data.connected_by,
             lastError: data.last_error ?? null,
+            ...(data.verified_name !== undefined ? { verifiedName: data.verified_name } : {}),
+            ...(data.quality_rating !== undefined ? { qualityRating: data.quality_rating } : {}),
+            ...(data.messaging_limit_tier !== undefined ? { messagingLimitTier: data.messaging_limit_tier } : {}),
+            ...(data.is_official_business_account !== undefined
+              ? { isOfficialBusinessAccount: data.is_official_business_account }
+              : {}),
+            ...(data.coexistence_status !== undefined ? { coexistenceStatus: data.coexistence_status } : {}),
+            ...(data.business_profile !== undefined ? { businessProfile: data.business_profile } : {}),
             updatedAt: now,
           },
         })
@@ -485,6 +513,14 @@ export class PgWhatsAppRepository {
           ...(update.last_send_at !== undefined ? { lastSendAt: update.last_send_at } : {}),
           ...(update.last_receive_at !== undefined ? { lastReceiveAt: update.last_receive_at } : {}),
           ...(update.last_error !== undefined ? { lastError: update.last_error } : {}),
+          ...(update.verified_name !== undefined ? { verifiedName: update.verified_name } : {}),
+          ...(update.quality_rating !== undefined ? { qualityRating: update.quality_rating } : {}),
+          ...(update.messaging_limit_tier !== undefined ? { messagingLimitTier: update.messaging_limit_tier } : {}),
+          ...(update.is_official_business_account !== undefined
+            ? { isOfficialBusinessAccount: update.is_official_business_account }
+            : {}),
+          ...(update.coexistence_status !== undefined ? { coexistenceStatus: update.coexistence_status } : {}),
+          ...(update.business_profile !== undefined ? { businessProfile: update.business_profile } : {}),
           updatedAt: new Date(),
         })
         .where(eq(whatsappConnections.companyId, companyUuid))
@@ -982,6 +1018,65 @@ export class PgWhatsAppInboxRepository {
             : {}),
           ...(update.hasCustomerMatch !== undefined ? { hasCustomerMatch: update.hasCustomerMatch } : {}),
           ...(update.displayName ? { displayName: update.displayName } : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(whatsappConversations.companyId, companyUuid),
+            buildIdMatchFilter(whatsappConversations.id, whatsappConversations.legacyMongoId, conversationId)
+          )
+        )
+    );
+  }
+
+  static async updateConversationControl(
+    scope: TenantScope,
+    conversationId: string,
+    update: {
+      automationPaused?: boolean;
+      pausedBy?: string | null;
+      pausedAt?: Date | null;
+      assignedTo?: string | null;
+      needsHuman?: boolean;
+      isAdminThread?: boolean;
+    }
+  ): Promise<WhatsAppConversationDoc | null> {
+    const { companyUuid, legacyCompanyId } = await this.requireCompanyUuid(scope);
+    const rows = await withTenantPgSession(companyUuid, (tx) =>
+      tx
+        .update(whatsappConversations)
+        .set({
+          ...(update.automationPaused !== undefined ? { automationPaused: update.automationPaused } : {}),
+          ...(update.pausedBy !== undefined ? { pausedBy: update.pausedBy } : {}),
+          ...(update.pausedAt !== undefined ? { pausedAt: update.pausedAt } : {}),
+          ...(update.assignedTo !== undefined ? { assignedTo: update.assignedTo } : {}),
+          ...(update.needsHuman !== undefined ? { needsHuman: update.needsHuman } : {}),
+          ...(update.isAdminThread !== undefined ? { isAdminThread: update.isAdminThread } : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(whatsappConversations.companyId, companyUuid),
+            buildIdMatchFilter(whatsappConversations.id, whatsappConversations.legacyMongoId, conversationId)
+          )
+        )
+        .returning()
+    );
+    return rows[0] ? mapConversationRow(rows[0], legacyCompanyId) : null;
+  }
+
+  static async updateAdminSessionContext(
+    scope: TenantScope,
+    conversationId: string,
+    context: WhatsAppAdminSessionContext
+  ): Promise<void> {
+    const { companyUuid } = await this.requireCompanyUuid(scope);
+    await withTenantPgSession(companyUuid, (tx) =>
+      tx
+        .update(whatsappConversations)
+        .set({
+          adminSessionContext: context,
+          isAdminThread: true,
           updatedAt: new Date(),
         })
         .where(

@@ -15,12 +15,17 @@ import { AiIntelligenceService } from '../modules/ai-intelligence/aiIntelligence
 import { NotebookService } from '../modules/notebook/notebook.service.js';
 import { WhatsAppInboxService } from '../modules/whatsapp/inbox.service.js';
 import { WhatsAppInboxRepository } from '../modules/whatsapp/inbox.repository.js';
+import {
+  WhatsAppAutomationService,
+  registerWhatsAppOutboxQueueHook,
+} from '../modules/whatsapp/automation.service.js';
 import { type MetaCredentials } from '../types/whatsapp.js';
 import { sendMailSmtp } from '../modules/contact/contact.service.js';
 
 export const QUEUE_NAMES = {
   WHATSAPP_MEDIA: 'whatsapp-media',
   WHATSAPP_MESSAGE: 'whatsapp-message',
+  WHATSAPP_OUTBOX: 'whatsapp-outbox',
   AI_NOTEBOOK: 'ai-notebook',
   CONTACT_EMAIL: 'contact-email',
 } as const;
@@ -36,6 +41,11 @@ export interface WhatsAppMessageJobData {
   messageId: string;
   conversationId: string | null;
   connectionDisplayNumber: string;
+}
+
+export interface WhatsAppOutboxJobData {
+  companyId: string;
+  outboxJobId: string;
 }
 
 export interface AiNotebookJobData {
@@ -143,6 +153,20 @@ export async function enqueueWhatsAppMessageJob(data: WhatsAppMessageJobData): P
   appMetrics.queueJobsEnqueuedTotal += 1;
   return true;
 }
+
+export async function enqueueWhatsAppOutboxJob(data: WhatsAppOutboxJobData): Promise<boolean> {
+  const queue = getOrCreateQueue(QUEUE_NAMES.WHATSAPP_OUTBOX);
+  if (!queue) return false;
+  await queue.add('dispatch-outbox', data, {
+    jobId: `wa-outbox-${data.companyId}-${data.outboxJobId}`,
+  });
+  appMetrics.queueJobsEnqueuedTotal += 1;
+  return true;
+}
+
+registerWhatsAppOutboxQueueHook(async (companyId, outboxJobId) => {
+  return enqueueWhatsAppOutboxJob({ companyId, outboxJobId });
+});
 
 export async function enqueueAiNotebookJob(data: AiNotebookJobData, version = 0): Promise<boolean> {
   const queue = getOrCreateQueue(QUEUE_NAMES.AI_NOTEBOOK);
@@ -254,7 +278,17 @@ export function startBullMqWorkers(): Worker[] {
   );
   registerWorkerEvents(contactWorker, QUEUE_NAMES.CONTACT_EMAIL);
 
-  workers.push(mediaWorker, messageWorker, notebookWorker, contactWorker);
+  const outboxWorker = new Worker<WhatsAppOutboxJobData>(
+    QUEUE_NAMES.WHATSAPP_OUTBOX,
+    async (job) => {
+      const scope: TenantScope = { companyId: job.data.companyId };
+      await WhatsAppAutomationService.executeOutboxJob(scope, job.data.outboxJobId);
+    },
+    { connection: makeWorkerConn(), concurrency: 4 }
+  );
+  registerWorkerEvents(outboxWorker, QUEUE_NAMES.WHATSAPP_OUTBOX);
+
+  workers.push(mediaWorker, messageWorker, outboxWorker, notebookWorker, contactWorker);
   logger.info({ workerCount: workers.length }, 'BullMQ background workers started cleanly');
   return workers;
 }
