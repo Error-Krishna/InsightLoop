@@ -170,6 +170,167 @@ describe("WhatsAppSettingsPage - Lifecycle States", () => {
     });
   });
 
+  it("supports management tabs (Automations, Templates, Admin Assistant & Team, Analytics & Retry)", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/onboarding/config")) {
+        return {
+          data: {
+            embedded_signup_enabled: true,
+            meta_app_id: "app-1",
+            embedded_signup_config_id: "cfg-1",
+            graph_api_version: "v21.0",
+            coexistence_supported: true,
+          },
+        };
+      }
+      if (url.includes("/whatsapp/automations")) {
+        return {
+          data: [
+            {
+              event_key: "invoice_created",
+              enabled: true,
+              mode: "auto_send",
+              template_name: "bill_share",
+              language_code: "en_US",
+              attach_pdf: true,
+              custom_note: null,
+            },
+          ],
+        };
+      }
+      if (url.includes("/whatsapp/templates")) {
+        return {
+          data: [
+            {
+              id: "tpl-1",
+              name: "bill_share",
+              category: "UTILITY",
+              language: "en_US",
+              status: "APPROVED",
+              rejected_reason: null,
+              usage_count: 14,
+              last_synced_at: "2026-12-02T00:00:00.000Z",
+            },
+          ],
+        };
+      }
+      if (url.includes("/whatsapp/admin-users")) {
+        return {
+          data: [
+            {
+              id: "adm-1",
+              normalized_phone: "919800000000",
+              display_name: "SSJ Owner",
+              email: "owner@ssj.in",
+              role: "owner",
+              is_active: true,
+              last_active_at: null,
+            },
+          ],
+        };
+      }
+      if (url.includes("/whatsapp/assistant-logs")) {
+        return {
+          data: [
+            {
+              id: "log-1",
+              actor_phone: "919800000000",
+              actor_name: "SSJ Owner",
+              actor_role: "owner",
+              message_type: "text",
+              input_text: "Show today sales",
+              intent: "SALES_SUMMARY",
+              action_taken: "sales_summary",
+              status: "completed",
+              created_at: "2026-12-02T00:00:00.000Z",
+            },
+          ],
+        };
+      }
+      if (url.includes("/whatsapp/analytics")) {
+        return {
+          data: {
+            summary: {
+              messages_submitted: 20,
+              messages_accepted: 19,
+              messages_delivered: 17,
+              delivery_rate_pct: 85,
+              messages_read: 12,
+              messages_failed: 1,
+              messages_inbound: 10,
+              total_conversations: 8,
+              active_customers_replied: 6,
+              customer_response_rate_pct: 75,
+              human_takeover_conversations: 1,
+              failed_outbox_jobs: 1,
+            },
+            outbox_jobs: [
+              {
+                id: "job-1",
+                event_key: "invoice_created",
+                recipient_phone: "919811111111",
+                recipient_name: "ABC Traders",
+                status: "failed",
+                attempts: 1,
+                max_attempts: 3,
+                last_error: "Meta 500",
+                created_at: "2026-12-02T00:00:00.000Z",
+              },
+            ],
+          },
+        };
+      }
+      return {
+        data: {
+          connected: true,
+          feature_status: "available",
+          provider: "meta",
+          onboarding_mode: "coexistence",
+          status: "CONNECTED",
+          waba_id: "waba-1",
+          phone_number_id: "pn-1",
+          display_number: "919800000001",
+          permissions: [],
+          token_configured: true,
+          connected_by: "owner@ssj.in",
+          verified_name: "Shiv Shambhu Jute",
+          quality_rating: "GREEN",
+          messaging_limit_tier: "TIER_1K",
+          coexistence_status: "COEXISTENCE_ACTIVE",
+          last_webhook_at: null,
+          last_send_at: null,
+          last_receive_at: null,
+          last_error: null,
+          updated_at: "2026-12-02T00:00:00.000Z",
+        },
+      };
+    });
+
+    const putSpy = vi.spyOn(api, "put").mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({ data: { status: "sent" } });
+
+    render(<WhatsAppSettingsPage />);
+    await waitFor(() => expect(screen.getByText("Shiv Shambhu Jute")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Automations/i }));
+    await waitFor(() => expect(screen.getByText("Business Event Automations")).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText(/Attach PDF/i));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledWith("/whatsapp/automations", expect.any(Object)));
+
+    fireEvent.click(screen.getByRole("button", { name: /Templates/i }));
+    await waitFor(() => expect(screen.getByText("bill_share")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Sync from Meta/i }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/whatsapp/templates/sync"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Admin Assistant & Team/i }));
+    await waitFor(() => expect(screen.getByText("Show today sales")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Analytics & Health/i }));
+    await waitFor(() => expect(screen.getByText("75%")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/i }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/whatsapp/outbox/job-1/retry"));
+  });
+
   it("marks page as In Development and disables connect/send controls when feature_status is in_development", async () => {
     vi.spyOn(api, "get").mockResolvedValue({
       data: {

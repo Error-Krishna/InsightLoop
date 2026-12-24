@@ -12,6 +12,7 @@ import {
   getAssignmentCommittedQuantity,
   getAssignmentProducedQuantity,
   roundPy,
+  type WhatsAppAutomationEvent,
 } from '@insightloop/shared';
 import { formatDjangoIso } from '../../utils/timezone.js';
 import type { TenantScope } from '../../types/tenant.js';
@@ -20,6 +21,7 @@ import { WhatsAppService } from './whatsapp.service.js';
 import { WhatsAppRepository } from '../whatsapp/whatsapp.repository.js';
 import { WhatsAppInboxRepository } from '../whatsapp/inbox.repository.js';
 import { WhatsAppFoundationService } from '../whatsapp/whatsapp.service.js';
+import { WhatsAppAutomationService } from '../whatsapp/automation.service.js';
 import { env } from '../../config/env.js';
 
 export interface BillInput {
@@ -71,6 +73,21 @@ export interface ShipmentInput {
 }
 
 export class BillsService {
+  private static emitWhatsAppBillEvent(
+    scope: TenantScope,
+    eventKey: WhatsAppAutomationEvent,
+    bill: BillDoc,
+    extra: { paymentAmount?: number; paymentDate?: string; paymentNotes?: string; orderStatus?: string } = {}
+  ): void {
+    void WhatsAppAutomationService.emitBusinessEvent(scope, eventKey, {
+      billId: bill._id.toString(),
+      invoiceNumber: bill.invoice_number ?? '',
+      buyerName: bill.buyer?.name ?? '',
+      recipientPhone: bill.buyer?.phone ?? '',
+      ...extra,
+    });
+  }
+
   private static serializeBillSync(bill: BillDoc, linkedAssignments: Document[]) {
     const grandTotal = Number(bill.grand_total) || 0;
     const payments = bill.payments ?? [];
@@ -483,7 +500,9 @@ export class BillsService {
       }
     });
 
-    return await this.serializeBill(created, scope);
+    const serialized = await this.serializeBill(created, scope);
+    this.emitWhatsAppBillEvent(scope, 'invoice_created', created);
+    return serialized;
   }
 
   static async updateBill(scope: TenantScope, id: string, data: BillInput) {
@@ -775,7 +794,9 @@ export class BillsService {
       }
 
       if (!updated) throw new NotFoundError('Bill not found.');
-      return this.serializeBill(updated, scope);
+      const convertedOrderFirst = await this.serializeBill(updated, scope);
+      this.emitWhatsAppBillEvent(scope, 'invoice_converted_pakka', updated);
+      return convertedOrderFirst;
     }
 
     // LEGACY PATH: exact stock reconciliation as today
@@ -843,7 +864,9 @@ export class BillsService {
     }
 
     if (!updated) throw new NotFoundError('Bill not found.');
-    return this.serializeBill(updated, scope);
+    const convertedLegacy = await this.serializeBill(updated, scope);
+    this.emitWhatsAppBillEvent(scope, 'invoice_converted_pakka', updated);
+    return convertedLegacy;
   }
 
   static async recordPayment(scope: TenantScope, id: string, data: PaymentInput) {
@@ -867,7 +890,13 @@ export class BillsService {
     });
 
     if (!updated) throw new NotFoundError('Bill not found.');
-    return this.serializeBill(updated, scope);
+    const serializedPayment = await this.serializeBill(updated, scope);
+    this.emitWhatsAppBillEvent(scope, 'payment_received', updated, {
+      paymentAmount: amount,
+      paymentDate: payment.date,
+      paymentNotes: payment.notes,
+    });
+    return serializedPayment;
   }
 
   static async getProfitPreview(scope: TenantScope, id: string) {
@@ -1268,7 +1297,11 @@ export class BillsService {
       }
     });
 
-    return await this.serializeBill(updated, scope);
+    const serializedShip = await this.serializeBill(updated, scope);
+    this.emitWhatsAppBillEvent(scope, 'order_dispatched', updated, {
+      orderStatus: String(serializedShip.order_status || 'shipped'),
+    });
+    return serializedShip;
   }
 
   static async getBillAssignments(scope: TenantScope, id: string) {

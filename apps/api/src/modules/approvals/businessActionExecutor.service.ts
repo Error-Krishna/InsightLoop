@@ -1,9 +1,14 @@
 import crypto from 'node:crypto';
-import { roundPy } from '@insightloop/shared';
-import type { TenantScope } from '../../types/tenant.js';
+import { roundPy, type UserRole } from '@insightloop/shared';
+import { getScopeCompanyId, type TenantScope } from '../../types/tenant.js';
 import { ValidationError } from '../../utils/errors.js';
+import { AuthRepository } from '../auth/auth.repository.js';
+import { BillsRepository } from '../bills/bills.repository.js';
 import { BillsService } from '../bills/bills.service.js';
+import { InventoryRepository } from '../inventory/inventory.repository.js';
+import { InventoryService } from '../inventory/inventory.service.js';
 import { LedgerService } from '../ledger/ledger.service.js';
+import { ProfileService, type UpdateProfileInput, type UpdateSettingsInput } from '../profile/profile.service.js';
 import { WorkersRepository } from '../workers/workers.repository.js';
 import { WorkersService } from '../workers/workers.service.js';
 import {
@@ -11,6 +16,8 @@ import {
   type BusinessActionProposalDoc,
   type ProposalOperationItem,
 } from './approvals.repository.js';
+
+const pick = <T>(next: T | null | undefined, fallback: T): T => next ?? fallback;
 
 export interface ExecutedRecordRef {
   action_id: string;
@@ -22,7 +29,9 @@ export class BusinessActionExecutor {
   static async executeProposal(
     scope: TenantScope,
     proposal: BusinessActionProposalDoc,
-    actorEmail: string
+    actorEmail: string,
+    actorRole: UserRole = 'owner',
+    actorUserId?: string
   ): Promise<{ executedRecords: ExecutedRecordRef[]; journalGroupId: string | null }> {
     const proposalId = proposal._id.toString();
     const journalGroupId = proposal.journal_group_id || crypto.randomUUID();
@@ -35,7 +44,9 @@ export class BusinessActionExecutor {
         proposalId,
         journalGroupId,
         op,
-        actorEmail
+        actorEmail,
+        actorRole,
+        actorUserId
       );
       if (ref) {
         executedRecords.push(ref);
@@ -56,7 +67,9 @@ export class BusinessActionExecutor {
     proposalId: string,
     journalGroupId: string,
     op: ProposalOperationItem,
-    actorEmail: string
+    actorEmail: string,
+    actorRole: UserRole,
+    actorUserId?: string
   ): Promise<ExecutedRecordRef | null> {
     const existingExec = await ApprovalsRepository.insertExecutionIdempotent(scope, {
       proposal_id: proposalId,
@@ -427,16 +440,249 @@ export class BusinessActionExecutor {
       };
     }
 
-    if (op.action_code === 'ADD_NOTE') {
+    if (op.action_code === 'ADD_NOTE' || op.action_code === 'ANALYTICS_QUERY' || op.action_code === 'EXPORT_REPORT' || op.action_code === 'NAVIGATE_PAGE' || op.action_code === 'DOWNLOAD_BILL_PDF') {
       return {
         action_id: op.action_id,
         type: 'info_note',
-        record_id: proposal.source_id,
+        record_id: op.bill_id || proposal.source_id,
       };
+    }
+
+    const crudRef = await this.executeOperationalCrudOperation(
+      scope,
+      op,
+      eventDate,
+      noteText,
+      actorEmail,
+      actorRole,
+      actorUserId
+    );
+    if (crudRef) {
+      return crudRef;
     }
 
     throw new ValidationError(
       `Action code "${op.action_code}" requires unsupported target workflow or clarification.`
     );
+  }
+
+  private static async executeOperationalCrudOperation(
+    scope: TenantScope,
+    op: ProposalOperationItem,
+    eventDate: Date,
+    noteText: string,
+    actorEmail: string,
+    actorRole: UserRole,
+    actorUserId?: string
+  ): Promise<ExecutedRecordRef | null> {
+    if (op.action_code === 'UPDATE_BILL' && op.bill_id) {
+      const existing = (await BillsRepository.findBillById(scope, op.bill_id))!;
+      const buyer = existing.buyer!;
+      const sourceLines = op.products?.length ? op.products : existing.products!;
+      const updated = await BillsService.updateBill(scope, op.bill_id, {
+        bill_type: existing.bill_type,
+        buyer: {
+          name: pick(op.buyer_name, buyer.name),
+          phone: pick(op.buyer_phone, buyer.phone),
+          address: pick(op.buyer_address, buyer.address),
+          gst_number: pick(op.gst_number, buyer.gst_number) || undefined,
+        },
+        products: sourceLines.map((p) => ({
+          name: p.name,
+          quantity: p.quantity,
+          unit: p.unit || 'pcs',
+          rate: p.rate,
+          description: '',
+          inventory_item_id: p.inventory_item_id ?? null,
+        })),
+        discount: existing.discount,
+        gst_percentage: pick(op.gst_percentage, existing.gst_percentage),
+      });
+      return { action_id: op.action_id, type: 'bill', record_id: updated.id as string };
+    }
+
+    if (op.action_code === 'CONVERT_BILL_TO_PAKKA' && op.bill_id) {
+      const converted = await BillsService.convertToPakka(scope, op.bill_id, {
+        gst_number: pick(op.gst_number, '') || '',
+        gst_percentage: pick(op.gst_percentage, 18),
+      });
+      return { action_id: op.action_id, type: 'bill', record_id: converted.id as string };
+    }
+
+    if (op.action_code === 'DELETE_BILL' && op.bill_id) {
+      await BillsService.deleteBill(scope, op.bill_id);
+      return { action_id: op.action_id, type: 'bill_deleted', record_id: op.bill_id };
+    }
+
+    if (op.action_code === 'CREATE_SHIPMENT' && op.bill_id) {
+      const updated = await BillsService.createShipment(scope, op.bill_id, {
+        ship_all: Boolean(op.ship_all),
+        items: (op.products ?? []).map((p) => ({ product_name: p.name, quantity: p.quantity })),
+        date: eventDate.toISOString(),
+        notes: noteText,
+      });
+      return { action_id: op.action_id, type: 'bill_shipment', record_id: updated.id as string };
+    }
+
+    if (op.action_code === 'SEND_BILL_WHATSAPP' && op.bill_id) {
+      await BillsService.shareWhatsApp(scope, op.bill_id, op.buyer_phone);
+      return { action_id: op.action_id, type: 'whatsapp_bill_share', record_id: op.bill_id };
+    }
+
+    if (op.action_code === 'CREATE_WORKER') {
+      const created = await WorkersService.createWorker(scope, {
+        name: pick(op.worker_name, ''),
+        age: pick(op.worker_age, 0),
+        address: pick(op.worker_address, ''),
+        phone: pick(op.worker_phone, ''),
+        is_active: pick(op.worker_is_active, true),
+      });
+      return { action_id: op.action_id, type: 'worker', record_id: created.id };
+    }
+
+    if (op.action_code === 'UPDATE_WORKER' && op.worker_id) {
+      const existing = (await WorkersRepository.findWorkerById(scope, op.worker_id))!;
+      const updated = await WorkersService.updateWorker(scope, op.worker_id, {
+        name: pick(op.worker_name, existing.name),
+        age: pick(op.worker_age, pick(existing.age ?? undefined, 0)),
+        address: pick(op.worker_address, pick(existing.address ?? undefined, '')),
+        phone: pick(op.worker_phone, pick(existing.phone ?? undefined, '')),
+        is_active: pick(op.worker_is_active, existing.is_active),
+      });
+      return { action_id: op.action_id, type: 'worker', record_id: updated.id };
+    }
+
+    if (op.action_code === 'DELETE_WORKER' && op.worker_id) {
+      await WorkersService.deleteWorker(scope, op.worker_id);
+      return { action_id: op.action_id, type: 'worker_deleted', record_id: op.worker_id };
+    }
+
+    if (op.action_code === 'ASSIGN_MATERIAL' && op.worker_id && op.bill_id && op.raw_item_id) {
+      const created = await WorkersService.createMaterial(scope, op.worker_id, {
+        bill_id: op.bill_id,
+        material_name: op.material_name || 'Production Task',
+        quantity: Math.round(Number(op.quantity) || 1),
+        raw_item_id: op.raw_item_id,
+        raw_per_unit: op.raw_per_unit ?? 1,
+        issue_quantity: op.issue_quantity,
+        price_per_unit: op.price_per_unit,
+        wage_amount: op.wage_amount ?? 0,
+        date: eventDate.toISOString(),
+        notes: noteText,
+      });
+      return { action_id: op.action_id, type: 'material_assignment', record_id: created.id as string };
+    }
+
+    if (op.action_code === 'COMPLETE_ASSIGNMENT' && op.assignment_id) {
+      if (op.quantity && op.quantity > 0) {
+        await WorkersService.addBatch(scope, op.assignment_id, {
+          quantity: Math.round(op.quantity),
+          date: eventDate.toISOString(),
+          notes: noteText,
+        });
+      }
+      const completed = await WorkersService.completeAssignment(scope, op.assignment_id, {
+        raw_returned_quantity: op.raw_returned_quantity ?? 0,
+      });
+      return { action_id: op.action_id, type: 'material_assignment', record_id: String(completed.id) };
+    }
+
+    if (op.action_code === 'CANCEL_ASSIGNMENT' && op.assignment_id) {
+      const cancelled = await WorkersService.cancelAssignment(scope, op.assignment_id);
+      return { action_id: op.action_id, type: 'material_assignment', record_id: cancelled.id as string };
+    }
+
+    if (op.action_code === 'CREATE_INVENTORY_ITEM' && op.inventory_type) {
+      const created = await InventoryService.createItem(scope, op.inventory_type, {
+        name: pick(op.inventory_name, ''),
+        unit: pick(op.inventory_unit, 'pcs'),
+        selling_price: pick(op.selling_price, 0),
+        cost_price: pick(op.cost_price, 0),
+        quantity: pick(op.quantity, 0),
+        reorder_level: pick(op.reorder_level, 0),
+        warehouse_id: pick(op.warehouse_id, null),
+      });
+      return { action_id: op.action_id, type: `inventory_${op.inventory_type}`, record_id: created.id };
+    }
+
+    if (op.action_code === 'UPDATE_INVENTORY_ITEM' && op.inventory_item_id) {
+      const existing = (await InventoryRepository.findItemById(scope, op.inventory_item_id))!;
+      const updated = await InventoryService.updateItem(scope, existing.type, op.inventory_item_id, {
+        name: pick(op.inventory_name, existing.name),
+        unit: pick(op.inventory_unit, existing.unit),
+        selling_price: pick(op.selling_price, existing.selling_price),
+        cost_price: pick(op.cost_price, existing.cost_price),
+        quantity: pick(op.quantity, existing.quantity),
+        reorder_level: pick(op.reorder_level, existing.reorder_level),
+        warehouse_id: op.warehouse_id !== undefined ? op.warehouse_id : existing.warehouse_id,
+      });
+      return { action_id: op.action_id, type: `inventory_${existing.type}`, record_id: updated.id };
+    }
+
+    if (op.action_code === 'DELETE_INVENTORY_ITEM' && op.inventory_item_id) {
+      const existing = (await InventoryRepository.findItemById(scope, op.inventory_item_id))!;
+      await InventoryService.deleteItem(scope, existing.type, op.inventory_item_id);
+      return { action_id: op.action_id, type: 'inventory_deleted', record_id: op.inventory_item_id };
+    }
+
+    if (op.action_code === 'CREATE_WAREHOUSE') {
+      const created = await InventoryService.createWarehouse(scope, {
+        name: pick(op.warehouse_name, ''),
+        location: pick(op.warehouse_location, ''),
+      });
+      return { action_id: op.action_id, type: 'warehouse', record_id: created.id };
+    }
+
+    if (op.action_code === 'UPDATE_WAREHOUSE' && op.warehouse_id) {
+      const existing = (await InventoryRepository.findWarehouseById(scope, op.warehouse_id))!;
+      const updated = await InventoryService.updateWarehouse(scope, op.warehouse_id, {
+        name: pick(op.warehouse_name, existing.name),
+        location: pick(op.warehouse_location, existing.location),
+      });
+      return { action_id: op.action_id, type: 'warehouse', record_id: updated.id };
+    }
+
+    if (op.action_code === 'DELETE_WAREHOUSE' && op.warehouse_id) {
+      await InventoryService.deleteWarehouse(scope, op.warehouse_id);
+      return { action_id: op.action_id, type: 'warehouse_deleted', record_id: op.warehouse_id };
+    }
+
+    if (op.action_code === 'REVERSE_LEDGER_GROUP' && op.ledger_group_id) {
+      const reversal = await LedgerService.reverseGroup(
+        scope,
+        op.ledger_group_id,
+        actorEmail,
+        op.reason || noteText
+      );
+      return { action_id: op.action_id, type: 'ledger_reversal', record_id: reversal.reversal_group_id };
+    }
+
+    if (op.action_code === 'UPDATE_PROFILE_SETTINGS' && op.settings_patch) {
+      const resolvedUser = actorUserId || (await AuthRepository.findUserByEmail(actorEmail))?._id.toString();
+      if (!resolvedUser) throw new ValidationError('Unable to resolve user identity for settings update.');
+      const patch = op.settings_patch;
+      const profileKeys = new Set([
+        'name', 'phone', 'location', 'username', 'company_name', 'company_email', 'company_phone',
+        'address', 'gst_number', 'bank_name', 'ifsc_code', 'bank_account_number', 'branch_name',
+      ]);
+      const profilePatch: UpdateProfileInput = {};
+      const settingsPatch: UpdateSettingsInput = {};
+      for (const [k, v] of Object.entries(patch)) {
+        if (profileKeys.has(k)) {
+          (profilePatch as Record<string, unknown>)[k] = v;
+        } else {
+          (settingsPatch as Record<string, unknown>)[k] = v;
+        }
+      }
+      if (Object.keys(profilePatch).length > 0) {
+        await ProfileService.updateProfile(resolvedUser, scope, profilePatch, actorRole);
+      }
+      if (Object.keys(settingsPatch).length > 0) {
+        await ProfileService.updateSettings(resolvedUser, scope, settingsPatch);
+      }
+      return { action_id: op.action_id, type: 'profile_settings', record_id: getScopeCompanyId(scope) };
+    }
+
+    return null;
   }
 }

@@ -18,3 +18,4 @@ businessNotesRouter.get('/', asyncHandler(NotebookController.listNotes));
 businessNotesRouter.post('/', notebookRateLimiter, asyncHandler(NotebookController.createNote));
 businessNotesRouter.get('/:id', asyncHandler(NotebookController.getNote));
 businessNotesRouter.post('/:id/retry', notebookRateLimiter, asyncHandler(NotebookController.retryNote));
+businessNotesRouter.post('/:id/followup', notebookRateLimiter, asyncHandler(NotebookController.followupNote));

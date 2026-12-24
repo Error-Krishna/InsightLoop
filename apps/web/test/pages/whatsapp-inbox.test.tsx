@@ -140,6 +140,9 @@ describe("WhatsAppInboxPage - Lifecycle States", () => {
     });
 
     const postSpy = vi.spyOn(api, "post").mockResolvedValue({ data: { id: "msg-2" } });
+    const putSpy = vi.spyOn(api, "put").mockResolvedValue({
+      data: { id: "conv-1", automation_paused: true, needs_human: false, opt_in_status: "opted_out" },
+    });
 
     renderInbox();
 
@@ -149,6 +152,34 @@ describe("WhatsAppInboxPage - Lifecycle States", () => {
       expect(screen.getByText(/24h Window Open/)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Send Reply/i })).toBeEnabled();
     });
+
+    // Take Over & Opt-Out controls
+    fireEvent.click(screen.getByRole("button", { name: /Take Over/i }));
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith(
+        "/whatsapp/conversations/conv-1/control",
+        expect.objectContaining({ automation_paused: true })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Opt Out/i }));
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith(
+        "/whatsapp/conversations/conv-1/control",
+        expect.objectContaining({ opt_in_status: "opted_out" })
+      );
+    });
+
+    // Quick Send PDF & Remind buttons
+    fireEvent.click(screen.getByRole("button", { name: /Send PDF/i }));
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith("/bills/bill-1/whatsapp", { phone: "919876543210" })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Remind/i }));
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith("/whatsapp/reminders", { billId: "bill-1", phone: "919876543210" })
+    );
 
     fireEvent.change(screen.getByPlaceholderText(/Type reply within 24h customer window/i), {
       target: { value: "Received, reviewing order now." },

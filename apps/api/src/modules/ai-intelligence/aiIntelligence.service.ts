@@ -16,6 +16,9 @@ import { WhatsAppInboxRepository } from '../whatsapp/inbox.repository.js';
 import { type WhatsAppMessageDoc } from '../whatsapp/whatsapp.repository.js';
 import { registerWhatsAppPostIngestHook } from '../whatsapp/whatsapp.service.js';
 import { AuthRepository } from '../auth/auth.repository.js';
+import { WhatsAppAdminAssistantService } from '../whatsapp/adminAssistant.service.js';
+import { WhatsAppCustomerAgentService } from '../whatsapp/customerAgent.service.js';
+import { WhatsAppFoundationService } from '../whatsapp/whatsapp.service.js';
 import { EntityResolverService } from './entityResolver.service.js';
 import { LlmClient } from './llm.client.js';
 
@@ -43,9 +46,36 @@ const EXTRACT_ORDER_SYSTEM_PROMPT = `You extract draft customer order fields int
 { "intent": "CREATE_ORDER_DRAFT"|"AMEND_ORDER_DRAFT"|"UNKNOWN", "confidence": 0..1, "customerNameHint": string|null, "customerPhone": string|null, "items": [{"productText": string, "quantity": number, "unit": string, "size": string|null, "rate": number|null}], "requestedDeliveryDate": string|null, "missingFields": string[], "clarificationQuestion": string|null, "rationale": string, "requiresOwnerApproval": true }.
 Never invent IDs, rates or sizes not in the message.`;
 
-const INTERPRET_NOTE_SYSTEM_PROMPT = `You interpret an owner business notebook entry into strictly JSON:
-{ "intent": one of [RECEIVE_PAYMENT, WORKER_PAYMENT, FINANCIAL_SETTLEMENT, RECORD_PURCHASE, RECORD_EXPENSE, UPDATE_RECEIVABLE, UPDATE_PAYABLE, CREATE_REMINDER, ADD_NOTE, UNKNOWN], "confidence": 0..1, "operations": [{"actionCode": one of [CREATE_ORDER_DRAFT, CONFIRM_ORDER, RECORD_CUSTOMER_RECEIPT, RECORD_WORKER_PAYMENT, RECORD_PURCHASE_DRAFT, RECORD_EXPENSE, RECORD_TRANSFER, UPDATE_RECEIVABLE, UPDATE_PAYABLE, CREATE_REMINDER, ADD_NOTE], "classification": one of [INVOICE_RECEIPT, CUSTOMER_ADVANCE, WORKER_SETTLEMENT, WORKER_WAGE_EXPENSE, WORKER_ADVANCE, BILL_EXPENSE, ACCOUNT_TRANSFER, INFO_NOTE], "partyNameHint": string|null, "partyPhoneHint": string|null, "workerNameHint": string|null, "billNumberHint": string|null, "amount": number|null, "date": string|null, "accountHint": string|null, "expenseCategory": "transportation"|"misc"|"other"|null, "notes": string|null}], "missingFields": string[], "clarificationQuestion": string|null, "rationale": string, "requiresOwnerApproval": true }.
-For multi-event transfers (e.g. client payment directly transferred to worker), output TWO linked operations (RECORD_CUSTOMER_RECEIPT and RECORD_WORKER_PAYMENT). Never invent IDs or totals.`;
+const INTERPRET_NOTE_SYSTEM_PROMPT = `You are InsightLoop's ERP Operations Agent & Business Notebook Interpreter. Return strictly JSON matching:
+{
+  "intent": one of [RECEIVE_PAYMENT, WORKER_PAYMENT, FINANCIAL_SETTLEMENT, RECORD_PURCHASE, RECORD_EXPENSE, UPDATE_RECEIVABLE, UPDATE_PAYABLE, CREATE_REMINDER, ADD_NOTE, BILL_MANAGEMENT, WORKER_MANAGEMENT, INVENTORY_MANAGEMENT, WAREHOUSE_MANAGEMENT, ASSIGNMENT_MANAGEMENT, LEDGER_MANAGEMENT, SETTINGS_MANAGEMENT, ANALYTICS_OR_EXPORT, NAVIGATION, UNKNOWN],
+  "confidence": 0..1,
+  "operations": [{
+    "actionCode": one of [CREATE_ORDER_DRAFT, CONFIRM_ORDER, UPDATE_BILL, CONVERT_BILL_TO_PAKKA, DELETE_BILL, CREATE_SHIPMENT, DOWNLOAD_BILL_PDF, SEND_BILL_WHATSAPP, CREATE_WORKER, UPDATE_WORKER, DELETE_WORKER, ASSIGN_MATERIAL, COMPLETE_ASSIGNMENT, CANCEL_ASSIGNMENT, CREATE_INVENTORY_ITEM, UPDATE_INVENTORY_ITEM, DELETE_INVENTORY_ITEM, CREATE_WAREHOUSE, UPDATE_WAREHOUSE, DELETE_WAREHOUSE, RECORD_CUSTOMER_RECEIPT, RECORD_WORKER_PAYMENT, RECORD_PURCHASE_DRAFT, RECORD_EXPENSE, RECORD_TRANSFER, UPDATE_RECEIVABLE, UPDATE_PAYABLE, REVERSE_LEDGER_GROUP, UPDATE_PROFILE_SETTINGS, CREATE_REMINDER, ANALYTICS_QUERY, EXPORT_REPORT, NAVIGATE_PAGE, ADD_NOTE],
+    "classification": one of [INVOICE_RECEIPT, CUSTOMER_ADVANCE, WORKER_SETTLEMENT, WORKER_WAGE_EXPENSE, WORKER_ADVANCE, BILL_EXPENSE, ACCOUNT_TRANSFER, OPERATIONAL_CRUD, ANALYTICS_READ, INFO_NOTE],
+    "partyNameHint": string|null, "partyPhoneHint": string|null, "buyerAddress": string|null,
+    "gstNumber": string|null, "gstPercentage": number|null, "billType": "kacha"|"pakka"|null,
+    "products": [{"productText": string, "quantity": number, "unit": string, "size": string|null, "rate": number|null}]|null,
+    "workerNameHint": string|null, "workerPhone": string|null, "workerAddress": string|null, "workerAge": number|null, "workerIsActive": boolean|null,
+    "billNumberHint": string|null,
+    "inventoryType": "finished"|"semi_finished"|"raw"|null, "inventoryNameHint": string|null, "inventoryUnit": string|null, "quantity": number|null, "sellingPrice": number|null, "costPrice": number|null, "reorderLevel": number|null,
+    "warehouseNameHint": string|null, "warehouseLocation": string|null,
+    "materialName": string|null, "rawPerUnit": number|null, "issueQuantity": number|null, "pricePerUnit": number|null, "wageAmount": number|null, "rawReturnedQuantity": number|null, "shipAll": boolean|null,
+    "ledgerGroupId": string|null, "reason": string|null,
+    "reportType": "business_trends"|"worker_management"|"salary_payments"|"complete_analytics"|"revenue_trends"|"profit_analysis"|"worker_performance"|null,
+    "navigateTo": string|null, "settingsPatch": object|null,
+    "amount": number|null, "date": string|null, "accountHint": string|null, "expenseCategory": "transportation"|"misc"|"other"|null, "notes": string|null
+  }],
+  "missingFields": string[],
+  "clarificationQuestion": string|null,
+  "rationale": string,
+  "requiresOwnerApproval": true
+}
+STRICT NON-ASSUMPTION RULES:
+1. NEVER invent, guess, or assume missing parameters (such as billType kacha vs pakka when creating a bill without specifying, product quantities/rates, inventoryType finished/semi_finished/raw when adding a new item, target bill number/worker name/inventory item, or deletion confirmation details).
+2. Whenever ANY required information is missing or unclear, list those exact field names in "missingFields" AND write a clear, polite question in "clarificationQuestion" asking the user for the exact missing details.
+3. For multi-event transfers (e.g. client payment transferred to worker), output TWO linked operations (RECORD_CUSTOMER_RECEIPT and RECORD_WORKER_PAYMENT).
+4. When follow-up clarifications are supplied in the payload, combine originalRequest + all prior answers to produce complete operations and clear missingFields/clarificationQuestion once all info is present.`;
 
 const EXPLICIT_NOTE_COMMAND_REGEX = /^\s*(?:\/note\s+|#note\s+|note:\s+)/i;
 
@@ -87,11 +117,16 @@ export class AiIntelligenceService {
     });
   }
 
-  static async interpretNotebook(text: string, timeZone = 'UTC'): Promise<LlmNotebookInterpretation> {
+  static async interpretNotebook(
+    text: string,
+    timeZone = 'UTC',
+    conversationHistory?: { role: 'user' | 'assistant'; text: string }[]
+  ): Promise<LlmNotebookInterpretation> {
     const payload = JSON.stringify({
       businessTimeZone: timeZone,
       currentDateIso: new Date().toISOString(),
       noteText: text,
+      ...(conversationHistory?.length ? { conversationHistory } : {}),
     });
     return LlmClient.runStructured({
       task: 'interpret_note',
@@ -104,7 +139,7 @@ export class AiIntelligenceService {
   static async processWhatsAppMessage(
     scope: TenantScope,
     message: WhatsAppMessageDoc,
-    connectionDisplayNumber: string
+    _connectionDisplayNumber: string
   ): Promise<void> {
     const messageId = message._id.toString();
     const rawText = (message.text || '').trim();
@@ -118,12 +153,20 @@ export class AiIntelligenceService {
       return;
     }
 
-    const companyPhone = company?.phone ? normalizePhoneNumber(company.phone) : '';
-    const displayNorm = normalizePhoneNumber(connectionDisplayNumber);
     const senderNorm = normalizePhoneNumber(message.from_phone);
+    const adminUser =
+      message.direction === 'inbound'
+        ? await WhatsAppAdminAssistantService.resolveAuthorizedAdmin(scope, senderNorm, company)
+        : null;
     const isVerifiedOwnerSender =
-      message.direction === 'owner_echo' ||
-      (senderNorm.length > 0 && (senderNorm === displayNorm || (companyPhone.length > 0 && senderNorm === companyPhone)));
+      message.direction === 'owner_echo' || Boolean(adminUser);
+
+    let activeCreds: { phoneNumberId: string; accessToken: string; apiVersion: string; displayNumber: string } | null = null;
+    try {
+      activeCreds = await WhatsAppFoundationService.getActiveMetaCredentials(scope);
+    } catch {
+      // SILENT-FALLBACK-REASON: Inbound processing continues even if outbound send credentials are inactive
+    }
 
     // 1. Handle Owner Business App Echoes safely (§7.4): never treat ordinary echoes as notebook commands
     if (message.direction === 'owner_echo' && !this.isExplicitOwnerNoteCommand(rawText)) {
@@ -133,7 +176,7 @@ export class AiIntelligenceService {
       return;
     }
 
-    // 2. Deliberate owner-authenticated WhatsApp notebook command (§9.1)
+    // 2. Deliberate owner-authenticated WhatsApp /note command (§9.1)
     if (isVerifiedOwnerSender && this.isExplicitOwnerNoteCommand(rawText)) {
       const stripped = this.stripNoteCommandPrefix(rawText);
       if (whatsAppNoteHandler && stripped) {
@@ -164,7 +207,19 @@ export class AiIntelligenceService {
       }
     }
 
-    if (!rawText) {
+    // 3. Conversational Admin WhatsApp Assistant (text, voice notes, images, PDFs)
+    if (adminUser && message.direction === 'inbound') {
+      await WhatsAppAdminAssistantService.handleInboundAdminMessage({
+        scope,
+        message,
+        admin: adminUser,
+        company,
+        creds: activeCreds,
+      });
+      return;
+    }
+
+    if (!rawText && !message.media_ref?.storage_key) {
       await WhatsAppInboxRepository.updateMessageFields(scope, messageId, {
         processing_status: 'processed',
       });
@@ -244,6 +299,16 @@ export class AiIntelligenceService {
           });
         }
       }
+
+      await WhatsAppCustomerAgentService.handleCustomerReply({
+        scope,
+        message,
+        intent: effectiveIntent,
+        suggestedBillNumber: classification.suggestedBillNumber,
+        company,
+        creds: activeCreds,
+        autoReplyEnabled: company?.workspace_settings?.whatsapp_auto_reply_enabled !== false,
+      });
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
       logger.warn({ err, companyId: scope.companyId, messageId }, 'AI message processing failed; retained for retry');

@@ -1,4 +1,11 @@
-import { normalizePhoneNumber, type WhatsAppMessageType, type WhatsAppProviderStatus } from '@insightloop/shared';
+import {
+  normalizePhoneNumber,
+  type WhatsAppBusinessProfile,
+  type WhatsAppMessageType,
+  type WhatsAppProviderStatus,
+  type WhatsAppTemplateCategory,
+  type WhatsAppTemplateStatus,
+} from '@insightloop/shared';
 import { env } from '../../config/env.js';
 import { ValidationError } from '../../utils/errors.js';
 import { verifyMetaWebhookSignature } from '../../utils/tokenCrypto.js';
@@ -362,6 +369,326 @@ export class MetaWhatsAppAdapter {
       buffer: Buffer.from(arrayBuf),
       mimeType: metaJson.mime_type || binRes.headers.get('content-type') || 'application/octet-stream',
     };
+  }
+
+  private static async graphJsonRequest<T>(
+    url: string,
+    options: RequestInit & { accessToken?: string },
+    errorPrefix: string
+  ): Promise<T> {
+    const headers: Record<string, string> = {
+      ...(options.headers as Record<string, string> | undefined),
+    };
+    if (options.accessToken) {
+      headers.Authorization = `Bearer ${options.accessToken}`;
+    }
+    const res = await fetch(url, { ...options, headers });
+    if (!res.ok) {
+      const errBody = await readSafeErrorText(res);
+      const parsed = parseMetaErrorBody(errBody, res.status);
+      throw new MetaApiError(`${errorPrefix}: ${parsed.message}`, {
+        isAuthError: parsed.isAuthError,
+        httpStatus: res.status,
+        graphCode: parsed.graphCode,
+      });
+    }
+    return (await res.json()) as T;
+  }
+
+  static async sendInteractiveButtons(
+    creds: MetaCredentials,
+    toPhone: string,
+    bodyText: string,
+    buttons: { id: string; title: string }[],
+    footerText?: string
+  ): Promise<ProviderSendResult> {
+    const apiVersion = getApiVersion(creds.apiVersion);
+    const to = normalizePhoneNumber(toPhone);
+    const rawResponse = await this.graphJsonRequest<{ messages?: { id?: string }[] }>(
+      `https://graph.facebook.com/${apiVersion}/${creds.phoneNumberId}/messages`,
+      {
+        method: 'POST',
+        accessToken: creds.accessToken,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to,
+          type: 'interactive',
+          interactive: {
+            type: 'button',
+            body: { text: bodyText.slice(0, 1024) },
+            ...(footerText ? { footer: { text: footerText.slice(0, 60) } } : {}),
+            action: {
+              buttons: buttons.slice(0, 3).map((b) => ({
+                type: 'reply',
+                reply: { id: b.id.slice(0, 256), title: b.title.slice(0, 20) },
+              })),
+            },
+          },
+        }),
+      },
+      'Failed to send WhatsApp interactive buttons'
+    );
+    return {
+      providerMessageId: rawResponse?.messages?.[0]?.id ?? null,
+      rawResponse,
+    };
+  }
+
+  static async markAsRead(creds: MetaCredentials, providerMessageId: string): Promise<void> {
+    if (!providerMessageId) return;
+    const apiVersion = getApiVersion(creds.apiVersion);
+    await this.graphJsonRequest(
+      `https://graph.facebook.com/${apiVersion}/${creds.phoneNumberId}/messages`,
+      {
+        method: 'POST',
+        accessToken: creds.accessToken,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          status: 'read',
+          message_id: providerMessageId,
+        }),
+      },
+      'Failed to mark WhatsApp message as read'
+    );
+  }
+
+  static async exchangeEmbeddedSignupCode(params: {
+    code: string;
+    appId: string;
+    appSecret: string;
+    redirectUri?: string;
+    apiVersion?: string;
+  }): Promise<{ accessToken: string; tokenType?: string; expiresIn?: number }> {
+    const apiVersion = getApiVersion(params.apiVersion);
+    const qs = new URLSearchParams({
+      client_id: params.appId,
+      client_secret: params.appSecret,
+      code: params.code,
+    });
+    if (params.redirectUri) {
+      qs.set('redirect_uri', params.redirectUri);
+    }
+    const data = await this.graphJsonRequest<{
+      access_token?: string;
+      token_type?: string;
+      expires_in?: number;
+    }>(
+      `https://graph.facebook.com/${apiVersion}/oauth/access_token?${qs.toString()}`,
+      { method: 'GET' },
+      'Failed to exchange Meta Embedded Signup code'
+    );
+    if (!data.access_token) {
+      throw new MetaApiError('Meta OAuth token exchange returned no access_token.');
+    }
+    return {
+      accessToken: data.access_token,
+      tokenType: data.token_type,
+      expiresIn: data.expires_in,
+    };
+  }
+
+  static async subscribeAppToWaba(wabaId: string, accessToken: string, apiVersion?: string): Promise<void> {
+    const v = getApiVersion(apiVersion);
+    await this.graphJsonRequest(
+      `https://graph.facebook.com/${v}/${encodeURIComponent(wabaId)}/subscribed_apps`,
+      { method: 'POST', accessToken },
+      'Failed to subscribe app to WhatsApp Business Account webhooks'
+    );
+  }
+
+  static async getPhoneNumberDetails(
+    phoneNumberId: string,
+    accessToken: string,
+    apiVersion?: string
+  ): Promise<{
+    id: string;
+    display_phone_number: string;
+    verified_name: string | null;
+    quality_rating: string | null;
+    messaging_limit_tier: string | null;
+    is_official_business_account: boolean;
+    platform_type: string | null;
+    is_on_biz_app: boolean;
+  }> {
+    const v = getApiVersion(apiVersion);
+    const fields =
+      'id,display_phone_number,verified_name,quality_rating,messaging_limit_tier,is_official_business_account,platform_type,is_on_biz_app';
+    const data = await this.graphJsonRequest<{
+      id?: string;
+      display_phone_number?: string;
+      verified_name?: string;
+      quality_rating?: string;
+      messaging_limit_tier?: string;
+      is_official_business_account?: boolean;
+      platform_type?: string;
+      is_on_biz_app?: boolean;
+    }>(
+      `https://graph.facebook.com/${v}/${encodeURIComponent(phoneNumberId)}?fields=${fields}`,
+      { method: 'GET', accessToken },
+      'Failed to fetch WhatsApp phone number details'
+    );
+    return {
+      id: data.id || phoneNumberId,
+      display_phone_number: data.display_phone_number || '',
+      verified_name: data.verified_name ?? null,
+      quality_rating: data.quality_rating ?? null,
+      messaging_limit_tier: data.messaging_limit_tier ?? null,
+      is_official_business_account: Boolean(data.is_official_business_account),
+      platform_type: data.platform_type ?? null,
+      is_on_biz_app: Boolean(data.is_on_biz_app),
+    };
+  }
+
+  static async getBusinessProfile(
+    creds: MetaCredentials
+  ): Promise<WhatsAppBusinessProfile> {
+    const v = getApiVersion(creds.apiVersion);
+    const fields = 'about,address,description,email,profile_picture_url,websites,vertical';
+    const data = await this.graphJsonRequest<{
+      data?: {
+        about?: string;
+        address?: string;
+        description?: string;
+        email?: string;
+        profile_picture_url?: string;
+        websites?: string[];
+        vertical?: string;
+      }[];
+    }>(
+      `https://graph.facebook.com/${v}/${encodeURIComponent(creds.phoneNumberId)}/whatsapp_business_profile?fields=${fields}`,
+      { method: 'GET', accessToken: creds.accessToken },
+      'Failed to fetch WhatsApp Business Profile'
+    );
+    const first = data.data?.[0] ?? {};
+    return {
+      about: first.about ?? null,
+      address: first.address ?? null,
+      description: first.description ?? null,
+      email: first.email ?? null,
+      vertical: first.vertical ?? null,
+      websites: Array.isArray(first.websites) ? first.websites : [],
+      profile_picture_url: first.profile_picture_url ?? null,
+    };
+  }
+
+  static async updateBusinessProfile(
+    creds: MetaCredentials,
+    profile: WhatsAppBusinessProfile
+  ): Promise<void> {
+    const v = getApiVersion(creds.apiVersion);
+    const payload: Record<string, unknown> = { messaging_product: 'whatsapp' };
+    if (profile.about !== undefined && profile.about !== null) payload.about = profile.about;
+    if (profile.address !== undefined && profile.address !== null) payload.address = profile.address;
+    if (profile.description !== undefined && profile.description !== null) payload.description = profile.description;
+    if (profile.email !== undefined && profile.email !== null) payload.email = profile.email;
+    if (profile.vertical !== undefined && profile.vertical !== null) payload.vertical = profile.vertical;
+    if (Array.isArray(profile.websites)) payload.websites = profile.websites;
+
+    await this.graphJsonRequest(
+      `https://graph.facebook.com/${v}/${encodeURIComponent(creds.phoneNumberId)}/whatsapp_business_profile`,
+      {
+        method: 'POST',
+        accessToken: creds.accessToken,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      'Failed to update WhatsApp Business Profile'
+    );
+  }
+
+  static async listTemplates(
+    wabaId: string,
+    accessToken: string,
+    apiVersion?: string
+  ): Promise<
+    {
+      id: string;
+      name: string;
+      category: WhatsAppTemplateCategory;
+      language: string;
+      status: WhatsAppTemplateStatus;
+      rejected_reason: string | null;
+      components: Record<string, unknown>[];
+    }[]
+  > {
+    const v = getApiVersion(apiVersion);
+    const data = await this.graphJsonRequest<{
+      data?: {
+        id?: string;
+        name?: string;
+        category?: string;
+        language?: string;
+        status?: string;
+        rejected_reason?: string;
+        components?: Record<string, unknown>[];
+      }[];
+    }>(
+      `https://graph.facebook.com/${v}/${encodeURIComponent(wabaId)}/message_templates?limit=100`,
+      { method: 'GET', accessToken },
+      'Failed to fetch WhatsApp message templates'
+    );
+    return (data.data ?? []).map((t) => ({
+      id: t.id ?? '',
+      name: t.name ?? '',
+      category:
+        t.category === 'MARKETING' || t.category === 'AUTHENTICATION'
+          ? t.category
+          : 'UTILITY',
+      language: t.language ?? 'en_US',
+      status:
+        t.status === 'APPROVED' ||
+        t.status === 'REJECTED' ||
+        t.status === 'PAUSED' ||
+        t.status === 'DISABLED'
+          ? t.status
+          : 'PENDING',
+      rejected_reason: t.rejected_reason ?? null,
+      components: Array.isArray(t.components) ? t.components : [],
+    }));
+  }
+
+  static async createTemplate(
+    wabaId: string,
+    accessToken: string,
+    payload: {
+      name: string;
+      category: WhatsAppTemplateCategory;
+      language: string;
+      components: Record<string, unknown>[];
+    },
+    apiVersion?: string
+  ): Promise<{ id: string; status: WhatsAppTemplateStatus }> {
+    const v = getApiVersion(apiVersion);
+    const data = await this.graphJsonRequest<{ id?: string; status?: string }>(
+      `https://graph.facebook.com/${v}/${encodeURIComponent(wabaId)}/message_templates`,
+      {
+        method: 'POST',
+        accessToken,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      'Failed to create WhatsApp message template'
+    );
+    const status =
+      data.status === 'APPROVED' || data.status === 'REJECTED' ? data.status : 'PENDING';
+    return { id: data.id ?? '', status };
+  }
+
+  static async deleteTemplate(
+    wabaId: string,
+    accessToken: string,
+    templateName: string,
+    apiVersion?: string
+  ): Promise<void> {
+    const v = getApiVersion(apiVersion);
+    await this.graphJsonRequest(
+      `https://graph.facebook.com/${v}/${encodeURIComponent(wabaId)}/message_templates?name=${encodeURIComponent(templateName)}`,
+      { method: 'DELETE', accessToken },
+      'Failed to delete WhatsApp message template'
+    );
   }
 
   static parseWebhook(payload: unknown): ParsedWebhookEntry[] {

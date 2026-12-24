@@ -12,6 +12,12 @@ export const CreateBusinessNoteSchema = z.object({
 
 export type CreateBusinessNoteInput = z.infer<typeof CreateBusinessNoteSchema>;
 
+export const FollowupBusinessNoteSchema = z.object({
+  answer: z.string().trim().min(1, 'Follow-up response is required.').max(4000),
+});
+
+export type FollowupBusinessNoteInput = z.infer<typeof FollowupBusinessNoteSchema>;
+
 export const LlmMessageClassificationSchema = z.object({
   intent: z.enum(WHATSAPP_MESSAGE_INTENTS),
   confidence: z.number().min(0).max(1),
@@ -51,8 +57,49 @@ export const LlmNotebookOperationSchema = z.object({
   classification: z.enum(ACCOUNTING_CLASSIFICATIONS).nullable().optional().transform((v) => v ?? 'INFO_NOTE'),
   partyNameHint: z.string().trim().max(160).nullable().optional(),
   partyPhoneHint: z.string().trim().max(32).nullable().optional(),
+  buyerAddress: z.string().trim().max(400).nullable().optional(),
+  gstNumber: z.string().trim().max(32).nullable().optional(),
+  gstPercentage: z.number().min(0).max(100).nullable().optional(),
+  billType: z.enum(['kacha', 'pakka']).nullable().optional(),
+  products: z.array(LlmExtractedOrderItemSchema).max(50).nullable().optional(),
   workerNameHint: z.string().trim().max(160).nullable().optional(),
+  workerPhone: z.string().trim().max(32).nullable().optional(),
+  workerAddress: z.string().trim().max(300).nullable().optional(),
+  workerAge: z.number().int().min(0).max(120).nullable().optional(),
+  workerIsActive: z.boolean().nullable().optional(),
   billNumberHint: z.string().trim().max(64).nullable().optional(),
+  inventoryType: z.enum(['finished', 'semi_finished', 'raw']).nullable().optional(),
+  inventoryNameHint: z.string().trim().max(160).nullable().optional(),
+  inventoryUnit: z.string().trim().max(40).nullable().optional(),
+  quantity: z.number().nonnegative().nullable().optional(),
+  sellingPrice: z.number().nonnegative().nullable().optional(),
+  costPrice: z.number().nonnegative().nullable().optional(),
+  reorderLevel: z.number().nonnegative().nullable().optional(),
+  warehouseNameHint: z.string().trim().max(160).nullable().optional(),
+  warehouseLocation: z.string().trim().max(200).nullable().optional(),
+  materialName: z.string().trim().max(160).nullable().optional(),
+  rawPerUnit: z.number().positive().nullable().optional(),
+  issueQuantity: z.number().nonnegative().nullable().optional(),
+  pricePerUnit: z.number().nonnegative().nullable().optional(),
+  wageAmount: z.number().nonnegative().nullable().optional(),
+  rawReturnedQuantity: z.number().nonnegative().nullable().optional(),
+  shipAll: z.boolean().nullable().optional(),
+  ledgerGroupId: z.string().trim().max(120).nullable().optional(),
+  reason: z.string().trim().max(500).nullable().optional(),
+  reportType: z
+    .enum([
+      'business_trends',
+      'worker_management',
+      'salary_payments',
+      'complete_analytics',
+      'revenue_trends',
+      'profit_analysis',
+      'worker_performance',
+    ])
+    .nullable()
+    .optional(),
+  navigateTo: z.string().trim().max(120).nullable().optional(),
+  settingsPatch: z.record(z.string(), z.unknown()).nullable().optional(),
   amount: z.number().nonnegative().nullable().optional(),
   date: z.string().trim().max(64).nullable().optional(),
   accountHint: z.string().trim().max(80).nullable().optional(),

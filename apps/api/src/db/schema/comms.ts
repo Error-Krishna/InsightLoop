@@ -1,4 +1,8 @@
 import { sql } from 'drizzle-orm';
+import type {
+  WhatsAppAdminPermissions,
+  WhatsAppBusinessProfile,
+} from '@insightloop/shared';
 import {
   bigint,
   boolean,
@@ -14,6 +18,24 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+
+export interface WhatsAppAdminSessionContext {
+  last_topic?: string | null;
+  last_customer_name?: string | null;
+  last_customer_phone?: string | null;
+  last_bill_id?: string | null;
+  last_bill_number?: string | null;
+  last_report_type?: string | null;
+  pending_confirmation?: {
+    action_id: string;
+    action_type: string;
+    summary: string;
+    proposal_id?: string | null;
+    payload: Record<string, unknown>;
+    created_at: string;
+  } | null;
+  recent_turns?: { role: 'user' | 'assistant'; text: string; timestamp: string }[];
+}
 
 const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
   dataType() {
@@ -83,6 +105,12 @@ export const whatsappConnections = pgTable(
     lastSendAt: timestamp('last_send_at', { withTimezone: true }),
     lastReceiveAt: timestamp('last_receive_at', { withTimezone: true }),
     lastError: text('last_error'),
+    verifiedName: text('verified_name'),
+    qualityRating: text('quality_rating'),
+    messagingLimitTier: text('messaging_limit_tier'),
+    isOfficialBusinessAccount: boolean('is_official_business_account').notNull().default(false),
+    coexistenceStatus: text('coexistence_status'),
+    businessProfile: jsonb('business_profile').$type<WhatsAppBusinessProfile | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -146,6 +174,13 @@ export const whatsappConversations = pgTable(
     unreadCount: integer('unread_count').notNull().default(0),
     hasCustomerMatch: boolean('has_customer_match').notNull().default(false),
     status: text('status').notNull().default('open'),
+    automationPaused: boolean('automation_paused').notNull().default(false),
+    pausedBy: text('paused_by'),
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
+    assignedTo: text('assigned_to'),
+    needsHuman: boolean('needs_human').notNull().default(false),
+    isAdminThread: boolean('is_admin_thread').notNull().default(false),
+    adminSessionContext: jsonb('admin_session_context').$type<WhatsAppAdminSessionContext | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -183,6 +218,8 @@ export const whatsappMessages = pgTable(
       mime_type?: string | null;
       filename?: string | null;
       size_bytes?: number | null;
+      transcript?: string | null;
+      extracted_summary?: string | null;
     }>(),
     billId: uuid('bill_id').references(() => bills.id, { onDelete: 'set null' }),
     correlationId: text('correlation_id'),
@@ -265,6 +302,133 @@ export const whatsappProcessingJobs = pgTable(
       .where(sql`legacy_mongo_id IS NOT NULL`),
     index('whatsapp_processing_jobs_status_next_idx').on(t.status, t.nextAttemptAt),
     index('whatsapp_processing_jobs_company_created_idx').on(t.companyId, t.createdAt),
+  ]
+);
+
+export const whatsappTemplates = pgTable(
+  'whatsapp_templates',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    wabaId: text('waba_id').notNull(),
+    metaTemplateId: text('meta_template_id'),
+    name: text('name').notNull(),
+    category: text('category').notNull().default('UTILITY'),
+    language: text('language').notNull().default('en_US'),
+    status: text('status').notNull().default('PENDING'),
+    rejectedReason: text('rejected_reason'),
+    components: jsonb('components').$type<Record<string, unknown>[]>().notNull().default([]),
+    usageCount: integer('usage_count').notNull().default(0),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('whatsapp_templates_company_name_lang_uidx').on(t.companyId, t.name, t.language),
+    index('whatsapp_templates_company_status_idx').on(t.companyId, t.status),
+  ]
+);
+
+export const whatsappAutomationRules = pgTable(
+  'whatsapp_automation_rules',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    eventKey: text('event_key').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    mode: text('mode').notNull().default('auto_send'),
+    templateName: text('template_name').notNull().default('bill_share'),
+    languageCode: text('language_code').notNull().default('en_US'),
+    attachPdf: boolean('attach_pdf').notNull().default(true),
+    customNote: text('custom_note'),
+    updatedBy: text('updated_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('whatsapp_automation_rules_company_event_uidx').on(t.companyId, t.eventKey),
+  ]
+);
+
+export const whatsappAdminUsers = pgTable(
+  'whatsapp_admin_users',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    normalizedPhone: text('normalized_phone').notNull(),
+    displayName: text('display_name').notNull(),
+    email: text('email'),
+    role: text('role').notNull().default('staff'),
+    permissions: jsonb('permissions').$type<WhatsAppAdminPermissions>().notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    lastActiveAt: timestamp('last_active_at', { withTimezone: true }),
+    createdBy: text('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('whatsapp_admin_users_company_phone_uidx').on(t.companyId, t.normalizedPhone),
+    index('whatsapp_admin_users_company_active_idx').on(t.companyId, t.isActive),
+  ]
+);
+
+export const whatsappOutboxJobs = pgTable(
+  'whatsapp_outbox_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    eventKey: text('event_key').notNull(),
+    billId: uuid('bill_id').references(() => bills.id, { onDelete: 'set null' }),
+    conversationId: uuid('conversation_id').references(() => whatsappConversations.id, { onDelete: 'set null' }),
+    recipientPhone: text('recipient_phone').notNull(),
+    recipientName: text('recipient_name'),
+    status: text('status').notNull().default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(3),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    providerMessageId: text('provider_message_id'),
+    messageId: uuid('message_id'),
+    lastError: text('last_error'),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('whatsapp_outbox_jobs_company_status_idx').on(t.companyId, t.status, t.createdAt),
+    index('whatsapp_outbox_jobs_company_bill_idx').on(t.companyId, t.billId),
+  ]
+);
+
+export const whatsappAssistantLogs = pgTable(
+  'whatsapp_assistant_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    conversationId: uuid('conversation_id').references(() => whatsappConversations.id, { onDelete: 'set null' }),
+    actorPhone: text('actor_phone').notNull(),
+    actorName: text('actor_name'),
+    actorRole: text('actor_role').notNull(),
+    messageType: text('message_type').notNull().default('text'),
+    inputText: text('input_text').notNull(),
+    intent: text('intent').notNull(),
+    actionTaken: text('action_taken').notNull(),
+    status: text('status').notNull().default('completed'),
+    details: jsonb('details').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('whatsapp_assistant_logs_company_created_idx').on(t.companyId, t.createdAt),
   ]
 );
 

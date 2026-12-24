@@ -26,5 +26,5 @@
 
 ## 2. Preserved Internal Capability
 
-- Internal Meta Cloud API adapter (`meta.adapter.ts`), webhook HMAC signature verifier (`verifyMetaWebhookSignature`), idempotent webhook ingestion, PostgreSQL `whatsapp_*` schema/RLS tables, and automated test suites (`whatsapp_foundation.test.ts`, `whatsapp_mock.test.ts`, `whatsapp_ai_notebook_e2e.test.ts`) remain intact cleanly behind `WHATSAPP_ENABLED`.
-- When external Meta credentials and app review are complete later, setting `WHATSAPP_ENABLED=true` with valid Meta env secrets re-enables the UI & endpoints without code rewrites.
+- Internal Meta Cloud API adapter (`meta.adapter.ts`), webhook HMAC signature verifier (`verifyMetaWebhookSignature`), idempotent webhook ingestion, PostgreSQL `whatsapp_*` schema/RLS tables, Admin WhatsApp Assistant (`adminAssistant.service.ts`), Customer Two-Way Agent (`customerAgent.service.ts`), Non-Blocking Event Automations (`automation.service.ts`), Multimodal Media/Voice Processor (`mediaProcessor.service.ts`), Management Console (`management.service.ts`), and automated test suites (`whatsapp_foundation.test.ts`, `whatsapp_mock.test.ts`, `whatsapp_ai_notebook_e2e.test.ts`, `whatsapp_production_suite.test.ts`, `whatsapp_services_coverage.test.ts`) remain intact behind `WHATSAPP_ENABLED`.
+- When external Meta credentials and app review are complete, setting `WHATSAPP_ENABLED=true` (or configuring `META_APP_ID`, `META_APP_SECRET`, and `META_TOKEN_ENCRYPTION_KEY`) re-enables the full UI, Embedded Signup, Coexistence, and customer/admin endpoints without code rewrites.

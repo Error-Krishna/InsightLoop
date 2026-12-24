@@ -30,6 +30,14 @@ const ALLOWED_MEDIA_MIME_TYPES = new Set([
   'text/csv',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-excel',
+  'audio/ogg',
+  'audio/opus',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/amr',
+  'audio/aac',
+  'audio/wav',
+  'audio/webm',
 ]);
 
 const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -56,6 +64,11 @@ function serializeConversation(doc: WhatsAppConversationDoc) {
     unread_count: doc.unread_count ?? 0,
     has_customer_match: Boolean(doc.has_customer_match),
     status: doc.status,
+    automation_paused: Boolean(doc.automation_paused),
+    paused_by: doc.paused_by ?? null,
+    assigned_to: doc.assigned_to ?? null,
+    needs_human: Boolean(doc.needs_human),
+    is_admin_thread: Boolean(doc.is_admin_thread),
   };
 }
 
@@ -168,8 +181,11 @@ export class WhatsAppInboxService {
     }
 
     await WhatsAppInboxRepository.markConversationRead(scope, conversationId);
-    const messages = await WhatsAppInboxRepository.listMessagesByConversation(scope, conversationId);
-    const customerContext = await this.findCustomerContext(scope, conv.normalized_phone);
+    const [messages, customerContext, contact] = await Promise.all([
+      WhatsAppInboxRepository.listMessagesByConversation(scope, conversationId),
+      this.findCustomerContext(scope, conv.normalized_phone),
+      WhatsAppInboxRepository.findContactByPhone(scope, conv.normalized_phone),
+    ]);
 
     const proposalMessageIds = messages
       .filter((m) => Boolean(m.linked_proposal_id))
@@ -181,7 +197,10 @@ export class WhatsAppInboxService {
     );
 
     return {
-      conversation: serializeConversation({ ...conv, unread_count: 0 }),
+      conversation: {
+        ...serializeConversation({ ...conv, unread_count: 0 }),
+        opt_in_status: contact?.opt_in_status ?? 'unknown',
+      },
       messages: messages.map(serializeMessage),
       customerContext,
       linkedProposals: proposals.map((p) => ({
@@ -329,13 +348,15 @@ export class WhatsAppInboxService {
       const cleanMime = mimeType.split(';')[0].trim().toLowerCase();
 
       if (!ALLOWED_MEDIA_MIME_TYPES.has(cleanMime) || buffer.length > maxBytes) {
+        const updatedRef: NonNullable<WhatsAppMessageDoc['media_ref']> = {
+          ...message.media_ref,
+          mime_type: cleanMime,
+          size_bytes: buffer.length,
+          media_status: 'flagged_unsupported',
+        };
+        message.media_ref = updatedRef;
         await WhatsAppInboxRepository.updateMessageFields(scope, message._id.toString(), {
-          media_ref: {
-            ...message.media_ref,
-            mime_type: cleanMime,
-            size_bytes: buffer.length,
-            media_status: 'flagged_unsupported',
-          },
+          media_ref: updatedRef,
         });
         return;
       }
@@ -345,26 +366,30 @@ export class WhatsAppInboxService {
       const storageKey = `whatsapp-media/${scope.companyId}/${message._id.toString()}-${safeFilename}`;
       await StorageService.save(storageKey, buffer, cleanMime);
 
+      const storedRef: NonNullable<WhatsAppMessageDoc['media_ref']> = {
+        ...message.media_ref,
+        storage_key: storageKey,
+        mime_type: cleanMime,
+        filename: safeFilename,
+        size_bytes: buffer.length,
+        media_status: 'stored',
+      };
+      message.media_ref = storedRef;
       await WhatsAppInboxRepository.updateMessageFields(scope, message._id.toString(), {
-        media_ref: {
-          ...message.media_ref,
-          storage_key: storageKey,
-          mime_type: cleanMime,
-          filename: safeFilename,
-          size_bytes: buffer.length,
-          media_status: 'stored',
-        },
+        media_ref: storedRef,
       });
     } catch (err: unknown) {
       logger.warn(
         { err, companyId: scope.companyId, messageId: message._id.toString() },
         'Failed to download inbound WhatsApp media; retained metadata for manual review'
       );
+      const failedRef: NonNullable<WhatsAppMessageDoc['media_ref']> = {
+        ...message.media_ref,
+        media_status: 'failed',
+      };
+      message.media_ref = failedRef;
       await WhatsAppInboxRepository.updateMessageFields(scope, message._id.toString(), {
-        media_ref: {
-          ...message.media_ref,
-          media_status: 'failed',
-        },
+        media_ref: failedRef,
       });
     }
   }

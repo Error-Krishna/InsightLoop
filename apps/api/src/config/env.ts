@@ -160,7 +160,13 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
   // WhatsApp provider and enabled status configuration
   const phoneId = (raw.WHATSAPP_PHONE_NUMBER_ID || '').trim();
   const token = (raw.WHATSAPP_ACCESS_TOKEN || '').trim();
-  const isMetaConfigured = !WHATSAPP_PLACEHOLDER_VALUES.has(phoneId) && !WHATSAPP_PLACEHOLDER_VALUES.has(token);
+  const metaAppId = (raw.META_APP_ID || '').trim();
+  const metaAppSecret = (raw.META_APP_SECRET || '').trim();
+  const metaEncKey = (raw.META_TOKEN_ENCRYPTION_KEY || '').trim();
+  const isPlatformConfigured = Boolean(metaAppId && metaAppSecret && metaEncKey.length >= 16);
+  const isMetaConfigured =
+    (!WHATSAPP_PLACEHOLDER_VALUES.has(phoneId) && !WHATSAPP_PLACEHOLDER_VALUES.has(token)) ||
+    isPlatformConfigured;
 
   if (raw.WHATSAPP_ENABLED === undefined || raw.WHATSAPP_ENABLED === '' || raw.WHATSAPP_ENABLED === 'undefined') {
     mappedRaw.WHATSAPP_ENABLED = isMetaConfigured;

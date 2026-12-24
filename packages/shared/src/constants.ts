@@ -76,6 +76,55 @@ export type WhatsAppProcessingStatus = typeof WHATSAPP_PROCESSING_STATUSES[numbe
 export const USER_ROLES = ['owner', 'admin', 'staff'] as const;
 export type UserRole = typeof USER_ROLES[number];
 
+export const WHATSAPP_ADMIN_ROLES = [
+  'owner',
+  'admin',
+  'accountant',
+  'sales',
+  'operations',
+  'staff',
+] as const;
+export type WhatsAppAdminRole = typeof WHATSAPP_ADMIN_ROLES[number];
+
+export const WHATSAPP_AUTOMATION_EVENTS = [
+  'invoice_created',
+  'invoice_converted_pakka',
+  'payment_received',
+  'payment_reminder',
+  'order_confirmed',
+  'order_in_production',
+  'order_ready_to_ship',
+  'order_dispatched',
+] as const;
+export type WhatsAppAutomationEvent = typeof WHATSAPP_AUTOMATION_EVENTS[number];
+
+export const WHATSAPP_AUTOMATION_MODES = ['auto_send', 'require_approval', 'disabled'] as const;
+export type WhatsAppAutomationMode = typeof WHATSAPP_AUTOMATION_MODES[number];
+
+export const WHATSAPP_TEMPLATE_CATEGORIES = ['UTILITY', 'MARKETING', 'AUTHENTICATION'] as const;
+export type WhatsAppTemplateCategory = typeof WHATSAPP_TEMPLATE_CATEGORIES[number];
+
+export const WHATSAPP_TEMPLATE_STATUSES = [
+  'APPROVED',
+  'PENDING',
+  'REJECTED',
+  'PAUSED',
+  'DISABLED',
+] as const;
+export type WhatsAppTemplateStatus = typeof WHATSAPP_TEMPLATE_STATUSES[number];
+
+export const WHATSAPP_OUTBOX_STATUSES = [
+  'queued',
+  'processing',
+  'submitted',
+  'sent',
+  'delivered',
+  'read',
+  'failed',
+  'cancelled',
+] as const;
+export type WhatsAppOutboxStatus = typeof WHATSAPP_OUTBOX_STATUSES[number];
+
 export const WHATSAPP_MESSAGE_INTENTS = [
   'ORDER_INTENT',
   'PRODUCT_ENQUIRY',
@@ -99,6 +148,15 @@ export const NOTE_INTENTS = [
   'UPDATE_PAYABLE',
   'CREATE_REMINDER',
   'ADD_NOTE',
+  'BILL_MANAGEMENT',
+  'WORKER_MANAGEMENT',
+  'INVENTORY_MANAGEMENT',
+  'WAREHOUSE_MANAGEMENT',
+  'ASSIGNMENT_MANAGEMENT',
+  'LEDGER_MANAGEMENT',
+  'SETTINGS_MANAGEMENT',
+  'ANALYTICS_OR_EXPORT',
+  'NAVIGATION',
   'UNKNOWN',
 ] as const;
 export type NoteIntent = typeof NOTE_INTENTS[number];
@@ -132,6 +190,24 @@ export type ProposalStatus = typeof PROPOSAL_STATUSES[number];
 export const ACTION_CODES = [
   'CREATE_ORDER_DRAFT',
   'CONFIRM_ORDER',
+  'UPDATE_BILL',
+  'CONVERT_BILL_TO_PAKKA',
+  'DELETE_BILL',
+  'CREATE_SHIPMENT',
+  'DOWNLOAD_BILL_PDF',
+  'SEND_BILL_WHATSAPP',
+  'CREATE_WORKER',
+  'UPDATE_WORKER',
+  'DELETE_WORKER',
+  'ASSIGN_MATERIAL',
+  'COMPLETE_ASSIGNMENT',
+  'CANCEL_ASSIGNMENT',
+  'CREATE_INVENTORY_ITEM',
+  'UPDATE_INVENTORY_ITEM',
+  'DELETE_INVENTORY_ITEM',
+  'CREATE_WAREHOUSE',
+  'UPDATE_WAREHOUSE',
+  'DELETE_WAREHOUSE',
   'RECORD_CUSTOMER_RECEIPT',
   'RECORD_WORKER_PAYMENT',
   'RECORD_PURCHASE_DRAFT',
@@ -139,7 +215,12 @@ export const ACTION_CODES = [
   'RECORD_TRANSFER',
   'UPDATE_RECEIVABLE',
   'UPDATE_PAYABLE',
+  'REVERSE_LEDGER_GROUP',
+  'UPDATE_PROFILE_SETTINGS',
   'CREATE_REMINDER',
+  'ANALYTICS_QUERY',
+  'EXPORT_REPORT',
+  'NAVIGATE_PAGE',
   'ADD_NOTE',
 ] as const;
 export type ActionCode = typeof ACTION_CODES[number];
@@ -163,6 +244,8 @@ export const ACCOUNTING_CLASSIFICATIONS = [
   'WORKER_ADVANCE',
   'BILL_EXPENSE',
   'ACCOUNT_TRANSFER',
+  'OPERATIONAL_CRUD',
+  'ANALYTICS_READ',
   'INFO_NOTE',
 ] as const;
 export type AccountingClassification = typeof ACCOUNTING_CLASSIFICATIONS[number];

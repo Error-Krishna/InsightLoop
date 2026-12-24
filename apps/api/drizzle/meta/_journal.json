@@ -29,6 +29,13 @@
       "when": 1798042621714,
       "tag": "0003_add_storage_objects",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798102244851,
+      "tag": "0004_whatsapp_production_suite",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,5 @@
 import {
   Bell,
-  BookOpenText,
   Bot,
   Boxes,
   ChevronDown,
@@ -22,6 +21,8 @@ import { Suspense, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { clearSession, getCurrentUser } from "../../lib/auth";
 import { PageSkeleton } from "../../components/Skeleton";
+import { withQueryBoundary } from "../../lib/queryClient";
+import { useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
 
 interface NavItem {
   label: string;
@@ -57,9 +58,8 @@ const navGroups: NavGroup[] = [
     ],
   },
   { label: "Workers", to: "/workers", icon: Users },
-  { label: "AI Assistant", to: "/ai-assistant", icon: Bot },
-  { label: "WhatsApp Inbox", to: "/whatsapp", icon: MessageCircle, badge: "In Dev" },
-  { label: "AI Notebook", to: "/ai-notebook", icon: BookOpenText },
+  { label: "AI Notebook & Assistant", to: "/ai-notebook", icon: Bot },
+  { label: "WhatsApp Inbox", to: "/whatsapp", icon: MessageCircle, badge: "whatsappStatus" },
   { label: "Approvals", to: "/approvals", icon: ClipboardCheck },
   { label: "Profile", to: "/profile", icon: UserCircle2 },
   { label: "Settings", to: "/settings", icon: Settings },
@@ -74,9 +74,9 @@ const pageTitles: Record<string, string> = {
   "/inventory/raw": "Raw Inventory",
   "/inventory/warehouses": "Warehouses",
   "/workers": "Workers",
-  "/ai-assistant": "AI Assistant",
+  "/ai-assistant": "AI Notebook & Assistant",
   "/whatsapp": "WhatsApp Inbox",
-  "/ai-notebook": "AI Business Notebook",
+  "/ai-notebook": "AI Notebook & Assistant",
   "/approvals": "Approvals Center",
   "/profile": "Profile",
   "/settings": "Settings",
@@ -89,10 +89,11 @@ function resolvePageTitle(pathname: string): string {
   return pageTitles[pathname] || "InsightLoop";
 }
 
-export default function DashboardLayout() {
+export default withQueryBoundary(function DashboardLayout() {
   const user = getCurrentUser();
   const location = useLocation();
   const navigate = useNavigate();
+  const { isInDevelopment: isWhatsAppInDev } = useWhatsAppFeatureStatus();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Bills: true, Inventory: false });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const title = resolvePageTitle(location.pathname);
@@ -183,9 +184,9 @@ export default function DashboardLayout() {
             >
               <group.icon className="h-4 w-4" />
               <span className="flex-1 truncate">{group.label}</span>
-              {group.badge && (
+              {group.badge === "whatsappStatus" && isWhatsAppInDev && (
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
-                  {group.badge}
+                  In Dev
                 </span>
               )}
             </NavLink>
@@ -294,7 +295,7 @@ export default function DashboardLayout() {
           { label: "Home", to: "/dashboard", icon: LayoutDashboard },
           { label: "Bills", to: "/bills/pakka", icon: ReceiptIndianRupee },
           { label: "Stock", to: "/inventory/finished", icon: PackageSearch },
-          { label: "AI", to: "/ai-assistant", icon: Bot },
+          { label: "AI", to: "/ai-notebook", icon: Bot },
           { label: "Settings", to: "/settings", icon: Settings },
         ].map((item) => (
           <NavLink
@@ -317,4 +318,4 @@ export default function DashboardLayout() {
       </nav>
     </div>
   );
-}
+});
