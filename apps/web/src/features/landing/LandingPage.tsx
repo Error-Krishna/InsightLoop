@@ -9,6 +9,8 @@ import {
   Warehouse,
   Check,
   Sparkles,
+  Quote,
+  Building2,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -82,6 +84,15 @@ const plans = [
   },
 ];
 
+const testimonial = {
+  quote:
+    "Easy to work with — the connected workflow already matches our business workflow, so there was no need to change anything in how we operate. We still need a few small tweaks based on our specific requirements, and overall we really liked the service.",
+  author: "Deepak Goyal",
+  initials: "DG",
+  company: "Shiv Shambhu Jute",
+  highlights: ["Easy to work with", "Connected workflow", "Fits existing business workflow"],
+};
+
 export default function LandingPage() {
   return (
     <div className="min-h-screen bg-[#f4f7fb] text-slate-900 font-sans selection:bg-indigo-100 selection:text-indigo-900">
@@ -89,7 +100,10 @@ export default function LandingPage() {
       <header className="sticky top-0 z-50 border-b border-slate-100 bg-white/80 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4 lg:px-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-tr from-[#4F6BF5] to-indigo-500 text-white shadow-sm shadow-indigo-500/20">
+            <div
+              aria-hidden="true"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-tr from-[#4F6BF5] to-indigo-500 text-white shadow-sm shadow-indigo-500/20"
+            >
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
@@ -98,16 +112,17 @@ export default function LandingPage() {
           </div>
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 border border-indigo-100">
-              <span className="mr-1.5 h-2 w-2 rounded-full bg-indigo-500" />
+              <span aria-hidden="true" className="mr-1.5 h-2 w-2 rounded-full bg-indigo-500" />
               PostgreSQL ERP · Free Launch
             </span>
           </div>
         </div>
       </header>
 
+      <main>
       {/* Hero Section */}
       <section className="relative overflow-hidden bg-gradient-to-b from-white via-indigo-50/20 to-[#f4f7fb] pt-12 pb-24 md:pt-20 md:pb-32">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-96 pointer-events-none">
+        <div aria-hidden="true" className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-96 pointer-events-none">
           <div className="absolute -top-12 left-1/4 h-72 w-72 rounded-full bg-indigo-200/40 blur-3xl" />
           <div className="absolute top-10 right-1/4 h-80 w-80 rounded-full bg-blue-100/50 blur-3xl" />
         </div>
@@ -221,6 +236,71 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Testimonials Section */}
+      <section
+        aria-labelledby="testimonials-heading"
+        className="border-t border-slate-200/60 bg-gradient-to-b from-[#f4f7fb] via-indigo-50/20 to-white py-20"
+      >
+        <div className="mx-auto max-w-7xl px-6 lg:px-8">
+          <div className="mb-12 text-center">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-indigo-600">
+              <Quote className="h-3.5 w-3.5" />
+              Customer Testimonial
+            </div>
+            <h2
+              id="testimonials-heading"
+              className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl"
+            >
+              Real feedback from real operations
+            </h2>
+            <p className="mt-2 mx-auto max-w-2xl text-sm text-slate-500">
+              Genuine experience from businesses running their day-to-day workflows on InsightLoop.
+            </p>
+          </div>
+
+          <figure className="mx-auto max-w-3xl rounded-3xl border border-slate-200/80 bg-white p-8 shadow-[0_8px_30px_rgba(15,23,42,0.04)] sm:p-10">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div
+                aria-hidden="true"
+                className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"
+              >
+                <Quote className="h-5 w-5" />
+              </div>
+              <div className="flex flex-wrap gap-2 sm:justify-end">
+                {testimonial.highlights.map((item) => (
+                  <span
+                    key={item}
+                    className="rounded-full border border-slate-200/80 bg-slate-50 px-3 py-1 text-[11px] font-medium text-slate-600"
+                  >
+                    {item}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <blockquote className="mt-6 text-lg font-medium leading-relaxed text-slate-800 sm:text-xl">
+              “{testimonial.quote}”
+            </blockquote>
+
+            <figcaption className="mt-8 flex items-center gap-4 border-t border-slate-100 pt-6">
+              <div
+                aria-hidden="true"
+                className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#4F6BF5] to-indigo-500 text-sm font-bold text-white shadow-sm shadow-indigo-500/20"
+              >
+                {testimonial.initials}
+              </div>
+              <div>
+                <div className="text-base font-bold text-slate-900">{testimonial.author}</div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                  <Building2 aria-hidden="true" className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>{testimonial.company}</span>
+                </div>
+              </div>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
       {/* Pricing Section */}
       <section className="border-t border-slate-100 bg-white py-24">
         <div className="mx-auto max-w-7xl px-6 lg:px-8">
@@ -270,6 +350,7 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      </main>
 
       {/* Footer */}
       <footer className="border-t border-slate-100 bg-[#f4f7fb] py-8">

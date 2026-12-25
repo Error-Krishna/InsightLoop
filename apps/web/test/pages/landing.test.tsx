@@ -72,4 +72,19 @@ describe("LandingPage - Lifecycle States", () => {
     const signInLink = screen.getByRole("link", { name: /Sign In/i });
     expect(signInLink).toHaveAttribute("href", "/login");
   });
+
+  it("testimonial state renders only the genuine customer testimonial from Deepak Goyal", () => {
+    render(
+      <MemoryRouter>
+        <LandingPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole("heading", { name: /Real feedback from real operations/i })).toBeInTheDocument();
+    expect(screen.getByText("Deepak Goyal")).toBeInTheDocument();
+    expect(screen.getByText("Shiv Shambhu Jute")).toBeInTheDocument();
+    expect(screen.getByText(/connected workflow already matches our business workflow/i)).toBeInTheDocument();
+    expect(screen.getByText(/few small tweaks based on our specific requirements/i)).toBeInTheDocument();
+    expect(screen.getAllByRole("blockquote")).toHaveLength(1);
+  });
 });
