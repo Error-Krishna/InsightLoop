@@ -54,13 +54,16 @@ function parseMetaErrorBody(rawText: string, status: number): { message: string;
     const errObj = parsed?.error;
     if (errObj) {
       const code = typeof errObj.code === 'number' ? errObj.code : undefined;
+      const rawMsg = errObj.message || `Meta Graph API error (HTTP ${status})`;
+      const isWhatsAppBizErrCode = typeof code === 'number' && code >= 130000;
+      const isExplicitAuthCode = code === 190 || code === 102 || code === 10 || code === 200;
       const isAuth =
         status === 401 ||
-        status === 403 ||
-        code === 190 ||
-        code === 102 ||
-        errObj.type === 'OAuthException';
-      const rawMsg = errObj.message || `Meta Graph API error (HTTP ${status})`;
+        isExplicitAuthCode ||
+        (!isWhatsAppBizErrCode &&
+          (status === 403 ||
+            (errObj.type === 'OAuthException' &&
+              /token|expired|revoked|oauth|permission|validat/i.test(rawMsg))));
       const message =
         isAuth && !/token|expired|revoked/i.test(rawMsg)
           ? `${rawMsg} (Meta WhatsApp OAuth token expired or invalid — generate a new token and reconnect)`

@@ -390,14 +390,75 @@ describe("OrderDetailPage - Lifecycle States", () => {
     fireEvent.click(waBtn);
 
     expect(await screen.findByText("Send Invoice via WhatsApp")).toBeInTheDocument();
+    const templateInput = screen.getByLabelText(/Delivery Mode \/ Template Name/i) as HTMLInputElement;
+    expect(templateInput.value).toBe("document");
+    expect(templateInput).toBeRequired();
     fireEvent.click(screen.getByRole("button", { name: /Confirm & Send/i }));
 
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith("/bills/order-wa/whatsapp/", {
         phoneNumber: "9876543210",
+        template: "document",
       });
       expect(toast.success).toHaveBeenCalledWith("Bill sent to 9876543210 on WhatsApp");
       expect(screen.getByText("WhatsApp: sent")).toBeInTheDocument();
+    });
+  });
+
+  it("allows custom required template name in Send Invoice via WhatsApp modal", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/connection")) return { data: { connected: true, feature_status: "available" } };
+      if (url.includes("/whatsapp/templates")) {
+        return { data: [{ name: "bill_share", status: "APPROVED", language: "en_US" }] };
+      }
+      if (url.includes("/whatsapp/")) return { data: [] };
+      if (url.includes("/assignments/")) return { data: [] };
+      if (url.includes("/workers/")) return { data: [] };
+      if (url.includes("/inventory/raw/")) return { data: [] };
+      if (url.includes("/inventory/movements")) return { data: [] };
+      return {
+        data: {
+          id: "order-wa-tpl",
+          invoice_number: "INV-2026-0779",
+          bill_type: "pakka",
+          workflow: "order_first",
+          order_status: "confirmed",
+          buyer: { name: "Template Buyer", phone: "9876543210" },
+          products: [{ name: "Desk", quantity: 1, rate: 5000 }],
+          grand_total: 5000,
+          created_at: new Date().toISOString(),
+        },
+      };
+    });
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({
+      data: {
+        messageId: "msg-wa-tpl",
+        providerMessageId: "wamid.out.888",
+        status: "sent",
+        billId: "order-wa-tpl",
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/bills/order/order-wa-tpl"]}>
+        <Routes>
+          <Route path="/bills/order/:id" element={<OrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const waBtn = await screen.findByRole("button", { name: /^WhatsApp$/i });
+    fireEvent.click(waBtn);
+
+    const templateInput = await screen.findByLabelText(/Delivery Mode \/ Template Name/i);
+    fireEvent.change(templateInput, { target: { value: "bill_share" } });
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Send/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/bills/order-wa-tpl/whatsapp/", {
+        phoneNumber: "9876543210",
+        template: "bill_share",
+      });
     });
   });
 

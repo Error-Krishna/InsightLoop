@@ -16,10 +16,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Card from "../../components/Card";
-import { useWhatsAppFeatureStatus, WhatsAppInDevBadge, WhatsAppInDevBanner } from "../../components/WhatsAppStatusBanner";
+import { useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import { OrderStatusBadge, ProfitConfirmationModal } from "./BillManager";
+import SendBillWhatsAppModal from "./SendBillWhatsAppModal";
 import type {
   Bill,
   BillLineProgress,
@@ -197,16 +198,9 @@ interface BillWhatsAppMessage {
 
 function OrderHeader({ bill }: { bill: Bill }) {
   const [downloading, setDownloading] = useState(false);
-  const [sharing, setSharing] = useState(false);
   const [showWhatsappModal, setShowWhatsappModal] = useState(false);
-  const [recipientPhone, setRecipientPhone] = useState(bill.buyer?.phone || "");
-  const [templateName, setTemplateName] = useState("");
   const [deliveryHistory, setDeliveryHistory] = useState<BillWhatsAppMessage[]>([]);
   const { isInDevelopment: isWhatsAppInDevelopment } = useWhatsAppFeatureStatus();
-
-  useEffect(() => {
-    setRecipientPhone(bill.buyer?.phone || "");
-  }, [bill.buyer?.phone]);
 
   useEffect(() => {
     let active = true;
@@ -241,45 +235,6 @@ function OrderHeader({ bill }: { bill: Bill }) {
       toast.error("Failed to generate PDF");
     } finally {
       setDownloading(false);
-    }
-  }
-
-  async function confirmSendWhatsapp(e: React.FormEvent) {
-    e.preventDefault();
-    const cleaned = recipientPhone.trim();
-    if (!cleaned) {
-      toast.error("Enter a valid WhatsApp recipient phone number");
-      return;
-    }
-    setSharing(true);
-    try {
-      const res = await api.post<BillWhatsAppMessage & { status?: string; messageId?: string; providerMessageId?: string | null }>(
-        `/bills/${bill.id}/whatsapp/`,
-        {
-          phoneNumber: cleaned,
-          ...(templateName.trim() ? { template: templateName.trim() } : {}),
-        }
-      );
-      toast.success(`Bill sent to ${cleaned} on WhatsApp`);
-      setShowWhatsappModal(false);
-      if (res.data?.messageId || res.data?.status) {
-        setDeliveryHistory((prev) => [
-          {
-            id: res.data.messageId || `wa-${Date.now()}`,
-            to_phone: cleaned,
-            provider_status: res.data.status || "sent",
-            provider_message_id: res.data.providerMessageId ?? null,
-            conversation_id: res.data.conversation_id ?? null,
-            created_at: new Date().toISOString(),
-          },
-          ...prev,
-        ]);
-      }
-    } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      toast.error(detail ?? "Failed to send via WhatsApp");
-    } finally {
-      setSharing(false);
     }
   }
 
@@ -324,7 +279,6 @@ function OrderHeader({ bill }: { bill: Bill }) {
           <button
             type="button"
             onClick={() => setShowWhatsappModal(true)}
-            disabled={sharing}
             title={
               isWhatsAppInDevelopment
                 ? "WhatsApp delivery is currently in development"
@@ -348,88 +302,26 @@ function OrderHeader({ bill }: { bill: Bill }) {
       </div>
 
       {showWhatsappModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Send bill via WhatsApp"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-        >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">Send Invoice via WhatsApp</h2>
-                {isWhatsAppInDevelopment && <WhatsAppInDevBadge />}
-              </div>
-              <button
-                type="button"
-                aria-label="Close modal"
-                onClick={() => setShowWhatsappModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {isWhatsAppInDevelopment && (
-              <div className="mt-3">
-                <WhatsAppInDevBanner
-                  compact
-                  title="WhatsApp Sharing — In Development"
-                  description="Automated WhatsApp delivery is currently in development. Please use the PDF button to download and share this invoice directly."
-                />
-              </div>
-            )}
-            <p className="mt-1 text-xs text-slate-500">
-              Confirm recipient and document before dispatching via your connected WhatsApp Business number.
-            </p>
-            <form onSubmit={confirmSendWhatsapp} className="mt-4 space-y-3">
-              <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
-                <div><span className="font-semibold">Bill:</span> {bill.invoice_number}</div>
-                <div><span className="font-semibold">Document:</span> {bill.invoice_number}.pdf</div>
-                <div><span className="font-semibold">Customer:</span> {bill.buyer?.name || "—"}</div>
-              </div>
-              <div>
-                <label htmlFor="wa-recipient-phone" className="block text-xs font-semibold text-slate-700">Recipient Phone Number</label>
-                <input
-                  id="wa-recipient-phone"
-                  type="text"
-                  disabled={isWhatsAppInDevelopment}
-                  value={recipientPhone}
-                  onChange={(e) => setRecipientPhone(e.target.value)}
-                  placeholder="919876543210"
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
-                />
-              </div>
-              <div>
-                <label htmlFor="wa-template-mode" className="block text-xs font-semibold text-slate-700">Delivery Mode / Template (optional)</label>
-                <input
-                  id="wa-template-mode"
-                  type="text"
-                  disabled={isWhatsAppInDevelopment}
-                  value={templateName}
-                  onChange={(e) => setTemplateName(e.target.value)}
-                  placeholder="Default template (or 'document' inside 24h window)"
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#4F6BF5] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowWhatsappModal(false)}
-                  className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={sharing || isWhatsAppInDevelopment}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {sharing ? "Sending..." : "Confirm & Send"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <SendBillWhatsAppModal
+          bill={bill}
+          isInDevelopment={isWhatsAppInDevelopment}
+          onClose={() => setShowWhatsappModal(false)}
+          onSent={(result, phoneNumber) => {
+            if (result.messageId || result.status) {
+              setDeliveryHistory((prev) => [
+                {
+                  id: result.messageId || `wa-${Date.now()}`,
+                  to_phone: phoneNumber,
+                  provider_status: result.status || "sent",
+                  provider_message_id: result.providerMessageId ?? null,
+                  conversation_id: result.conversation_id ?? null,
+                  created_at: new Date().toISOString(),
+                },
+                ...prev,
+              ]);
+            }
+          }}
+        />
       )}
 
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">

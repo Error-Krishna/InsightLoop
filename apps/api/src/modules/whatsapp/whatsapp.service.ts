@@ -18,6 +18,7 @@ import { logger } from '../../utils/logger.js';
 import { decryptSecret, encryptSecret } from '../../utils/tokenCrypto.js';
 import { MetaApiError, MetaWhatsAppAdapter } from './meta.adapter.js';
 import { WhatsAppRepository, type WhatsAppConnectionDoc, type WhatsAppMessageDoc } from './whatsapp.repository.js';
+import { WhatsAppSuiteRepository } from './whatsappSuite.repository.js';
 import { isPgErrorCode } from '../../db/pg/compat.js';
 import { WhatsAppInboxRepository } from './inbox.repository.js';
 import { WhatsAppInboxService } from './inbox.service.js';
@@ -144,6 +145,21 @@ export class WhatsAppFoundationService {
         connected_by: userEmail,
         last_error: null,
       });
+
+      if (env.NODE_ENV !== 'test' && !process.env.VITEST) {
+        try {
+          await MetaWhatsAppAdapter.subscribeAppToWaba(
+            saved.waba_id,
+            input.access_token,
+            env.META_GRAPH_API_VERSION
+          );
+        } catch (subErr: unknown) {
+          logger.warn(
+            { err: subErr, companyId: scope.companyId, wabaId: saved.waba_id },
+            'Manual WhatsApp connect could not auto-subscribe WABA webhooks'
+          );
+        }
+      }
 
       logger.info(
         {
@@ -304,36 +320,120 @@ export class WhatsAppFoundationService {
         params.filename
       );
 
-      const useDirectDocument = params.template === 'document';
-      const templateName = (params.template && !useDirectDocument ? params.template : env.WHATSAPP_BILL_TEMPLATE_NAME).trim();
+      const requestedTemplate = (params.template || '').trim();
+      const lowerRequested = requestedTemplate.toLowerCase();
+      const explicitDocumentMode = lowerRequested === 'document';
+      const defaultEnvTemplate = env.WHATSAPP_BILL_TEMPLATE_NAME.trim();
       const languageCode = (params.languageCode || env.WHATSAPP_BILL_TEMPLATE_LANGUAGE).trim();
 
-      let sendResult;
-      if (useDirectDocument) {
-        sendResult = await MetaWhatsAppAdapter.sendDocument(
+      let syncedTemplates: Awaited<ReturnType<typeof WhatsAppSuiteRepository.listTemplates>> = [];
+      try {
+        syncedTemplates = await WhatsAppSuiteRepository.listTemplates(scope);
+      } catch {
+        // SILENT-FALLBACK-REASON: Template lookup is optional; proceed with document fallback if unavailable
+      }
+
+      const approvedDefaultTemplate = !requestedTemplate
+        ? syncedTemplates.find(
+            (t) => t.name === defaultEnvTemplate && t.status === 'APPROVED'
+          )
+        : undefined;
+
+      const templateName =
+        requestedTemplate && !explicitDocumentMode
+          ? requestedTemplate
+          : approvedDefaultTemplate?.name || 'document';
+      const useDirectDocument = explicitDocumentMode || (!requestedTemplate && !approvedDefaultTemplate);
+
+      const sendAsDirectDocument = () =>
+        MetaWhatsAppAdapter.sendDocument(
           creds,
           toPhone,
           mediaId,
           params.filename,
           `Invoice ${params.invoiceNumber}`
         );
-      } else {
-        const bodyParameters: { type: 'text'; text: string }[] = [
-          { type: 'text', text: params.invoiceNumber },
-        ];
-        if (env.WHATSAPP_BILL_TEMPLATE_HAS_COMPANY_VAR) {
-          bodyParameters.push({ type: 'text', text: params.companyName || '' });
+
+      const buildTemplateComponents = (tplName: string, langCode: string): Record<string, unknown>[] => {
+        const matched = syncedTemplates.find(
+          (t) => t.name === tplName && (!langCode || t.language === langCode)
+        );
+        if (!matched || !Array.isArray(matched.components) || matched.components.length === 0) {
+          const bodyParameters: { type: 'text'; text: string }[] = [
+            { type: 'text', text: params.invoiceNumber },
+          ];
+          if (env.WHATSAPP_BILL_TEMPLATE_HAS_COMPANY_VAR) {
+            bodyParameters.push({ type: 'text', text: params.companyName || '' });
+          }
+          return [
+            {
+              type: 'header',
+              parameters: [{ type: 'document', document: { id: mediaId, filename: params.filename } }],
+            },
+            {
+              type: 'body',
+              parameters: bodyParameters,
+            },
+          ];
         }
-        sendResult = await MetaWhatsAppAdapter.sendTemplate(creds, toPhone, templateName, languageCode, [
-          {
+
+        const components: Record<string, unknown>[] = [];
+        const headerComp = matched.components.find(
+          (c) => String(c.type || '').toUpperCase() === 'HEADER'
+        );
+        if (headerComp && String(headerComp.format || '').toUpperCase() === 'DOCUMENT') {
+          components.push({
             type: 'header',
             parameters: [{ type: 'document', document: { id: mediaId, filename: params.filename } }],
-          },
-          {
-            type: 'body',
-            parameters: bodyParameters,
-          },
-        ]);
+          });
+        }
+        const bodyComp = matched.components.find(
+          (c) => String(c.type || '').toUpperCase() === 'BODY'
+        );
+        const bodyText = typeof bodyComp?.text === 'string' ? bodyComp.text : '';
+        const placeholders = new Set(bodyText.match(/\{\{\d+\}\}/g) || []);
+        if (placeholders.size > 0) {
+          const values = [
+            params.invoiceNumber,
+            params.companyName || params.buyerName || '',
+            params.buyerName || '',
+          ];
+          const bodyParameters = Array.from({ length: placeholders.size }, (_, idx) => ({
+            type: 'text' as const,
+            text: values[idx] ?? params.invoiceNumber,
+          }));
+          components.push({ type: 'body', parameters: bodyParameters });
+        }
+        return components;
+      };
+
+      let sendResult;
+      let sentAsDocument = useDirectDocument;
+      if (useDirectDocument) {
+        sendResult = await sendAsDirectDocument();
+      } else {
+        try {
+          const effectiveLang =
+            syncedTemplates.find((t) => t.name === templateName)?.language || languageCode;
+          sendResult = await MetaWhatsAppAdapter.sendTemplate(
+            creds,
+            toPhone,
+            templateName,
+            effectiveLang,
+            buildTemplateComponents(templateName, effectiveLang)
+          );
+        } catch (tplErr: unknown) {
+          if (
+            tplErr instanceof MetaApiError &&
+            tplErr.graphCode === 132001 &&
+            (!requestedTemplate || lowerRequested === 'invoice')
+          ) {
+            sentAsDocument = true;
+            sendResult = await sendAsDirectDocument();
+          } else {
+            throw tplErr;
+          }
+        }
       }
 
       const { message } = await WhatsAppRepository.insertMessageIdempotent(scope, {
@@ -344,7 +444,7 @@ export class WhatsAppFoundationService {
         from_phone: creds.displayNumber,
         to_phone: toPhone,
         contact_name: params.buyerName ?? null,
-        type: useDirectDocument ? 'document' : 'template',
+        type: sentAsDocument ? 'document' : 'template',
         text: preview,
         media_ref: {
           provider_media_id: mediaId,
@@ -393,6 +493,10 @@ export class WhatsAppFoundationService {
     } catch (err: unknown) {
       appMetrics.whatsappMessagesSendFailedTotal += 1;
       const errMsg = err instanceof Error ? err.message : String(err);
+      const failedMsgType =
+        (params.template || '').trim().toLowerCase() === 'document' || !(params.template || '').trim()
+          ? 'document'
+          : 'template';
       await WhatsAppRepository.insertMessageIdempotent(scope, {
         conversation_id: conversationId,
         provider: 'meta',
@@ -401,7 +505,7 @@ export class WhatsAppFoundationService {
         from_phone: creds.displayNumber,
         to_phone: toPhone,
         contact_name: params.buyerName ?? null,
-        type: 'template',
+        type: failedMsgType,
         text: preview,
         bill_id: params.billId,
         correlation_id: correlationId,

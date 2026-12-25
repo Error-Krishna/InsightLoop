@@ -501,8 +501,26 @@ describe('M1: Meta WhatsApp Foundation (Connections, Encryption, Signed Webhooks
       await expect(MetaWhatsAppAdapter.uploadMedia({ phoneNumberId: 'p', accessToken: 't' }, Buffer.from('x'), 'application/pdf', 'a.pdf')).rejects.toThrow(/without returning a media id/i);
 
       global.fetch = (async () =>
-        new Response(JSON.stringify({ error: { message: 'Invalid template', code: 132001 } }), { status: 400 })) as typeof fetch;
-      await expect(MetaWhatsAppAdapter.sendTemplate({ phoneNumberId: 'p', accessToken: 't' }, '9876543210', 'tmpl', 'en_US')).rejects.toThrow(/Invalid template/);
+        new Response(
+          JSON.stringify({
+            error: {
+              message: '(#132001) Template name does not exist in the translation',
+              type: 'OAuthException',
+              code: 132001,
+            },
+          }),
+          { status: 400 }
+        )) as typeof fetch;
+      let capturedErr: unknown;
+      try {
+        await MetaWhatsAppAdapter.sendTemplate({ phoneNumberId: 'p', accessToken: 't' }, '9876543210', 'tmpl', 'en_US');
+      } catch (e) {
+        capturedErr = e;
+      }
+      expect(capturedErr).toBeInstanceOf(MetaApiError);
+      expect((capturedErr as InstanceType<typeof MetaApiError>).message).toMatch(/Template name does not exist/);
+      expect((capturedErr as InstanceType<typeof MetaApiError>).message).not.toMatch(/OAuth token expired/i);
+      expect((capturedErr as InstanceType<typeof MetaApiError>).isAuthError).toBe(false);
     } finally {
       global.fetch = originalFetch;
     }

@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import KachaBillPage from "../../src/features/bills/KachaBillPage";
 import api from "../../src/lib/api";
@@ -80,6 +80,59 @@ describe("KachaBillPage - Lifecycle States", () => {
     await waitFor(() => {
       expect(screen.getByText("EST-2026-0001")).toBeInTheDocument();
       expect(screen.getByText("Ramesh Cloth Store")).toBeInTheDocument();
+    });
+  });
+
+  it("opens WhatsApp modal from bill row with required default 'document' template and submits", async () => {
+    vi.spyOn(api, "get").mockImplementation((url: string) => {
+      if (url.includes("/whatsapp/connection")) {
+        return Promise.resolve({ data: { connected: true, feature_status: "available" } });
+      }
+      if (url.includes("/whatsapp/templates")) {
+        return Promise.resolve({ data: [] });
+      }
+      if (url.startsWith("/inventory/")) {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.resolve({
+        data: [
+          {
+            id: "bill-102",
+            invoice_number: "EST-2026-0002",
+            bill_type: "kacha",
+            buyer: { name: "Kaveri Jute", phone: "9064700906" },
+            products: [{ name: "Jute Bag", quantity: 10, rate: 100 }],
+            grand_total: 1000,
+            created_at: new Date().toISOString(),
+          },
+        ],
+      });
+    });
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({
+      data: { messageId: "msg-b-1", status: "sent" },
+    });
+
+    render(
+      <MemoryRouter>
+        <KachaBillPage />
+      </MemoryRouter>
+    );
+
+    const shareBtn = await screen.findByTitle("Share via WhatsApp");
+    fireEvent.click(shareBtn);
+
+    const templateInput = (await screen.findByLabelText(/Delivery Mode \/ Template Name/i)) as HTMLInputElement;
+    expect(templateInput.value).toBe("document");
+    expect(templateInput).toBeRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Send/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/bills/bill-102/whatsapp/", {
+        phoneNumber: "9064700906",
+        template: "document",
+      });
+      expect(toast.success).toHaveBeenCalledWith("Bill sent to 9064700906 on WhatsApp");
     });
   });
 });

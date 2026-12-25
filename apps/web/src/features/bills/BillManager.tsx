@@ -19,6 +19,7 @@ import TablePagination from "../../components/TablePagination";
 import { useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
+import SendBillWhatsAppModal from "./SendBillWhatsAppModal";
 import type { Bill, BillItem, ProfitPreviewResponse } from "./types";
 
 const GST_RATES = [0, 5, 12, 18, 28];
@@ -56,7 +57,7 @@ function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
   const [convertingBill, setConvertingBill] = useState<Bill | null>(null);
   const [payingBill, setPayingBill] = useState<Bill | null>(null);
   const [confirmingBill, setConfirmingBill] = useState<Bill | null>(null);
-  const [sharingId, setSharingId] = useState<string | null>(null);
+  const [whatsappBill, setWhatsappBill] = useState<Bill | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const { isInDevelopment: isWhatsAppInDevelopment } = useWhatsAppFeatureStatus();
 
@@ -161,23 +162,6 @@ function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
       window.URL.revokeObjectURL(url);
     } catch {
       toast.error("Failed to generate PDF");
-    }
-  }
-
-  async function shareBillOnWhatsApp(bill: Bill) {
-    if (!bill.buyer?.phone) {
-      toast.error("Add a phone number to this bill's buyer details first");
-      return;
-    }
-    setSharingId(bill.id);
-    try {
-      await api.post(`/bills/${bill.id}/share-whatsapp/`);
-      toast.success(`Bill sent to ${bill.buyer.phone} on WhatsApp`);
-    } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      toast.error(detail ?? "Failed to send via WhatsApp");
-    } finally {
-      setSharingId(null);
     }
   }
 
@@ -383,12 +367,10 @@ function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
                         title={
                           isWhatsAppInDevelopment
                             ? "WhatsApp sharing is in development — use Download PDF instead"
-                            : bill.buyer?.phone
-                            ? "Share via WhatsApp"
-                            : "Add buyer phone to enable WhatsApp share"
+                            : "Share via WhatsApp"
                         }
-                        onClick={() => shareBillOnWhatsApp(bill)}
-                        disabled={isWhatsAppInDevelopment || sharingId === bill.id}
+                        onClick={() => setWhatsappBill(bill)}
+                        disabled={isWhatsAppInDevelopment}
                         tone={isWhatsAppInDevelopment ? "slate" : "emerald"}
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
@@ -480,6 +462,14 @@ function BillManager({ billType, refreshKey, onChanged }: BillManagerProps) {
             handleBillUpdated(updated);
             setConfirmingBill(null);
           }}
+        />
+      )}
+
+      {whatsappBill && (
+        <SendBillWhatsAppModal
+          bill={whatsappBill}
+          isInDevelopment={isWhatsAppInDevelopment}
+          onClose={() => setWhatsappBill(null)}
         />
       )}
     </Card>
