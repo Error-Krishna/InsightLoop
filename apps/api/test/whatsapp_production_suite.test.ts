@@ -362,6 +362,7 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
     expect(salesAdminRes.status).toBe(200);
 
     const sendWebhookMsg = async (id: string, from: string, body: Record<string, unknown>) => {
+      const prevLen = sentMessages.length;
       const payload = JSON.stringify(
         buildWebhookPayload({
           phoneNumberId: 'pn-ssj-1',
@@ -376,7 +377,11 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
         .set('Content-Type', 'application/json')
         .send(payload);
       expect(res.status).toBe(200);
-      await new Promise((r) => setTimeout(r, 120));
+      const deadline = Date.now() + 3000;
+      while (sentMessages.length === prevLen && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await new Promise((r) => setTimeout(r, 30));
     };
 
     // 1. Hinglish sales question -> real ₹45,000 sales
@@ -476,7 +481,8 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
       return { intent: 'GENERAL', confidence: 0.9, reason: 'General chat', suggestedBillNumber: null };
     });
 
-    const sendCustMsg = async (id: string, text: string) => {
+    const sendCustMsg = async (id: string, text: string, expectReply = true) => {
+      const prevLen = sentMessages.length;
       const payload = JSON.stringify(
         buildWebhookPayload({
           phoneNumberId: 'pn-ssj-1',
@@ -490,7 +496,15 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
         .set('X-Hub-Signature-256', signMetaPayload(payload, secret))
         .set('Content-Type', 'application/json')
         .send(payload);
-      await new Promise((r) => setTimeout(r, 120));
+      if (expectReply) {
+        const deadline = Date.now() + 3000;
+        while (sentMessages.length === prevLen && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        await new Promise((r) => setTimeout(r, 30));
+      } else {
+        await new Promise((r) => setTimeout(r, 200));
+      }
     };
 
     // Customer asks for previous invoice -> receives PDF document
@@ -522,7 +536,7 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
     expect(ctrlRes.body.automation_paused).toBe(true);
 
     const beforePausedCount = sentMessages.length;
-    await sendCustMsg('wamid.cust.paused', 'Hello, anyone there?');
+    await sendCustMsg('wamid.cust.paused', 'Hello, anyone there?', false);
     expect(sentMessages.length).toBe(beforePausedCount);
   });
 
