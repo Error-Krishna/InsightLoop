@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/auth.js';
+import { requirePermission } from '../../middleware/requireRole.js';
 import { createKeyRateLimiter } from '../../middleware/rateLimiter.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { NotebookController } from './notebook.controller.js';
@@ -14,8 +15,8 @@ export const businessNotesRouter = Router();
 
 businessNotesRouter.use(requireAuth);
 
-businessNotesRouter.get('/', asyncHandler(NotebookController.listNotes));
-businessNotesRouter.post('/', notebookRateLimiter, asyncHandler(NotebookController.createNote));
-businessNotesRouter.get('/:id', asyncHandler(NotebookController.getNote));
-businessNotesRouter.post('/:id/retry', notebookRateLimiter, asyncHandler(NotebookController.retryNote));
-businessNotesRouter.post('/:id/followup', notebookRateLimiter, asyncHandler(NotebookController.followupNote));
+businessNotesRouter.get('/', requirePermission('ai_notebook.view'), asyncHandler(NotebookController.listNotes));
+businessNotesRouter.post('/', requirePermission('ai_notebook.create'), notebookRateLimiter, asyncHandler(NotebookController.createNote));
+businessNotesRouter.get('/:id', requirePermission('ai_notebook.view'), asyncHandler(NotebookController.getNote));
+businessNotesRouter.post('/:id/retry', requirePermission('ai_notebook.create'), notebookRateLimiter, asyncHandler(NotebookController.retryNote));
+businessNotesRouter.post('/:id/followup', requirePermission('ai_notebook.create'), notebookRateLimiter, asyncHandler(NotebookController.followupNote));

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { ObjectId } from 'mongodb';
@@ -51,13 +52,38 @@ import {
 } from '../src/utils/decimal.js';
 import { appMetrics } from '../src/utils/metrics.js';
 import { resetAuthRateLimits, resetGenericRateLimits } from '../src/middleware/rateLimiter.js';
+import { PgAuthRepository } from '../src/db/pg/tenants.pg.js';
+import { hashPasswordAsync } from '../src/utils/crypto.js';
 import { clearDatabase, createTestUser, setupTestDb, teardownTestDb } from './testHelper.js';
 
 const PG_TEST_URL =
   process.env.TEST_DATABASE_URL || 'postgresql://insightloop_app:insightloop_dev_pw@127.0.0.1:5432/insightloop_test';
 
 async function cleanPgDatabase(): Promise<void> {
+  const adminCandidates = [
+    process.env.TEST_PG_ADMIN_URL,
+    `postgresql://${os.userInfo().username}@127.0.0.1:5432/insightloop_test`,
+    'postgresql://postgres:postgres@127.0.0.1:5432/insightloop_test',
+  ].filter(Boolean) as string[];
+  for (const url of adminCandidates) {
+    const adminSql = postgres(url, { max: 1 });
+    try {
+      await adminSql.unsafe('TRUNCATE TABLE audit_logs CASCADE');
+      break;
+    } catch {
+      // try next admin candidate
+    } finally {
+      await adminSql.end({ timeout: 2 });
+    }
+  }
   await withSystemBypassRls(async (tx) => {
+    await tx.execute(sql`DELETE FROM approval_rules`);
+    await tx.execute(sql`DELETE FROM login_history`);
+    await tx.execute(sql`DELETE FROM password_reset_tokens`);
+    await tx.execute(sql`DELETE FROM user_sessions`);
+    await tx.execute(sql`DELETE FROM user_roles`);
+    await tx.execute(sql`DELETE FROM roles`);
+    await tx.execute(sql`DELETE FROM system_settings`);
     await tx.execute(sql`DELETE FROM migration_id_mappings`);
     await tx.execute(sql`DELETE FROM media_assets`);
     await tx.execute(sql`DELETE FROM dead_letter_jobs`);
@@ -183,24 +209,33 @@ describe('Phase 4 Modernisation: PostgreSQL 17, RLS, Double-Entry ACID, Dual-Sha
     expect(readiness.ready).toBe(true);
     expect(readiness.checks.postgresql).toBe('up');
 
-    const sA = await request(app).post('/api/v1/auth/signup').send({
-      name: 'Tenant A Owner',
-      email: 'rls-a@example.com',
+    const sA = await request(app).post('/api/v1/auth/setup/bootstrap').send({
+      owner_name: 'Tenant A Owner',
+      owner_email: 'rls-a@example.com',
       password: 'Password123!',
       company_name: 'RLS Steel Co',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     });
     expect(sA.status).toBe(201);
     const tokenA = sA.body.tokens.access as string;
     const companyAId = sA.body.user.company_id as string;
 
-    const sB = await request(app).post('/api/v1/auth/signup').send({
+    const companyBId = crypto.randomUUID();
+    const compBOid = await PgAuthRepository.createCompany({
+      company_id: companyBId,
+      name: 'RLS Textile Co',
+      email: 'rls-b@example.com',
+    });
+    await PgAuthRepository.createUser({
       name: 'Tenant B Owner',
       email: 'rls-b@example.com',
-      password: 'Password123!',
-      company_name: 'RLS Textile Co',
+      password: await hashPasswordAsync('Password123!'),
+      company: compBOid,
+      company_id: companyBId,
+      role: 'owner',
     });
-    expect(sB.status).toBe(201);
-    const companyBId = sB.body.user.company_id as string;
 
     const billRes = await request(app)
       .post('/api/v1/bills/kacha')
@@ -241,11 +276,14 @@ describe('Phase 4 Modernisation: PostgreSQL 17, RLS, Double-Entry ACID, Dual-Sha
   });
 
   it('executes full end-to-end ERP workflows natively on PostgreSQL 17 including ACID rollback and SQL ledger constraints', async () => {
-    const signup = await request(app).post('/api/v1/auth/signup').send({
-      name: 'PG Factory Owner',
-      email: 'PGOWNER@Example.com',
+    const signup = await request(app).post('/api/v1/auth/setup/bootstrap').send({
+      owner_name: 'PG Factory Owner',
+      owner_email: 'PGOWNER@Example.com',
       password: 'StrongPassword123!',
       company_name: 'Kaveri Forge Ltd',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     });
     expect(signup.status).toBe(201);
     const token = signup.body.tokens.access as string;

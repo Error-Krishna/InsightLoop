@@ -30,7 +30,7 @@ import { WhatsAppReceiptPdfService } from '../src/modules/whatsapp/receiptPdf.se
 import { WhatsAppRepository } from '../src/modules/whatsapp/whatsapp.repository.js';
 import { WhatsAppFoundationService } from '../src/modules/whatsapp/whatsapp.service.js';
 import { WhatsAppSuiteRepository } from '../src/modules/whatsapp/whatsappSuite.repository.js';
-import { clearDatabase, setupTestDb, teardownTestDb } from './testHelper.js';
+import { clearDatabase, createTestUser, setupTestDb, teardownTestDb } from './testHelper.js';
 import type { TenantScope } from '../src/types/tenant.js';
 
 describe('WhatsApp Services & Repositories Exhaustive Branch Coverage', () => {
@@ -137,20 +137,16 @@ describe('WhatsApp Services & Repositories Exhaustive Branch Coverage', () => {
       AI_API_KEY: '',
     });
 
-    const a = await AuthService.signup({
-      name: 'SSJ Owner',
+    const a = await createTestUser({
       email: 'ssj-cov@example.com',
-      password: 'Password123!',
       companyName: 'Shiv Shambhu Jute',
     });
-    const b = await AuthService.signup({
-      name: 'Other Owner',
+    const b = await createTestUser({
       email: 'other-cov@example.com',
-      password: 'Password123!',
       companyName: 'Beta Jute',
     });
-    scopeA = { companyId: a.user.company_id };
-    scopeB = { companyId: b.user.company_id };
+    scopeA = { companyId: a.companyId };
+    scopeB = { companyId: b.companyId };
 
     await getCollection('company').updateOne(
       { company_id: scopeA.companyId },

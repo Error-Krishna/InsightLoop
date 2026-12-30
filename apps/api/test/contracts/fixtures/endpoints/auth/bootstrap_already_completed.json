@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "code": "SETUP_ALREADY_COMPLETED",
+    "detail": "System setup has already been completed.",
+    "requestId": "<UUID>"
+  }
+}

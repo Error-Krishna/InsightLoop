@@ -20,12 +20,30 @@ describe('Required Branch Density & Edge Exhaustion Suite', () => {
 
   beforeAll(async () => {
     db = await connectMongo();
+    await db.collection('system_settings').deleteMany({});
+    await db.collection('user_roles').deleteMany({});
+    await db.collection('roles').deleteMany({});
+    await db.collection('user_sessions').deleteMany({});
+    await db.collection('login_history').deleteMany({});
+    await db.collection('approval_rules').deleteMany({});
+    await db.collection('company_memberships').deleteMany({});
+    await db.collection('audit_logs').deleteMany({});
+    await db.collection('company').deleteMany({ name: 'No Name Corp' });
+    await db.collection('user').deleteMany({ email: { $regex: /@density\.com$/ } });
   });
 
   afterAll(async () => {
     if (db) {
-      await db.collection('company').deleteMany({ company_id: { $regex: /^density-test/ } });
-      await db.collection('user').deleteMany({ company_id: { $regex: /^density-test/ } });
+      await db.collection('system_settings').deleteMany({});
+      await db.collection('user_roles').deleteMany({});
+      await db.collection('roles').deleteMany({});
+      await db.collection('user_sessions').deleteMany({});
+      await db.collection('login_history').deleteMany({});
+      await db.collection('approval_rules').deleteMany({});
+      await db.collection('company_memberships').deleteMany({});
+      await db.collection('audit_logs').deleteMany({});
+      await db.collection('company').deleteMany({ $or: [{ company_id: { $regex: /^density-test/ } }, { name: 'No Name Corp' }] });
+      await db.collection('user').deleteMany({ $or: [{ company_id: { $regex: /^density-test/ } }, { email: { $regex: /@density\.com$/ } }] });
       await db.collection('inventory_items').deleteMany({ company_id: companyId });
       await db.collection('warehouses').deleteMany({ company_id: companyId });
       await db.collection('workers').deleteMany({ company_id: companyId });
@@ -44,13 +62,21 @@ describe('Required Branch Density & Edge Exhaustion Suite', () => {
       const valid = await verifyPassword('custom-pass', hash);
       expect(valid).toBe(true);
 
-      // 2. Register user without name
+      // 2. Register owner via bootstrap without name fallback check
+      await db.collection('system_settings').deleteMany({});
+      await db.collection('user').deleteMany({});
+      await db.collection('company').deleteMany({});
+      await db.collection('user_roles').deleteMany({});
+      await db.collection('roles').deleteMany({});
       const noNameEmail = `noname_${Date.now()}@density.com`;
-      const reg = await AuthService.signup({
-        name: 'NoName',
-        email: noNameEmail,
-        password: 'password123',
+      const reg = await AuthService.bootstrap({
+        owner_name: 'NoName',
+        owner_email: noNameEmail,
+        password: 'Password123!',
         company_name: 'No Name Corp',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
       });
       expect(reg.user.name).toBe('NoName');
 
@@ -58,7 +84,7 @@ describe('Required Branch Density & Edge Exhaustion Suite', () => {
       await db.collection('user').updateOne({ email: noNameEmail }, { $set: { name: null } });
       const loginRes = await AuthService.login({
         email: noNameEmail,
-        password: 'password123',
+        password: 'Password123!',
       });
       expect(loginRes.user.name).toBe('');
       await db.collection('user').deleteOne({ email: noNameEmail });
@@ -75,6 +101,8 @@ describe('Required Branch Density & Edge Exhaustion Suite', () => {
         password: 'pbkdf2_sha256$600000$salt$hash',
       });
 
+      const prevGoogleLogin = env.AUTH_ALLOW_GOOGLE_LOGIN;
+      env.AUTH_ALLOW_GOOGLE_LOGIN = true;
       const origFetch = globalThis.fetch;
       globalThis.fetch = async () => new Response(JSON.stringify({
         email: gEmail,
@@ -89,6 +117,7 @@ describe('Required Branch Density & Edge Exhaustion Suite', () => {
         expect(gRes.user.email).toBe(gEmail);
         expect(gRes.user.name).toBe('');
       } finally {
+        env.AUTH_ALLOW_GOOGLE_LOGIN = prevGoogleLogin;
         globalThis.fetch = origFetch;
         await db.collection('user').deleteOne({ email: gEmail });
         await db.collection('company').deleteOne({ company_id: compUuid });
@@ -598,14 +627,23 @@ describe('Required Branch Density & Edge Exhaustion Suite', () => {
         BillsService.convertToPakka(scope, bill.id, { gst_number: '27AAAAA0000A1Z5', gst_percentage: 18 })
       ).rejects.toThrow('Bill is already a pakka (formal) bill.');
 
-      // 9. Delete bill restores stock
+      // 9. Delete bill blocks paid bill, restores stock on unpaid draft deletion
       await expect(BillsService.deleteBill(scope, 'bad-id')).rejects.toThrow(ValidationError);
       await expect(BillsService.deleteBill(scope, new ObjectId().toString())).rejects.toThrow(NotFoundError);
-      await BillsService.deleteBill(scope, bill.id);
+      await expect(BillsService.deleteBill(scope, bill.id)).rejects.toThrow(
+        'Cannot delete a bill with recorded payments or confirmed profit'
+      );
 
-      // Verify that bill deletion restored the 15 units of stock
+      const unpaidDraftBill = await BillsService.createBill(scope, 'kacha', {
+        workflow: 'legacy' as any,
+        products: [{ name: 'Stock Guard Product', quantity: 15, rate: 100, inventory_item_id: invItem.id }],
+      });
+      expect((await InventoryRepository.findItemById(scope, invItem.id))?.quantity).toBe(70);
+      await BillsService.deleteBill(scope, unpaidDraftBill.id);
+
+      // Verify that bill deletion restored the 15 units of stock back to 85
       const checkStockFinal = await InventoryRepository.findItemById(scope, invItem.id);
-      expect(checkStockFinal?.quantity).toBe(100);
+      expect(checkStockFinal?.quantity).toBe(85);
 
       // 10. Stock Rollback on Bill Creation Failure
       const origInsert = BillsRepository.insertBillWithRetry;
@@ -620,7 +658,7 @@ describe('Required Branch Density & Edge Exhaustion Suite', () => {
           })
         ).rejects.toThrow('Database write failed during bill insert');
         const checkRollback = await InventoryRepository.findItemById(scope, invItem.id);
-        expect(checkRollback?.quantity).toBe(100); // Fully restored!
+        expect(checkRollback?.quantity).toBe(85); // Fully restored!
       } finally {
         BillsRepository.insertBillWithRetry = origInsert;
       }

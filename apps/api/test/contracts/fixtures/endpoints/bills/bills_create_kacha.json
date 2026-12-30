@@ -60,6 +60,7 @@
     "transportation_cost_total": 0,
     "transportation_costs": [],
     "updated_at": "<ISO_TIMESTAMP>",
+    "version": 1,
     "worker_assignment_ids": [],
     "worker_cost_total": 0,
     "workflow": "order_first"

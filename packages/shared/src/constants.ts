@@ -73,7 +73,7 @@ export const WHATSAPP_PROCESSING_STATUSES = [
 ] as const;
 export type WhatsAppProcessingStatus = typeof WHATSAPP_PROCESSING_STATUSES[number];
 
-export const USER_ROLES = ['owner', 'admin', 'staff'] as const;
+export const USER_ROLES = ['owner', 'admin', 'accountant', 'worker', 'staff'] as const;
 export type UserRole = typeof USER_ROLES[number];
 
 export const WHATSAPP_ADMIN_ROLES = [

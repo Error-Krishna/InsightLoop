@@ -1,4 +1,6 @@
 import { type ObjectId } from 'mongodb';
+import { hasEffectivePermission } from '@insightloop/shared';
+import type { EffectiveAuthContext } from '../../types/express.js';
 import { AuthRepository } from '../auth/auth.repository.js';
 import { AiRepository } from './ai.repository.js';
 import { DashboardService } from '../dashboard/dashboard.service.js';
@@ -210,7 +212,13 @@ export class AiService {
     return [];
   }
 
-  static async processAiCommand(scope: TenantScope, userEmail: string, command: string, assistantType = 'jarvis') {
+  static async processAiCommand(
+    scope: TenantScope,
+    userEmail: string,
+    command: string,
+    assistantType = 'jarvis',
+    authCtx?: EffectiveAuthContext
+  ) {
     const cmd = (command || '').toLowerCase();
     const response: Record<string, unknown> = {
       assistant: assistantType,
@@ -226,6 +234,11 @@ export class AiService {
         return response;
       }
       if (cmd.includes('export')) {
+        if (authCtx && !authCtx.isOwner && !authCtx.permissions.has('exports.export')) {
+          response.action = 'error';
+          response.content = 'Permission denied: you do not have export permissions.';
+          return response;
+        }
         let exportType: string | null = null;
         if (['business', 'sales', 'revenue'].some((kw) => cmd.includes(kw))) {
           exportType = 'business_trends';
@@ -260,16 +273,39 @@ export class AiService {
         response.action = 'navigate';
         response.url = '/inventory/finished';
       } else if (['show', 'display', 'what is', 'how much'].some((kw) => cmd.includes(kw))) {
+        const canViewFinancials =
+          !authCtx ||
+          authCtx.isOwner ||
+          hasEffectivePermission(
+            authCtx.permissions,
+            ['reports.view', 'financial_ledger.view', 'bills.view', 'invoices.view'],
+            'any'
+          );
         if (['revenue', 'income', 'sales'].some((kw) => cmd.includes(kw))) {
+          if (!canViewFinancials) {
+            response.action = 'error';
+            response.content = 'Permission denied: you do not have access to revenue analytics.';
+            return response;
+          }
           const data = await this.getAnalyticsData(scope, 'revenue_trends');
           response.action = 'display';
           response.content = JSON.stringify({ type: 'revenue_trends', data });
         } else if (['profit', 'earnings', 'margin'].some((kw) => cmd.includes(kw))) {
+          if (!canViewFinancials) {
+            response.action = 'error';
+            response.content = 'Permission denied: you do not have access to profit analytics.';
+            return response;
+          }
           const data = await this.getAnalyticsData(scope, 'profit_analysis');
           response.action = 'display';
           response.content = JSON.stringify({ type: 'profit_analysis', data });
         } else if (['worker', 'staff', 'labor', 'productivity'].some((kw) => cmd.includes(kw))) {
-          const data = await this.getAnalyticsData(scope, 'worker_performance');
+          const canViewPayroll =
+            !authCtx || authCtx.isOwner || authCtx.permissions.has('payroll.view');
+          const rawPerf = await this.getAnalyticsData(scope, 'worker_performance');
+          const data = canViewPayroll
+            ? rawPerf
+            : rawPerf.map((row) => ({ ...row, avg_pay_rate: null }));
           response.action = 'display';
           response.content = JSON.stringify({ type: 'worker_performance', data });
         } else {

@@ -14,6 +14,7 @@ export interface WorkerDoc {
   image_url?: string | null;
   joining_date?: Date;
   is_active?: boolean;
+  version?: number;
   created_at?: Date;
   updated_at?: Date;
 }

@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
+import { getCurrentUser } from "../../lib/auth";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 import { useTenantWsEvent } from "../../lib/wsHub";
 
@@ -100,11 +101,27 @@ const FILTER_TABS = [
   { key: "REJECTED", label: "Rejected" },
 ];
 
+interface ApprovalRuleItem {
+  id: string;
+  action_type: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  threshold_amount: number | null;
+  required_permission: string;
+  approver_role_slugs: string[];
+}
+
 function ApprovalsCenterPage() {
   const queryClient = useQueryClient();
   const tenantKey = getTenantCacheKey();
+  const currentUser = getCurrentUser();
+  const isOwner = Boolean(
+    currentUser?.is_owner || currentUser?.role === "owner" || currentUser?.roles?.includes("owner")
+  );
   const [statusFilter, setStatusFilter] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [showRules, setShowRules] = useState(false);
 
   const [editingProposal, setEditingProposal] = useState<BusinessActionProposal | null>(null);
   const [auditLogs, setAuditLogs] = useState<{ proposalId: string; logs: AuditLogEntry[] } | null>(null);
@@ -122,6 +139,34 @@ function ApprovalsCenterPage() {
       };
     },
   });
+
+  const rulesQuery = useQuery({
+    queryKey: [...queryKeys.approvals.all(tenantKey), "rules"],
+    enabled: showRules,
+    queryFn: async () => {
+      const { data } = await api.get<ApprovalRuleItem[]>("/business-actions/rules/");
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  async function toggleApprovalRule(rule: ApprovalRuleItem, patch: Partial<ApprovalRuleItem>) {
+    try {
+      await api.put(`/business-actions/rules/${encodeURIComponent(rule.action_type)}/`, {
+        action_type: rule.action_type,
+        label: rule.label,
+        description: rule.description,
+        enabled: patch.enabled ?? rule.enabled,
+        threshold_amount:
+          patch.threshold_amount !== undefined ? patch.threshold_amount : rule.threshold_amount,
+        required_permission: rule.required_permission,
+        approver_role_slugs: patch.approver_role_slugs ?? rule.approver_role_slugs,
+      });
+      toast.success(`Approval rule "${rule.label}" updated`);
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.approvals.all(tenantKey), "rules"] });
+    } catch {
+      toast.error("Failed to update approval rule");
+    }
+  }
 
   const billsOptionsQuery = useQuery({
     queryKey: queryKeys.bills.list(tenantKey, "all"),
@@ -319,27 +364,76 @@ function ApprovalsCenterPage() {
       </div>
 
       {/* Filter Tabs with Server Counts */}
-      <div className="flex flex-wrap gap-2">
-        {FILTER_TABS.map((t) => {
-          const count = t.key
-            ? data.counts[t.key] || 0
-            : Object.values(data.counts).reduce((a, b) => a + b, 0);
-          return (
-            <button
-              key={t.key || "ALL"}
-              type="button"
-              onClick={() => setStatusFilter(t.key)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                statusFilter === t.key
-                  ? "bg-slate-900 text-white"
-                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              {t.label} ({count})
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {FILTER_TABS.map((t) => {
+            const count = t.key
+              ? data.counts[t.key] || 0
+              : Object.values(data.counts).reduce((a, b) => a + b, 0);
+            return (
+              <button
+                key={t.key || "ALL"}
+                type="button"
+                onClick={() => setStatusFilter(t.key)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  statusFilter === t.key
+                    ? "bg-slate-900 text-white"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {t.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => setShowRules((prev) => !prev)}
+            className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            {showRules ? "Hide Approval Rules" : "Configure Approval Rules"}
+          </button>
+        )}
       </div>
+
+      {showRules && isOwner && (
+        <Card className="p-5 space-y-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Configurable Approval Policies</h2>
+            <p className="text-xs text-slate-500">
+              Rules apply uniformly across direct REST actions, AI Notebook, and WhatsApp Assistant.
+            </p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {(rulesQuery.data ?? []).map((rule) => (
+              <div
+                key={rule.action_type}
+                className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">{rule.label}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">{rule.description}</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={rule.enabled}
+                    onChange={(e) => void toggleApprovalRule(rule, { enabled: e.target.checked })}
+                    className="h-4 w-4 accent-indigo-600"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <span>Approvers: {rule.approver_role_slugs.join(", ")}</span>
+                  {rule.threshold_amount !== null && (
+                    <span>Threshold: ₹{Number(rule.threshold_amount).toLocaleString("en-IN")}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {error && (
         <div className="flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

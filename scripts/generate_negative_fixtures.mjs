@@ -9,7 +9,7 @@ if (!fs.existsSync(fixturesDir)) {
 const negativeFixtures = [
   {
     id: '01_missing_company_id_bill',
-    description: 'Bill missing company_id scope',
+    description: 'Bill creation without authentication credentials',
     endpoint: '/api/v1/bills/pakka',
     method: 'POST',
     payload: {
@@ -18,6 +18,7 @@ const negativeFixtures = [
     },
     expectedStatus: 401, // Missing tenancy auth
     expectedErrorSubstring: 'Authentication credentials were not provided',
+    useAuth: false,
   },
   {
     id: '02_invalid_bill_type',
@@ -201,30 +202,29 @@ const negativeFixtures = [
     expectedErrorSubstring: 'Bill not found',
   },
   {
-    id: '17_invalid_user_email_signup',
-    description: 'User signup with invalid email syntax',
+    id: '17_public_signup_disabled',
+    description: 'Public user registration is disabled in private single-company mode',
     endpoint: '/api/v1/auth/signup',
     method: 'POST',
     payload: {
       name: 'Test User',
-      email: 'not-an-email-address',
-      password: 'password123',
+      email: 'external@example.com',
+      password: 'Password123!',
     },
-    expectedStatus: 400,
-    expectedErrorSubstring: 'Invalid email',
+    expectedStatus: 403,
+    expectedErrorSubstring: 'disabled',
   },
   {
-    id: '18_short_user_password_signup',
-    description: 'User signup with password less than 6 characters',
-    endpoint: '/api/v1/auth/signup',
+    id: '18_invalid_user_login_payload',
+    description: 'User login with missing password',
+    endpoint: '/api/v1/auth/login',
     method: 'POST',
     payload: {
-      name: 'Test User',
       email: 'valid@example.com',
-      password: '123',
+      password: '',
     },
     expectedStatus: 400,
-    expectedErrorSubstring: 'Password must be at least 6 characters',
+    expectedErrorSubstring: 'Invalid email or password',
   },
   {
     id: '19_negative_payment_amount',

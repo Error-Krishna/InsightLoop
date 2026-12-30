@@ -1,17 +1,19 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { app } from '../src/app.js';
-import { setupTestDb, getDb } from './testHelper.js';
+import { setupTestDb, teardownTestDb, clearDatabase, createTestUser, getDb } from './testHelper.js';
 import { env } from '../src/config/env.js';
 
-describe('A1: Google Login Audience & Security', () => {
+describe('A1: Private Google Login Audience & Security', () => {
   let mockServer: http.Server;
   let mockUrl: string;
   let serverMode = 'valid';
+  let originalGoogleToggle: string | undefined;
 
   beforeAll(async () => {
+    originalGoogleToggle = process.env.AUTH_ALLOW_GOOGLE_LOGIN;
     await setupTestDb();
     const db = getDb();
     await db.collection('user').createIndex({ email: 1 }, { unique: true });
@@ -22,7 +24,6 @@ describe('A1: Google Login Audience & Security', () => {
       const token = url.searchParams.get('id_token');
 
       if (serverMode === 'timeout') {
-        // Do not respond; wait for client timeout
         return;
       }
 
@@ -96,117 +97,134 @@ describe('A1: Google Login Audience & Security', () => {
 
   afterAll(async () => {
     delete process.env.GOOGLE_TOKENINFO_URL;
+    if (originalGoogleToggle === undefined) {
+      delete process.env.AUTH_ALLOW_GOOGLE_LOGIN;
+    } else {
+      process.env.AUTH_ALLOW_GOOGLE_LOGIN = originalGoogleToggle;
+    }
     await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    await teardownTestDb();
   });
 
-  it('rejects with 401 when aud does not match GOOGLE_CLIENT_ID', async () => {
-    serverMode = 'wrong-aud';
-    const res = await request(app)
-      .post('/api/v1/auth/google')
-      .send({ credential: 'token-with-wrong-aud' });
-
-    expect(res.status).toBe(401);
-    expect(res.body.detail).toBe('Google credential was not issued for this application.');
+  beforeEach(async () => {
+    await clearDatabase();
   });
 
-  it('rejects with 401 when aud is missing in tokeninfo payload', async () => {
-    serverMode = 'missing-aud';
-    const res = await request(app)
-      .post('/api/v1/auth/google')
-      .send({ credential: 'token-with-missing-aud' });
-
-    expect(res.status).toBe(401);
-    expect(res.body.detail).toBe('Google credential was not issued for this application.');
-  });
-
-  it('rejects with 401 when email_verified is false or not true', async () => {
-    serverMode = 'unverified';
-    const res = await request(app)
-      .post('/api/v1/auth/google')
-      .send({ credential: 'token-unverified' });
-
-    expect(res.status).toBe(401);
-    expect(res.body.detail).toBe('Google email is not verified.');
-  });
-
-  it('rejects with 400 when email is missing in tokeninfo response', async () => {
-    serverMode = 'no-email';
-    const res = await request(app)
-      .post('/api/v1/auth/google')
-      .send({ credential: 'token-no-email' });
-
-    expect(res.status).toBe(400);
-    expect(res.body.detail).toBe('Google account has no email.');
-  });
-
-  it('rejects with 401 when tokeninfo returns non-200', async () => {
-    serverMode = 'non-200';
-    const res = await request(app)
-      .post('/api/v1/auth/google')
-      .send({ credential: 'bad-token' });
-
-    expect(res.status).toBe(401);
-    expect(res.body.detail).toBe('Invalid or expired Google credential.');
-  });
-
-  it('returns 502 when tokeninfo request encounters network error', async () => {
-    // Point to a non-existent port
-    const originalUrl = process.env.GOOGLE_TOKENINFO_URL;
-    process.env.GOOGLE_TOKENINFO_URL = 'http://127.0.0.1:59999/down';
-
-    const res = await request(app)
-      .post('/api/v1/auth/google')
-      .send({ credential: 'any-token' });
-
-    process.env.GOOGLE_TOKENINFO_URL = originalUrl;
-    expect(res.status).toBe(502);
-    expect(res.body.detail).toBe('Could not verify Google credential.');
-  });
-
-  it('creates Google user with async Argon2id hash, company, and fields', async () => {
+  it('blocks Google login by default in private single-company mode (AUTH_ALLOW_GOOGLE_LOGIN=false)', async () => {
+    delete process.env.AUTH_ALLOW_GOOGLE_LOGIN;
     serverMode = 'valid';
-    const db = getDb();
-    await db.collection('user').deleteMany({ email: 'valid-google-user@example.com' });
-
     const res = await request(app)
       .post('/api/v1/auth/google')
       .send({ credential: 'good-token' });
 
-    expect(res.status).toBe(200);
-    expect(res.body.user.email).toBe('valid-google-user@example.com');
-    expect(res.body.tokens).toHaveProperty('access');
-    expect(res.body.tokens).toHaveProperty('refresh');
-
-    // Check user document directly in Mongo
-    const userDoc = await db.collection('user').findOne({ email: 'valid-google-user@example.com' });
-    expect(userDoc).toBeDefined();
-    expect(userDoc!.password).toMatch(/^\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[^$]+\$[^$]+$/);
-    expect(userDoc!.company).toBeDefined();
-    expect(userDoc!.username).toBe('valid-google-user');
-    expect(userDoc!.subscription).toBe('Pro Plan (₹499/mo)');
-    expect(userDoc!.notifications).toBeDefined();
-    expect(userDoc!.last_login).toBeInstanceOf(Date);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('GOOGLE_AUTH_DISABLED');
   });
 
-  it('handles double-submit concurrently without creating duplicate users or companies', async () => {
-    serverMode = 'valid';
-    const db = getDb();
-    await db.collection('user').deleteMany({ email: 'valid-google-user@example.com' });
-    await db.collection('company').deleteMany({ name: "Valid Google User's Company" });
+  describe('When AUTH_ALLOW_GOOGLE_LOGIN=true for pre-provisioned staff', () => {
+    beforeEach(() => {
+      process.env.AUTH_ALLOW_GOOGLE_LOGIN = 'true';
+    });
 
-    // Send two concurrent requests
-    const [res1, res2] = await Promise.all([
-      request(app).post('/api/v1/auth/google').send({ credential: 'good-token' }),
-      request(app).post('/api/v1/auth/google').send({ credential: 'good-token' }),
-    ]);
+    it('rejects with 401 when aud does not match GOOGLE_CLIENT_ID', async () => {
+      serverMode = 'wrong-aud';
+      const res = await request(app)
+        .post('/api/v1/auth/google')
+        .send({ credential: 'token-with-wrong-aud' });
 
-    expect(res1.status).toBe(200);
-    expect(res2.status).toBe(200);
+      expect(res.status).toBe(401);
+      expect(res.body.detail).toBe('Google credential was not issued for this application.');
+    });
 
-    const userCount = await db.collection('user').countDocuments({ email: 'valid-google-user@example.com' });
-    expect(userCount).toBe(1);
+    it('rejects with 401 when aud is missing in tokeninfo payload', async () => {
+      serverMode = 'missing-aud';
+      const res = await request(app)
+        .post('/api/v1/auth/google')
+        .send({ credential: 'token-with-missing-aud' });
 
-    const companyCount = await db.collection('company').countDocuments({ name: "Valid Google User's Company" });
-    expect(companyCount).toBe(1);
+      expect(res.status).toBe(401);
+      expect(res.body.detail).toBe('Google credential was not issued for this application.');
+    });
+
+    it('rejects with 401 when email_verified is false or not true', async () => {
+      serverMode = 'unverified';
+      const res = await request(app)
+        .post('/api/v1/auth/google')
+        .send({ credential: 'token-unverified' });
+
+      expect(res.status).toBe(401);
+      expect(res.body.detail).toBe('Google email is not verified.');
+    });
+
+    it('rejects with 400 when email is missing in tokeninfo response', async () => {
+      serverMode = 'no-email';
+      const res = await request(app)
+        .post('/api/v1/auth/google')
+        .send({ credential: 'token-no-email' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.detail).toBe('Google account has no email.');
+    });
+
+    it('rejects with 401 when tokeninfo returns non-200', async () => {
+      serverMode = 'non-200';
+      const res = await request(app)
+        .post('/api/v1/auth/google')
+        .send({ credential: 'bad-token' });
+
+      expect(res.status).toBe(401);
+      expect(res.body.detail).toBe('Invalid or expired Google credential.');
+    });
+
+    it('returns 502 when tokeninfo request encounters network error', async () => {
+      const originalUrl = process.env.GOOGLE_TOKENINFO_URL;
+      process.env.GOOGLE_TOKENINFO_URL = 'http://127.0.0.1:59999/down';
+
+      const res = await request(app)
+        .post('/api/v1/auth/google')
+        .send({ credential: 'any-token' });
+
+      process.env.GOOGLE_TOKENINFO_URL = originalUrl;
+      expect(res.status).toBe(502);
+      expect(res.body.detail).toBe('Could not verify Google credential.');
+    });
+
+    it('rejects unprovisioned Google users with 403 USER_NOT_PROVISIONED and never auto-creates a company', async () => {
+      serverMode = 'valid';
+      const res = await request(app)
+        .post('/api/v1/auth/google')
+        .send({ credential: 'good-token' });
+
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('USER_NOT_PROVISIONED');
+
+      const db = getDb();
+      const userCount = await db.collection('user').countDocuments({ email: 'valid-google-user@example.com' });
+      expect(userCount).toBe(0);
+      const companyCount = await db.collection('company').countDocuments({});
+      expect(companyCount).toBe(0);
+    });
+
+    it('authenticates a pre-provisioned active internal user without creating a duplicate company', async () => {
+      serverMode = 'valid';
+      await createTestUser({ email: 'valid-google-user@example.com' });
+
+      const [res1, res2] = await Promise.all([
+        request(app).post('/api/v1/auth/google').send({ credential: 'good-token' }),
+        request(app).post('/api/v1/auth/google').send({ credential: 'good-token' }),
+      ]);
+
+      expect(res1.status).toBe(200);
+      expect(res2.status).toBe(200);
+      expect(res1.body.user.email).toBe('valid-google-user@example.com');
+      expect(res1.body.tokens).toHaveProperty('access');
+      expect(res1.body.tokens).toHaveProperty('refresh');
+
+      const db = getDb();
+      const userCount = await db.collection('user').countDocuments({ email: 'valid-google-user@example.com' });
+      expect(userCount).toBe(1);
+      const companyCount = await db.collection('company').countDocuments({});
+      expect(companyCount).toBe(1);
+    });
   });
 });

@@ -12,14 +12,19 @@ import {
   MessageCircle,
   PackageSearch,
   ReceiptIndianRupee,
+  ScrollText,
   Settings,
+  Shield,
   UserCircle2,
+  UserCog,
   Users,
   Warehouse,
 } from "lucide-react";
 import { Suspense, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { clearSession, getCurrentUser } from "../../lib/auth";
+import type { PermissionKey } from "@insightloop/shared";
+import api from "../../lib/api";
+import { clearSession, getCurrentUser, userHasPermission } from "../../lib/auth";
 import { PageSkeleton } from "../../components/Skeleton";
 import { withQueryBoundary } from "../../lib/queryClient";
 import { useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
@@ -27,6 +32,7 @@ import { useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner"
 interface NavItem {
   label: string;
   to: string;
+  permissions?: readonly PermissionKey[];
 }
 
 interface NavGroup {
@@ -34,35 +40,41 @@ interface NavGroup {
   to?: string;
   icon: LucideIcon;
   badge?: string;
+  permissions?: readonly PermissionKey[];
   children?: NavItem[];
 }
 
 const navGroups: NavGroup[] = [
-  { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
+  { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard, permissions: ["dashboard.view"] },
   {
     label: "Bills",
     icon: ReceiptIndianRupee,
+    permissions: ["bills.view", "invoices.view", "orders.view"],
     children: [
-      { label: "Kacha Bills", to: "/bills/kacha" },
-      { label: "Pakka Bills", to: "/bills/pakka" },
+      { label: "Kacha Bills", to: "/bills/kacha", permissions: ["bills.view", "orders.view"] },
+      { label: "Pakka Bills", to: "/bills/pakka", permissions: ["invoices.view", "orders.view"] },
     ],
   },
   {
     label: "Inventory",
     icon: Warehouse,
+    permissions: ["inventory.view", "warehouses.view"],
     children: [
-      { label: "Finished Goods", to: "/inventory/finished" },
-      { label: "Work in Progress", to: "/inventory/semi-finished" },
-      { label: "Raw Materials", to: "/inventory/raw" },
-      { label: "Warehouses", to: "/inventory/warehouses" },
+      { label: "Finished Goods", to: "/inventory/finished", permissions: ["inventory.view"] },
+      { label: "Work in Progress", to: "/inventory/semi-finished", permissions: ["inventory.view"] },
+      { label: "Raw Materials", to: "/inventory/raw", permissions: ["inventory.view"] },
+      { label: "Warehouses", to: "/inventory/warehouses", permissions: ["warehouses.view", "inventory.view"] },
     ],
   },
-  { label: "Workers", to: "/workers", icon: Users },
-  { label: "AI Notebook & Assistant", to: "/ai-notebook", icon: Bot },
-  { label: "WhatsApp Inbox", to: "/whatsapp", icon: MessageCircle, badge: "whatsappStatus" },
-  { label: "Approvals", to: "/approvals", icon: ClipboardCheck },
+  { label: "Workers", to: "/workers", icon: Users, permissions: ["workers.view", "production.view"] },
+  { label: "AI Notebook & Assistant", to: "/ai-notebook", icon: Bot, permissions: ["ai_notebook.view"] },
+  { label: "WhatsApp Inbox", to: "/whatsapp", icon: MessageCircle, badge: "whatsappStatus", permissions: ["whatsapp.view"] },
+  { label: "Approvals", to: "/approvals", icon: ClipboardCheck, permissions: ["approvals.view", "business_actions.view"] },
+  { label: "Staff Accounts", to: "/users", icon: UserCog, permissions: ["users.view"] },
+  { label: "Roles & Access", to: "/roles", icon: Shield, permissions: ["roles.view"] },
+  { label: "Audit Trail", to: "/audit-logs", icon: ScrollText, permissions: ["audit_logs.view"] },
   { label: "Profile", to: "/profile", icon: UserCircle2 },
-  { label: "Settings", to: "/settings", icon: Settings },
+  { label: "Settings", to: "/settings", icon: Settings, permissions: ["settings.view", "company_profile.view"] },
 ];
 
 const pageTitles: Record<string, string> = {
@@ -78,6 +90,9 @@ const pageTitles: Record<string, string> = {
   "/whatsapp": "WhatsApp Inbox",
   "/ai-notebook": "AI Notebook & Assistant",
   "/approvals": "Approvals Center",
+  "/users": "Staff Accounts",
+  "/roles": "Roles & Permissions",
+  "/audit-logs": "Audit Trail",
   "/profile": "Profile",
   "/settings": "Settings",
   "/settings/integrations/whatsapp": "WhatsApp Integration",
@@ -86,7 +101,7 @@ const pageTitles: Record<string, string> = {
 function resolvePageTitle(pathname: string): string {
   if (pathname.startsWith("/bills/order/")) return "Order Details";
   if (pathname.startsWith("/whatsapp/")) return "WhatsApp Inbox";
-  return pageTitles[pathname] || "InsightLoop";
+  return pageTitles[pathname] || "Shiv Shambhu Jute";
 }
 
 export default withQueryBoundary(function DashboardLayout() {
@@ -99,6 +114,23 @@ export default withQueryBoundary(function DashboardLayout() {
   const title = resolvePageTitle(location.pathname);
   const breadcrumbs = useMemo(() => location.pathname.split("/").filter(Boolean), [location.pathname]);
 
+  const visibleNavGroups = useMemo(() => {
+    const canView = (perms?: readonly PermissionKey[]) => {
+      if (!perms || perms.length === 0) return true;
+      if (!user) return true;
+      return userHasPermission(perms, "any", user);
+    };
+
+    return navGroups
+      .filter((g) => canView(g.permissions))
+      .map((g) =>
+        g.children
+          ? { ...g, children: g.children.filter((c) => canView(c.permissions)) }
+          : g
+      )
+      .filter((g) => !g.children || g.children.length > 0);
+  }, [user]);
+
   const initials = user?.name
     ? user.name
         .trim()
@@ -107,12 +139,15 @@ export default withQueryBoundary(function DashboardLayout() {
         .join("")
         .slice(0, 2)
         .toUpperCase()
-    : "IU";
+    : "SJ";
 
   function handleLogout() {
+    void api.post("/auth/logout/").catch(() => undefined);
     clearSession();
     void navigate("/login", { replace: true });
   }
+
+  const companyDisplay = user?.company_name || "Shiv Shambhu Jute";
 
   const sidebarContent = (
     <>
@@ -121,15 +156,15 @@ export default withQueryBoundary(function DashboardLayout() {
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#4F6BF5] text-white shadow-md shadow-[#4F6BF5]/20">
           <Boxes className="h-5 w-5" />
         </div>
-        <div>
-          <p className="text-[15px] font-bold tracking-tight text-slate-900">InsightLoop</p>
-          <p className="text-[10px] font-semibold tracking-widest text-slate-400">OPS + ANALYTICS</p>
+        <div className="min-w-0">
+          <p className="truncate text-[14px] font-bold tracking-tight text-slate-900">{companyDisplay}</p>
+          <p className="text-[10px] font-semibold tracking-widest text-slate-400">PRIVATE ERP</p>
         </div>
       </div>
 
       {/* Nav */}
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {navGroups.map((group) =>
+        {visibleNavGroups.map((group) =>
           group.children ? (
             <div key={group.label} className="space-y-1">
               <button
@@ -202,7 +237,9 @@ export default withQueryBoundary(function DashboardLayout() {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-slate-800">{user?.name || "User"}</p>
-            <p className="truncate text-xs text-slate-400">{user?.company_name || "Company"}</p>
+            <p className="truncate text-xs text-slate-400">
+              {user?.role ? user.role.toUpperCase() : companyDisplay}
+            </p>
           </div>
           <button
             type="button"
@@ -217,6 +254,14 @@ export default withQueryBoundary(function DashboardLayout() {
       </div>
     </>
   );
+
+  const mobileNavItems = [
+    { label: "Home", to: "/dashboard", icon: LayoutDashboard, perms: ["dashboard.view"] as const },
+    { label: "Bills", to: "/bills/pakka", icon: ReceiptIndianRupee, perms: ["invoices.view", "bills.view", "orders.view"] as const },
+    { label: "Stock", to: "/inventory/finished", icon: PackageSearch, perms: ["inventory.view"] as const },
+    { label: "AI", to: "/ai-notebook", icon: Bot, perms: ["ai_notebook.view"] as const },
+    { label: "Profile", to: "/profile", icon: UserCircle2, perms: [] as const },
+  ].filter((item) => item.perms.length === 0 || !user || userHasPermission(item.perms, "any", user));
 
   return (
     <div className="flex min-h-screen bg-[#f4f7fb]">
@@ -291,13 +336,7 @@ export default withQueryBoundary(function DashboardLayout() {
 
       {/* Mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-slate-200/80 bg-white/95 px-2 py-2 backdrop-blur-md md:hidden">
-        {[
-          { label: "Home", to: "/dashboard", icon: LayoutDashboard },
-          { label: "Bills", to: "/bills/pakka", icon: ReceiptIndianRupee },
-          { label: "Stock", to: "/inventory/finished", icon: PackageSearch },
-          { label: "AI", to: "/ai-notebook", icon: Bot },
-          { label: "Settings", to: "/settings", icon: Settings },
-        ].map((item) => (
+        {mobileNavItems.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}

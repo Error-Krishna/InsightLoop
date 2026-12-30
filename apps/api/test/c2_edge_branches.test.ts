@@ -45,6 +45,8 @@ describe('C2: Maximum Branch Density Suite', () => {
 
   describe('AuthService Deep Edge Branches', () => {
     it('covers googleLogin error and fallback paths', async () => {
+      const prevGoogleLogin = env.AUTH_ALLOW_GOOGLE_LOGIN;
+      env.AUTH_ALLOW_GOOGLE_LOGIN = true;
       const origFetch = globalThis.fetch;
       const testEmail = `g_${Date.now()}@test.com`;
 
@@ -71,7 +73,7 @@ describe('C2: Maximum Branch Density Suite', () => {
         const res1 = await AuthService.googleLogin({ credential: 'valid-token' });
         expect(res1.user.company_name).toBe('Google Corp');
 
-        // 2. Google user creation duplicate key branch
+        // 2. Unprovisioned Google account is rejected cleanly in private single-company mode
         const testEmail2 = `g2_${Date.now()}@test.com`;
         globalThis.fetch = async () => new Response(JSON.stringify({
           email: testEmail2,
@@ -81,50 +83,36 @@ describe('C2: Maximum Branch Density Suite', () => {
           email_verified: 'true',
         }), { status: 200 });
 
-        const origCreate = AuthRepository.createUser;
-        let attempt = 0;
-        AuthRepository.createUser = async () => {
-          if (attempt === 0) {
-            attempt++;
-            await db.collection('user').insertOne({
-              email: testEmail2,
-              name: 'Google User 2',
-              company: companyOid,
-              company_id: compUuid,
-              password: 'pbkdf2_sha256$600000$salt$mockpasswordhash12345678901234567890',
-            });
-            const err: any = new Error('E11000 duplicate key');
-            err.code = 11000;
-            throw err;
-          }
-          return new ObjectId();
-        };
+        await expect(AuthService.googleLogin({ credential: 'valid-token2' })).rejects.toThrow(
+          /No internal account exists for this Google email/i
+        );
 
-        try {
-          const res2 = await AuthService.googleLogin({ credential: 'valid-token2' });
-          expect(res2.user.email).toBe(testEmail2);
-        } finally {
-          AuthRepository.createUser = origCreate;
-          await db.collection('user').deleteOne({ email: testEmail2 });
-        }
-
-        // 3. Non-11000 error rethrow during google user creation
+        // 3. Deactivated internal account is rejected cleanly on Google login
+        const deactEmail = `g3_${Date.now()}@test.com`;
+        await db.collection('user').insertOne({
+          email: deactEmail,
+          name: 'Deactivated Google User',
+          company: companyOid,
+          company_id: compUuid,
+          role: 'worker',
+          is_active: false,
+        });
         globalThis.fetch = async () => new Response(JSON.stringify({
-          email: `g3_${Date.now()}@test.com`,
-          name: 'Google User 3',
+          email: deactEmail,
+          name: 'Deactivated Google User',
           sub: '1234567',
           aud: env.GOOGLE_CLIENT_ID,
           email_verified: 'true',
         }), { status: 200 });
-        AuthRepository.createUser = async () => {
-          throw new Error('Fatal DB crash');
-        };
 
         try {
-          await expect(AuthService.googleLogin({ credential: 'token3' })).rejects.toThrow('Fatal DB crash');
+          await expect(AuthService.googleLogin({ credential: 'token3' })).rejects.toThrow(
+            'Your account has been deactivated.'
+          );
         } finally {
-          AuthRepository.createUser = origCreate;
+          await db.collection('user').deleteOne({ email: deactEmail });
           globalThis.fetch = origFetch;
+          env.AUTH_ALLOW_GOOGLE_LOGIN = prevGoogleLogin;
         }
       } finally {
         await db.collection('company').deleteOne({ _id: companyOid });

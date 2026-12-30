@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "code": "PUBLIC_SIGNUP_DISABLED",
+    "detail": "Public registration is disabled. Contact the Shiv Shambhu Jute Owner or Admin to provision your account.",
+    "requestId": "<UUID>"
+  }
+}

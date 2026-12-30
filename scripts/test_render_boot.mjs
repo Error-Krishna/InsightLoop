@@ -115,31 +115,22 @@ async function main() {
     });
     console.log(`With x-metrics-token -> Status: ${metricsWithAuth.status} ${metricsWithAuth.statusText}`);
 
-    console.log('\n=== TEST 7: Signup then Login ===');
-    const testEmail = `render_test_${Date.now()}@example.com`;
-    const signupRes = await fetch(`${BASE_URL}/api/v1/auth/signup`, {
+    console.log('\n=== TEST 7: Public Signup Blocked + Bootstrap / Login Check ===');
+    const blockedSignupRes = await fetch(`${BASE_URL}/api/v1/auth/signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: 'Render Tester',
-        email: testEmail,
+        name: 'Render Attacker',
+        email: `blocked_${Date.now()}@example.com`,
         password: 'Password123!',
-        company_name: 'Render Test Corp',
+        company_name: 'External Corp',
       }),
     });
-    const signupJson = await signupRes.json();
-    console.log(`Signup Status: ${signupRes.status}, User ID: ${signupJson.user?.id}, Company: ${signupJson.user?.company_name}`);
+    console.log(`Blocked Signup Status: ${blockedSignupRes.status} (expected 403)`);
 
-    const loginRes = await fetch(`${BASE_URL}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: testEmail,
-        password: 'Password123!',
-      }),
-    });
-    const loginJson = await loginRes.json();
-    console.log(`Login Status: ${loginRes.status}, Access token received: ${Boolean(loginJson.tokens?.access)}`);
+    const statusRes = await fetch(`${BASE_URL}/api/v1/auth/setup/status`);
+    const statusJson = await statusRes.json();
+    console.log(`Setup Status: ${statusRes.status}, initialized=${statusJson.initialized}, company=${statusJson.company_name}`);
 
     console.log('\n=== ALL PRODUCTION BOOT CHECKS PASSED ===');
   } finally {

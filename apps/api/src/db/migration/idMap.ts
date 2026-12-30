@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { eq, or } from 'drizzle-orm';
+import { eq, inArray, or } from 'drizzle-orm';
 import { migrationIdMappings, companies } from '../schema/index.js';
 import { getPgDb } from '../postgres.js';
 
@@ -109,6 +109,10 @@ export async function resolveMigratedEntityUuid(
   if (!trimmed) return null;
   if (isUuid(trimmed)) return trimmed.toLowerCase();
 
+  const cacheKey = `map:${collectionName}:${trimmed}`;
+  const memoized = entityUuidMemo.get(cacheKey);
+  if (memoized) return memoized;
+
   const db = getPgDb();
   const mapped = await db
     .select({ pgUuid: migrationIdMappings.pgUuid })
@@ -117,7 +121,60 @@ export async function resolveMigratedEntityUuid(
     .limit(1);
 
   if (mapped.length > 0) {
+    if (entityUuidMemo.size > 50_000) {
+      entityUuidMemo.clear();
+    }
+    entityUuidMemo.set(cacheKey, mapped[0].pgUuid);
     return mapped[0].pgUuid;
   }
   return deterministicPgUuid(collectionName, trimmed);
+}
+
+/**
+ * Batch-resolves an array of entity IDs (UUIDs or legacy Mongo IDs) in at most a single SQL query.
+ */
+export async function resolveMigratedEntityUuids(
+  collectionName: string,
+  idsOrUuids: readonly (string | null | undefined)[]
+): Promise<string[]> {
+  if (idsOrUuids.length === 0) return [];
+  const results = new Set<string>();
+  const pendingLegacy: string[] = [];
+
+  for (const raw of idsOrUuids) {
+    if (!raw) continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (isUuid(trimmed)) {
+      results.add(trimmed.toLowerCase());
+      continue;
+    }
+    const memoized = entityUuidMemo.get(`map:${collectionName}:${trimmed}`);
+    if (memoized) {
+      results.add(memoized);
+    } else {
+      pendingLegacy.push(trimmed);
+    }
+  }
+
+  if (pendingLegacy.length > 0) {
+    const uniquePending = Array.from(new Set(pendingLegacy));
+    const db = getPgDb();
+    const mappedRows = await db
+      .select({ mongoId: migrationIdMappings.mongoId, pgUuid: migrationIdMappings.pgUuid })
+      .from(migrationIdMappings)
+      .where(inArray(migrationIdMappings.mongoId, uniquePending));
+
+    const mappedMap = new Map<string, string>();
+    for (const row of mappedRows) {
+      mappedMap.set(row.mongoId, row.pgUuid);
+      entityUuidMemo.set(`map:${collectionName}:${row.mongoId}`, row.pgUuid);
+    }
+
+    for (const id of uniquePending) {
+      results.add(mappedMap.get(id) ?? deterministicPgUuid(collectionName, id));
+    }
+  }
+
+  return Array.from(results);
 }

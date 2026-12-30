@@ -1,105 +1,82 @@
-# InsightLoop: Database Backup, Recovery & Disaster Restoration Specification
+# Shiv Shambhu Jute ERP: Backup & Disaster Recovery Specification
 
 **Document ID:** `docs/database/BACKUP_AND_RECOVERY.md`  
-**Date:** 2026-11-24  
-**Author:** Staff Reliability Engineer & Database Administrator  
-**Status:** Complete & Verified  
+**Last Updated:** 2026-12-26
 
 ---
 
-## 1. Backup Architecture & SLA Objectives
+## 1. Current Infrastructure Reality & Scope
 
-InsightLoop's primary production database is hosted on **MongoDB Atlas** (M10+ dedicated cluster or serverless tier with continuous cloud backups).
+> [!IMPORTANT]
+> Automated external backups are **not** self-hosted inside the application container (`render-blueprint.yaml` and `docker-compose.yml` run stateless API/worker containers backed by PostgreSQL `DATABASE_URL` and optional S3/R2 object storage). Do **not** assume backups are operational in a new environment until either managed database PITR or an external scheduled `pg_dump` + object-storage sync job is provisioned and verified.
 
-### Service Level Objectives
-- **Recovery Point Objective (RPO)**: $< 15\text{ minutes}$ (Continuous Oplog archiving enables Point-in-Time recovery down to the second).
-- **Recovery Time Objective (RTO)**: $< 30\text{ minutes}$ (Fast snapshot volume mounting and automated replica set convergence).
+Where business data lives:
+1. **Primary Transactional, Accounting, Auth, Audit & Binary Storage**: PostgreSQL 17 (`DATABASE_URL`). When `STORAGE_DRIVER=postgres` (the default in `render-blueprint.yaml` and `docker-compose.yml`), uploaded company logos, stamps, signatures, invoices, and WhatsApp media are also stored inside PostgreSQL (`storage_objects` / `media_assets`), meaning a single consistent PostgreSQL snapshot captures both database rows and files.
+2. **External Object Storage (when `STORAGE_DRIVER=s3`)**: S3/Cloudflare R2 bucket configured via `S3_BUCKET_NAME`, `S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 ---
 
-## 2. Backup Schedules & Retention Policy
+## 2. Backup Strategy & Schedule Targets
 
-| Backup Frequency | Storage Location | Retention Period | Encryption | Automated Verification |
+| Data Tier | Recommended Production Mechanism | Target Frequency | Minimum Retention | Encryption |
 | :--- | :--- | :--- | :--- | :--- |
-| **Continuous Oplog** | MongoDB Atlas Cloud Storage | 7 Days (Point-in-Time) | AES-256 (At-Rest) | Real-time continuous |
-| **Hourly Snapshots** | Atlas Cross-Region Storage | 24 Hours | AES-256 | Automated health ping |
-| **Daily Snapshots** | Atlas Cross-Region Storage | 30 Days | AES-256 | Weekly restore testing |
-| **Weekly Cold Dumps**| Encrypted AWS S3 Bucket (Cold) | 90 Days | AES-256 (KMS) | Quarterly disaster drill |
+| **PostgreSQL 17 (Managed Neon / Cloud PG)** | Managed continuous WAL + Point-in-Time Recovery (PITR) + scheduled logical `pg_dump` | Continuous WAL (PITR) + Daily logical `pg_dump` | 7–30 days PITR + 90 days encrypted daily archives | TLS in transit + AES-256 / cloud KMS at rest (plus client-side age/GPG encryption for off-site dumps) |
+| **Media Assets (`STORAGE_DRIVER=s3`)** | S3/R2 Bucket Versioning + cross-bucket or daily `rclone sync` | Real-time versioning + Daily sync | 90 days non-current object versions | Server-side SSE-S3/R2 encryption + TLS |
+| **Media Assets (`STORAGE_DRIVER=postgres`)** | Included automatically inside PostgreSQL backups | Matches PostgreSQL schedule | Matches PostgreSQL schedule | Matches PostgreSQL encryption |
+| **Configuration & Secrets** | Render secret export / encrypted password vault | On every secret change | Until key rotation + 1 prior version | Encrypted secret manager (never commit `.env` files to Git) |
+
+### Recovery Objectives (Targets Once Managed PITR / Scheduled Dumps Are Enabled)
+- **RPO (Recovery Point Objective)**: $< 5$ minutes with managed PostgreSQL WAL/PITR; up to $24$ hours if relying solely on daily `pg_dump`.
+- **RTO (Recovery Time Objective)**: $< 30$ minutes for branching/restoring a managed Neon/PG database and updating `DATABASE_URL`; $< 60$ minutes for full logical `pg_dump` restore into a fresh PostgreSQL 17 instance.
 
 ---
 
-## 3. Offsite Cold Backup Procedure (`mongodump`)
+## 3. Manual Encrypted Backup Commands
 
-In addition to managed cloud backups, automated weekly scripts execute encrypted cold dumps:
-
-### 3.1 Generating Cold Backup
+### Logical PostgreSQL Backup (Custom Compressed Format)
 ```bash
-# Export compressed, archive-formatted dump with BSON metadata
-mongodump \
-  --uri="$MONGODB_URI" \
-  --db="InsightLoop" \
-  --archive="insightloop_backup_$(date +%Y%m%d_%H%M%S).gz" \
-  --gzip
+# 1. Create compressed PostgreSQL archive (use admin/owner unpooled URL)
+pg_dump "$PROD_DATABASE_URL_UNPOOLED" \
+  --format=custom \
+  --no-owner \
+  --no-privileges \
+  --file="ssj_erp_$(date +%Y%m%d_%H%M%S).dump"
 
-# Verify backup archive integrity
-tar -tzf "insightloop_backup_$(date +%Y%m%d_%H%M%S).gz" > /dev/null
-echo "Backup archive verified."
-```
-
-### 3.2 Offsite Encrypted Upload
-```bash
-# Upload to private encrypted cold-storage bucket
-aws s3 cp "insightloop_backup_$(date +%Y%m%d_%H%M%S).gz" \
-  s3://insightloop-cold-backups/mongodb/ \
-  --sse aws:kms \
-  --sse-kms-key-id alias/insightloop-backup-key
+# 2. Encrypt before storing off-site
+openssl enc -aes-256-cbc -pbkdf2 -iter 600000 \
+  -in ssj_erp_YYYYMMDD_HHMMSS.dump \
+  -out ssj_erp_YYYYMMDD_HHMMSS.dump.enc
 ```
 
 ---
 
-## 4. Disaster Recovery & Restoration Procedures
+## 4. Restore & Verification Procedure
 
-### 4.1 Point-in-Time Recovery via Atlas Dashboard (Preferred)
-1. Log in to the **MongoDB Atlas Console**.
-2. Select **InsightLoop Production Cluster -> Backup**.
-3. Click **Restore -> Point-in-Time Restore**.
-4. Specify the exact UTC timestamp 1 minute prior to the corruption/incident.
-5. Select **Restore to a New Cluster** (e.g. `InsightLoop-Restored-Test`) to inspect data integrity before switching production traffic.
-6. Update `MONGODB_URI` in Render Environment Settings to point to the restored cluster once verified.
-
-### 4.2 Restoring from Cold Backup Archive (`mongorestore`)
-To restore an archive dump into a local or staging environment:
-```bash
-# Drop existing data and restore with atomic index rebuilding
-mongorestore \
-  --uri="mongodb://localhost:27017/InsightLoop_test" \
-  --drop \
-  --gzip \
-  --archive="insightloop_backup_20261028_120000.gz"
-
-# Verify restoration
-node -e "
-import('mongodb').then(async ({ MongoClient }) => {
-  const client = new MongoClient('mongodb://localhost:27017');
-  await client.connect();
-  const count = await client.db('InsightLoop_test').collection('bills').countDocuments();
-  console.log('Restored bills count:', count);
-  await client.close();
-});
-"
-```
+1. **Provision Clean Target Database (PostgreSQL 17)** and decrypt archive:
+   ```bash
+   openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+     -in ssj_erp_YYYYMMDD_HHMMSS.dump.enc \
+     -out restore_target.dump
+   ```
+2. **Restore into Target Database**:
+   ```bash
+   pg_restore \
+     --dbname="$RESTORE_DATABASE_URL_UNPOOLED" \
+     --clean \
+     --if-exists \
+     --no-owner \
+     --no-privileges \
+     restore_target.dump
+   ```
+   *(If restoring via Neon branch/PITR, select the recovery timestamp prior to incident and switch `DATABASE_URL` / `DATABASE_URL_UNPOOLED` to the restored branch.)*
+3. **Verify Integrity After Restore**:
+   - Check startup invariants & schema migrations (`drizzle:migrate` status / boot API health).
+   - Verify record counts (`companies`, `users`, `roles`, `bills`, `inventory_items`, `workers`, `audit_logs`, `whatsapp_connections`).
+   - Run ledger balance check (`GET /api/v1/ledger/reconcile` -> `"ok": true`).
+   - Verify Owner login, staff permission checks, and WhatsApp connection status.
 
 ---
 
-## 5. Restoration Testing & Verification Routine
+## 5. Periodic Recovery Drill Policy
 
-- **Cadence**: Every 30 days.
-- **Procedure**:
-  1. Download the latest daily cold backup from S3.
-  2. Restore archive into an isolated test replica (`InsightLoop_restore_drill`).
-  3. Execute automated schema parity and contract tests:
-     ```bash
-     MONGODB_URI=mongodb://localhost:27017/InsightLoop_restore_drill pnpm test:contracts
-     MONGODB_URI=mongodb://localhost:27017/InsightLoop_restore_drill pnpm test:tenancy
-     ```
-  4. Log test results in the engineering operational log.
+Perform a monthly restore drill into a disposable `_test` or staging database to verify archive readability, decryption keys, `audit_logs` trigger/grant integrity, and ledger reconciliation before deleting old backups.

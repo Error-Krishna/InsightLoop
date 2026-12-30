@@ -87,11 +87,13 @@ describe('M2-M7: WhatsApp Outbound, Inbox, AI Order Intelligence, Notebook, Appr
     companyAId = userA.companyId;
     tokenA = userA.token;
 
-    // Issue a staff-role token for companyA to test RBAC
-    staffTokenA = generateTokens(
-      { _id: new ObjectId(), email: 'staff-a@example.com', name: 'Staff A', role: 'staff' },
-      companyAId
-    ).access;
+    // Issue a worker-role token for companyA to test RBAC
+    const staffUserA = await createTestUser({
+      companyId: companyAId,
+      email: 'staff-a@example.com',
+      role: 'worker',
+    });
+    staffTokenA = staffUserA.token;
 
     const userB = await createTestUser();
     companyBId = userB.companyId;

@@ -15,6 +15,7 @@ import { DashboardService } from '../src/modules/dashboard/dashboard.service.js'
 import { StorageService, validateStoragePath, getMimeType, GridFSStorageDriver } from '../src/modules/storage/storage.service.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { AuthRepository } from '../src/modules/auth/auth.repository.js';
+import { env } from '../src/config/env.js';
 import * as redisModule from '../src/db/redis.js';
 import { setupWebSocketGateway, closeWebSockets, wsEvents } from '../src/ws/gateway.js';
 import { generateTokens, signAccessToken } from '../src/utils/jwt.js';
@@ -688,7 +689,13 @@ describe('Branch Coverage Target Exhaustion Suite', () => {
         expect(res2.user.company_id).toBe(compOnlyId);
 
         // Google login validation: missing credential / id_token
-        await expect(AuthService.googleLogin({})).rejects.toThrow('Missing Google credential.');
+        const prevGoogleLogin = env.AUTH_ALLOW_GOOGLE_LOGIN;
+        env.AUTH_ALLOW_GOOGLE_LOGIN = true;
+        try {
+          await expect(AuthService.googleLogin({})).rejects.toThrow('Missing Google credential.');
+        } finally {
+          env.AUTH_ALLOW_GOOGLE_LOGIN = prevGoogleLogin;
+        }
       } finally {
         await db.collection('user').deleteMany({ email: { $in: [emailStr, emailOnly] } });
         await db.collection('company').deleteMany({ company_id: { $in: [compUuid, compOnlyId] } });

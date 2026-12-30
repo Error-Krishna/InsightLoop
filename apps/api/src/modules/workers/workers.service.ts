@@ -8,7 +8,7 @@ import {
 } from './workers.repository.js';
 import { InventoryRepository } from '../inventory/inventory.repository.js';
 import { getActiveTransactionSession, withOptionalTransaction } from '../../db/transaction.js';
-import { NotFoundError, ValidationError } from '../../utils/errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors.js';
 import { withDistributedLock } from '../../utils/distributedLock.js';
 import { logger } from '../../utils/logger.js';
 import { getAssignmentCommittedQuantity, roundPy } from '@insightloop/shared';
@@ -25,6 +25,7 @@ export interface WorkerInput {
   image_url?: string | null;
   joining_date?: string | Date;
   is_active?: boolean;
+  version?: number;
 }
 
 export interface MaterialInput {
@@ -431,7 +432,16 @@ export class WorkersService {
     const existing = await WorkersRepository.findWorkerById(scope, id);
     if (!existing) throw new NotFoundError('Worker not found.');
 
-    const updateFields: Partial<WorkerDoc> = {
+    const currentVersion = (existing as { version?: number }).version ?? 1;
+    if (data.version !== undefined && Number(data.version) !== currentVersion) {
+      throw new ConflictError(
+        'This worker record was modified by another user. Reload before saving.',
+        'STALE_WRITE_CONFLICT'
+      );
+    }
+
+    const updateFields: Partial<WorkerDoc> & { version?: number } = {
+      version: currentVersion + 1,
       updated_at: new Date(),
     };
 

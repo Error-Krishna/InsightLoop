@@ -15,32 +15,72 @@ describe('Auth Module Integration Suite', () => {
     await clearDatabase();
   });
 
-  it('signs up a new user and company successfully', async () => {
-    const signupData = {
-      name: 'Priya Sharma',
-      email: 'priya@example.com',
-      password: 'StrongPassword123!',
-      company_name: 'Sharma Textiles Ltd',
-      business_type: 'Manufacturing',
-    };
-
-    const res = await request(app)
+  it('disables public signup and supports one-time owner bootstrap for Shiv Shambhu Jute', async () => {
+    const blockedSignup = await request(app)
       .post('/api/v1/auth/signup')
-      .send(signupData);
+      .send({
+        name: 'Public User',
+        email: 'public@example.com',
+        password: 'StrongPassword123!',
+        company_name: 'Public Corp',
+      });
 
-    expect(res.status).toBe(201);
-    expect(res.body.tokens.access).toBeDefined();
-    expect(res.body.tokens.refresh).toBeDefined();
-    expect(res.body.user.email).toBe('priya@example.com');
-    expect(res.body.user.name).toBe('Priya Sharma');
+    expect(blockedSignup.status).toBe(403);
+    expect(blockedSignup.body.code).toBe('PUBLIC_SIGNUP_DISABLED');
 
-    // Duplicate signup with same email must fail
+    const statusBefore = await request(app).get('/api/v1/auth/setup/status');
+    expect(statusBefore.status).toBe(200);
+    expect(statusBefore.body.initialized).toBe(false);
+
+    const bootstrapRes = await request(app)
+      .post('/api/v1/auth/setup/bootstrap')
+      .send({
+        owner_name: 'Priya Sharma',
+        owner_email: 'priya@shivshambhujute.com',
+        owner_username: 'priya_owner',
+        password: 'StrongPassword123!',
+        company_name: 'Shiv Shambhu Jute',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
+      });
+
+    expect(bootstrapRes.status).toBe(201);
+    expect(bootstrapRes.body.tokens.access).toBeDefined();
+    expect(bootstrapRes.body.tokens.refresh).toBeDefined();
+    expect(bootstrapRes.body.user.email).toBe('priya@shivshambhujute.com');
+    expect(bootstrapRes.body.user.role).toBe('owner');
+    expect(bootstrapRes.body.user.company_name).toBe('Shiv Shambhu Jute');
+
+    const statusAfter = await request(app).get('/api/v1/auth/setup/status');
+    expect(statusAfter.status).toBe(200);
+    expect(statusAfter.body.initialized).toBe(true);
+
+    // Subsequent bootstrap attempt must fail
     const dupRes = await request(app)
-      .post('/api/v1/auth/signup')
-      .send(signupData);
+      .post('/api/v1/auth/setup/bootstrap')
+      .send({
+        owner_name: 'Intruder',
+        owner_email: 'intruder@example.com',
+        password: 'StrongPassword123!',
+        company_name: 'Shiv Shambhu Jute',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
+      });
 
-    expect(dupRes.status).toBe(400);
-    expect(dupRes.body.detail).toContain('already registered');
+    expect(dupRes.status).toBe(403);
+    expect(dupRes.body.code).toBe('SETUP_ALREADY_COMPLETED');
+
+    // Login with assigned username works
+    const usernameLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({
+        identifier: 'priya_owner',
+        password: 'StrongPassword123!',
+      });
+    expect(usernameLogin.status).toBe(200);
+    expect(usernameLogin.body.user.email).toBe('priya@shivshambhujute.com');
   });
 
   it('authenticates a registered user with correct credentials and rejects invalid credentials', async () => {

@@ -57,13 +57,16 @@ export interface TestUserContext {
   refreshToken: string;
 }
 
-export async function createTestUser(options: { companyId?: string; email?: string; password?: string } = {}): Promise<TestUserContext> {
+export async function createTestUser(
+  options: { companyId?: string; companyName?: string; email?: string; password?: string; role?: 'owner' | 'admin' | 'accountant' | 'worker' | 'staff' | 'member' } = {}
+): Promise<TestUserContext> {
   const companyId = options.companyId ?? new ObjectId().toString();
   const email = options.email ?? `user_${Date.now()}_${Math.random().toString(36).substring(7)}@example.com`;
   const password = options.password ?? 'ValidPass123!';
   const hashedPassword = hashPassword(password);
   const userId = new ObjectId();
   const compObjectId = typeof companyId === 'string' && ObjectId.isValid(companyId) ? new ObjectId(companyId) : new ObjectId();
+  const role = options.role ?? 'owner';
 
   const companyCol = getCollection('company');
   await companyCol.updateOne(
@@ -72,7 +75,7 @@ export async function createTestUser(options: { companyId?: string; email?: stri
       $setOnInsert: {
         _id: compObjectId,
         company_id: companyId,
-        name: 'Test Company',
+        name: options.companyName ?? 'Test Company',
         business_type: 'Manufacturing',
         created_at: new Date(),
         updated_at: new Date(),
@@ -91,11 +94,14 @@ export async function createTestUser(options: { companyId?: string; email?: stri
     name: 'Test User',
     password: hashedPassword,
     company: compRef,
+    company_id: companyId,
+    role,
+    is_active: true,
     created_at: new Date(),
   });
 
   const { access, refresh } = generateTokens(
-    { _id: userId, email, name: 'Test User' },
+    { _id: userId, email, name: 'Test User', role },
     companyId
   );
 

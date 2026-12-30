@@ -18,6 +18,7 @@ export interface InventoryItemDoc {
   image_url?: string | null;
   sku?: string;
   cost_auto_calculated?: boolean;
+  version?: number;
   created_at?: Date;
   updated_at?: Date;
 }
@@ -27,6 +28,7 @@ export interface WarehouseDoc {
   company_id: string;
   name: string;
   location?: string;
+  version?: number;
   created_at?: Date;
 }
 

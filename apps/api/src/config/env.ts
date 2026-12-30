@@ -81,9 +81,13 @@ export function getEnvSchema(
     ARGON2_PARALLELISM: z.coerce.number().int().min(1).default(1),
     REHASH_PASSWORDS_ON_LOGIN: envBoolSchema(true),
     GOOGLE_CLIENT_ID: isProduction
-      ? z.string({ message: 'GOOGLE_CLIENT_ID is required in production.' }).min(1, 'GOOGLE_CLIENT_ID is required in production.')
-      : z.string().default('mock-google-client-id'),
-    APP_TIME_ZONE: z.string().default('UTC'),
+      ? z.string().optional().default('')
+      : z.string().optional().default('mock-google-client-id'),
+    AUTH_ALLOW_GOOGLE_LOGIN: envBoolSchema(false),
+    BOOTSTRAP_SETUP_TOKEN: z.string().optional().default(''),
+    AUTH_MAX_FAILED_ATTEMPTS: z.coerce.number().int().min(3).max(20).default(5),
+    AUTH_LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+    APP_TIME_ZONE: z.string().default('Asia/Kolkata'),
     AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().default(15 * 60 * 1000),
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().default(10),
     TRUST_PROXY: z.string().default('1'),
@@ -206,8 +210,8 @@ export function validateEnv(raw: NodeJS.ProcessEnv = process.env) {
     if (!parsed.CORS_ORIGIN) {
       throw new Error('CRITICAL CONFIGURATION ERROR: CORS_ORIGIN is required in production.');
     }
-    if (!parsed.GOOGLE_CLIENT_ID) {
-      throw new Error('CRITICAL CONFIGURATION ERROR: GOOGLE_CLIENT_ID is required in production.');
+    if (parsed.AUTH_ALLOW_GOOGLE_LOGIN && !parsed.GOOGLE_CLIENT_ID) {
+      throw new Error('CRITICAL CONFIGURATION ERROR: GOOGLE_CLIENT_ID is required in production when AUTH_ALLOW_GOOGLE_LOGIN=true.');
     }
     if (!parsed.METRICS_TOKEN) {
       throw new Error('CRITICAL CONFIGURATION ERROR: METRICS_TOKEN is required in production.');

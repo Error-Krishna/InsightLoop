@@ -211,33 +211,31 @@
     "useAuth": true
   },
   {
-    "id": "17_invalid_user_email_signup",
-    "description": "User signup with invalid email syntax",
+    "id": "17_public_signup_disabled",
+    "description": "Public signup endpoint is permanently disabled in single-company private mode",
     "endpoint": "/api/v1/auth/signup",
     "method": "POST",
     "payload": {
       "name": "Test User",
       "company": "Test Co",
-      "email": "not-an-email-address",
-      "password": "password123"
+      "email": "external@example.com",
+      "password": "Password123!"
     },
-    "expectedStatus": 400,
-    "expectedErrorSubstring": "Name, email, company, and password are required",
+    "expectedStatus": 403,
+    "expectedErrorSubstring": "Public registration is disabled",
     "useAuth": false
   },
   {
-    "id": "18_short_user_password_signup",
-    "description": "User signup with password less than 6 characters",
-    "endpoint": "/api/v1/auth/signup",
+    "id": "18_invalid_user_login_payload",
+    "description": "User login with missing password",
+    "endpoint": "/api/v1/auth/login",
     "method": "POST",
     "payload": {
-      "name": "Test User",
-      "company": "Test Co",
       "email": "valid@example.com",
-      "password": "123"
+      "password": ""
     },
     "expectedStatus": 400,
-    "expectedErrorSubstring": "Name, email, company, and password are required",
+    "expectedErrorSubstring": "Invalid email or password",
     "useAuth": false
   },
   {

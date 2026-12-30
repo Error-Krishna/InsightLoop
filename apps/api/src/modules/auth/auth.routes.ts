@@ -1,11 +1,33 @@
 import { Router } from 'express';
-import { GoogleLoginSchema, LoginSchema, RefreshTokenSchema, SignupSchema } from '@insightloop/shared';
-import { AuthController } from './auth.controller.js';
-import { asyncHandler } from '../../utils/asyncHandler.js';
-import { validateRequest } from '../../middleware/validate.js';
+import {
+  BootstrapSetupSchema,
+  ChangePasswordSchema,
+  ForgotPasswordSchema,
+  GoogleLoginSchema,
+  LoginSchema,
+  RefreshTokenSchema,
+  ResetPasswordSchema,
+  VerifyTwoFactorSchema,
+} from '@insightloop/shared';
+import { requireAuth } from '../../middleware/auth.js';
 import { authIpRateLimiter, loginBruteForceLimiter } from '../../middleware/rateLimiter.js';
+import { validateRequest } from '../../middleware/validate.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { AuthController } from './auth.controller.js';
 
 export const authRouter = Router();
+
+authRouter.get('/setup/status', asyncHandler(AuthController.setupStatus));
+
+authRouter.post(
+  '/setup/bootstrap',
+  authIpRateLimiter,
+  validateRequest({
+    body: BootstrapSetupSchema,
+    customErrorMessage: 'Valid owner details and strong password are required for initial setup.',
+  }),
+  asyncHandler(AuthController.bootstrap)
+);
 
 authRouter.post(
   '/login',
@@ -18,15 +40,7 @@ authRouter.post(
   asyncHandler(AuthController.login)
 );
 
-authRouter.post(
-  '/signup',
-  authIpRateLimiter,
-  validateRequest({
-    body: SignupSchema,
-    customErrorMessage: 'Name, email, company, and password are required.',
-  }),
-  asyncHandler(AuthController.signup)
-);
+authRouter.post('/signup', authIpRateLimiter, asyncHandler(AuthController.signup));
 
 authRouter.post(
   '/refresh',
@@ -39,6 +53,20 @@ authRouter.post(
 );
 
 authRouter.post(
+  '/forgot-password',
+  authIpRateLimiter,
+  validateRequest({ body: ForgotPasswordSchema }),
+  asyncHandler(AuthController.forgotPassword)
+);
+
+authRouter.post(
+  '/reset-password',
+  authIpRateLimiter,
+  validateRequest({ body: ResetPasswordSchema }),
+  asyncHandler(AuthController.resetPassword)
+);
+
+authRouter.post(
   '/google',
   authIpRateLimiter,
   validateRequest({
@@ -46,4 +74,27 @@ authRouter.post(
     customErrorMessage: 'Invalid or expired Google credential.',
   }),
   asyncHandler(AuthController.google)
+);
+
+authRouter.get('/me', requireAuth, asyncHandler(AuthController.me));
+authRouter.post('/logout', requireAuth, asyncHandler(AuthController.logout));
+authRouter.post('/logout-all', requireAuth, asyncHandler(AuthController.logoutAll));
+authRouter.post(
+  '/change-password',
+  requireAuth,
+  validateRequest({ body: ChangePasswordSchema }),
+  asyncHandler(AuthController.changePassword)
+);
+authRouter.post('/2fa/setup', requireAuth, asyncHandler(AuthController.setupTwoFactor));
+authRouter.post(
+  '/2fa/enable',
+  requireAuth,
+  validateRequest({ body: VerifyTwoFactorSchema }),
+  asyncHandler(AuthController.enableTwoFactor)
+);
+authRouter.post(
+  '/2fa/disable',
+  requireAuth,
+  validateRequest({ body: VerifyTwoFactorSchema }),
+  asyncHandler(AuthController.disableTwoFactor)
 );

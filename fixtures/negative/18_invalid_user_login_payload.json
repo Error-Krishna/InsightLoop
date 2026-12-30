@@ -1,0 +1,13 @@
+{
+  "id": "18_invalid_user_login_payload",
+  "description": "User login with missing password",
+  "endpoint": "/api/v1/auth/login",
+  "method": "POST",
+  "payload": {
+    "email": "valid@example.com",
+    "password": ""
+  },
+  "expectedStatus": 400,
+  "expectedErrorSubstring": "Invalid email or password",
+  "useAuth": false
+}

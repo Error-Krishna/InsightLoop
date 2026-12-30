@@ -90,6 +90,9 @@ function isPublicAuthUrl(url?: string): boolean {
   return (
     url.includes("/auth/login") ||
     url.includes("/auth/signup") ||
+    url.includes("/auth/setup/") ||
+    url.includes("/auth/forgot-password") ||
+    url.includes("/auth/reset-password") ||
     url.includes("/auth/google") ||
     url.includes("/auth/refresh")
   );
@@ -140,6 +143,17 @@ api.interceptors.response.use(
         clearSession();
         redirectToLogin();
       }
+    }
+
+    const errCode = (error.response?.data as { code?: string } | undefined)?.code;
+    if (
+      error.response?.status === 403 &&
+      errCode === "PASSWORD_CHANGE_REQUIRED" &&
+      typeof window !== "undefined" &&
+      window.location &&
+      !window.location.pathname.startsWith("/change-password")
+    ) {
+      window.location.replace("/change-password");
     }
 
     return Promise.reject(error);

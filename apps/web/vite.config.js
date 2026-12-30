@@ -51,6 +51,9 @@ export default defineConfig({
         // bundle small for anyone whose first page isn't the dashboard.
         manualChunks: {
           "vendor-react": ["react", "react-dom", "react-router-dom"],
+          "vendor-query": ["@tanstack/react-query", "axios"],
+          "vendor-forms": ["react-hook-form", "@hookform/resolvers", "zod"],
+          "vendor-icons": ["lucide-react", "sonner"],
           "vendor-charts": ["recharts"],
         },
       },

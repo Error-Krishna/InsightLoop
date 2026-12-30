@@ -1,90 +1,44 @@
-# InsightLoop: Production Security Checklist & Sign-Off Verification
+# Shiv Shambhu Jute ERP: Production Security Checklist
 
 **Document ID:** `docs/security/SECURITY_CHECKLIST.md`  
-**Date:** 2026-11-24  
-**Author:** Staff Security Engineer  
-**Status:** Approved for Production Deployment  
+**Last Updated:** 2026-12-26
 
 ---
 
-## 1. Production Deployment Pre-Flight Checklist
+## 1. Pre-Deployment Security Verification Matrix
 
-Every item in this checklist must be verified before onboarding real customers or connecting live production data.
-
-| Check Category | Verification Item | Required Value / Policy | Verification Command / Check | Verified Status |
-| :--- | :--- | :--- | :--- | :--- |
-| **Authentication** | `JWT_SECRET` Length | Minimum 32 random characters (256-bit entropy) | `echo $JWT_SECRET \| wc -c` | ✅ **VERIFIED** |
-| **Authentication** | `JWT_SECRET` Entropy | Not on known insecure defaults list | Checked by `assertStartupInvariants` | ✅ **VERIFIED** |
-| **Authentication** | Access Token Expiry | $\le 1$ hour | `JWT_ACCESS_EXPIRES_IN=1h` | ✅ **VERIFIED** |
-| **Authentication** | Refresh Token Expiry| $\le 7$ days | `JWT_REFRESH_EXPIRES_IN=7d` | ✅ **VERIFIED** |
-| **Authentication** | Rate Limiting | Active on `/api/v1/auth/*` (10 req / 15 min) | `pnpm --filter @insightloop/api test test/auth_rate_limiting.test.ts` | ✅ **VERIFIED** |
-| **Multi-Tenancy** | Tenant Scope Isolation | 100% of routes enforce `company_id` matching | `pnpm test:tenancy` | ✅ **VERIFIED** |
-| **Multi-Tenancy** | Cross-Tenant IDs | Returns HTTP 404/403 with no leaked payload | `pnpm test:tenancy` | ✅ **VERIFIED** |
-| **Database** | MongoDB Host Safety | Production DB name cannot end with `_test` | Checked by `validateEnv` in production | ✅ **VERIFIED** |
-| **Database** | Unique Indexes | Compound unique indexes on `bills`, `items`, `user` | `apps/api/test/schema_parity.test.ts` | ✅ **VERIFIED** |
-| **Network & CORS** | CORS Whitelist | Restricted strictly to `FRONTEND_ORIGIN` & domains | `apps/api/test/cors.test.ts` | ✅ **VERIFIED** |
-| **Network & CORS** | HTTPS & SSL | Full TLS encryption enforced on Vercel & Render | HTTPS enabled on live domains | ✅ **VERIFIED** |
-| **Network & CORS** | Helmet Headers | Content security & MIME sniffing protection | `apps/api/test/middleware.test.ts` | ✅ **VERIFIED** |
-| **Observability** | Metrics Secret Gate | `/metrics` & `/health/detailed` require Bearer token | `pnpm --filter @insightloop/api test test/root_and_metrics_auth.test.ts` | ✅ **VERIFIED** |
-| **Supply Chain** | Vulnerability Audit | Zero high or critical vulnerabilities | `pnpm audit` | ✅ **VERIFIED** |
-| **File Storage** | Storage Path Traversal | Path traversal sequences (`..`, `/`, `\0`) blocked | `apps/api/test/e1_storage.test.ts` | ✅ **VERIFIED** |
-| **File Storage** | File Size Limit | Memory uploads capped at 10MB | `limits: { fileSize: 10MB }` in Multer (`profile.routes.ts`) | ✅ **VERIFIED** |
-
----
-
-## 2. Secure Secret Generation Procedures
-
-When provisioning production credentials for new environments, use cryptographically secure random number generators:
-
-### 2.1 JWT Signing Key (HMAC-SHA256)
-Generate a 64-character hexadecimal key (256 bits of cryptographic entropy):
-```bash
-openssl rand -hex 32
-```
-*Never use human-readable phrases, dictionary words, or company names.*
-
-### 2.2 Prometheus Metrics Secret Token
-Generate a 64-character secret token for scraping diagnostics:
-```bash
-openssl rand -hex 32
-```
-
-### 2.3 OpenWA Gateway Master Key (If Self-Hosting WhatsApp)
-Generate an isolated master key for the internal WhatsApp bridge:
-```bash
-openssl rand -hex 32
-```
-
----
-
-## 3. Environment Variable Security Matrix
-
-| Variable | Sensitivity Level | Storage Mechanism | Exposure Risk |
+| Category | Requirement | Enforcement Mechanism | Verification |
 | :--- | :--- | :--- | :--- |
-| `NODE_ENV` | Low | Environment / Blueprint | Informational (`production`). |
-| `PORT` | Low | Render Injected | Local network binding. |
-| `MONGODB_URI` | **CRITICAL** | Render Secret Manager | Full database compromise if leaked. Restrict IP access in Atlas to Render egress IPs. |
-| `JWT_SECRET` | **CRITICAL** | Render Secret Manager | Session forgery if leaked. Immediate secret rotation required if compromised. |
-| `METRICS_TOKEN`| High | Render Secret Manager | Unauthorized observability data scraping. |
-| `GOOGLE_CLIENT_ID`| Medium | Render Environment & Vercel Web | OAuth client identifier (publicly identifiable). |
-| `WHATSAPP_ACCESS_TOKEN`| High | Render Secret Manager | Meta Cloud API charges or unauthorized message sending. |
-| `EMAIL_HOST_PASSWORD` | High | Render Secret Manager | SMTP credentials compromise. Use Google App Passwords, not raw account passwords. |
+| **Private Access** | Public registration disabled | `POST /api/v1/auth/signup` -> `403 PUBLIC_SIGNUP_DISABLED`; `/signup` frontend redirects to `/login` | `single_company_rbac_audit.test.ts`, `auth.test.ts`, `test_tenancy_security.mjs` |
+| **Bootstrap Lock** | First-run setup locked post-init | `BOOTSTRAP_SETUP_TOKEN` optional guard; advisory lock; subsequent `/setup/bootstrap` -> `403 SETUP_ALREADY_COMPLETED` | `single_company_rbac_audit.test.ts`, `b10_signup.test.ts` |
+| **Google OAuth** | Off by default; pre-provisioned only | `AUTH_ALLOW_GOOGLE_LOGIN=false` (`403`); when enabled, rejects unknown emails (`403 USER_NOT_PROVISIONED`) and deactivated users | `google_login_security.test.ts`, `auth_deep.test.ts` |
+| **Password Policy & Hashing** | Argon2id + strong complexity | `StrongPasswordSchema` (8+ chars, upper, lower, digit); Argon2id default + legacy PBKDF2 compatibility | `packages/shared`, `auth.test.ts` |
+| **Brute-Force & Lockout** | IP throttling + account lockout | `loginBruteForceLimiter` + per-account `failed_login_attempts` / `locked_until` (`423 Locked`) | `single_company_rbac_audit.test.ts`, `auth_rate_limiting.test.ts` |
+| **Token Rotation & Revocation** | Rotating refresh + immediate deactivation | Session ID (`sid`) + `token_version` (`tv`); refresh reuse revokes session; deactivation invalidates JWT immediately | `b10_signup.test.ts`, `single_company_rbac_audit.test.ts` |
+| **2FA Support** | Optional TOTP + recovery codes | RFC 6238 TOTP (`/auth/2fa/setup|enable|disable`) with encrypted secrets & recovery codes | `single_company_rbac_audit.test.ts` |
+| **Authorization (RBAC)** | Live DB permission enforcement | `requireAuth` + `requirePermission` + `RbacService.resolveEffectiveAuthContext` on REST & WebSockets | `single_company_rbac_audit.test.ts`, `test_tenancy_security.mjs` |
+| **Anti-Escalation** | No self-escalation / Owner guard | Non-Owners cannot grant unheld permissions or assign Owner; last Owner protected; self-role edit blocked (`403`) | `single_company_rbac_audit.test.ts`, `test_tenancy_security.mjs` |
+| **Audit Integrity** | Append-only immutable `audit_logs` | API rejects writes (`405`); PG `trg_audit_logs_immutable` + `REVOKE UPDATE, DELETE` from `insightloop_app`; secrets redacted | `single_company_rbac_audit.test.ts` |
+| **Approval Enforcement** | Uniform approval rules | `ApprovalRulesService` enforced across direct REST invoices/reversals, AI Notebook & WhatsApp Admin Assistant | `single_company_rbac_audit.test.ts` |
+| **Optimistic Concurrency** | Stale overwrite protection | `version` CAS checks (`409 STALE_WRITE_CONFLICT`) on bills, inventory, warehouses & workers; payment delete block | `single_company_rbac_audit.test.ts` |
+| **PostgreSQL Isolation** | Defense-in-depth RLS | `FORCE ROW LEVEL SECURITY` scoped per `withTenantPgSession(companyUuid)` across domain & governance tables | `phase4_postgres_migration.test.ts`, `phase4_postgres_modules.test.ts` |
+| **Observability Gate** | Metrics & detailed health gated | Bearer / `x-metrics-token` required for `/metrics` and `/health/detailed` | `root_and_metrics_auth.test.ts` |
+| **Env & Secrets** | Production secrets & env parity | `assertRuntimeStartupInvariants`; 72-key parity verified across `.env.example` & `render-blueprint.yaml` | `check_render_env_parity.mjs` |
 
 ---
 
-## 4. Incident Escalation & Response Protocol
+## 2. Production Secret Generation
 
-### Severity Levels
-- **P0: Active Security Breach / Data Compromise**
-  - Tenant data leaked across account boundary, arbitrary file execution, or unauthorized administrative takeover.
-  - *Response Time*: Immediate ($< 15$ minutes).
-  - *Action*: Temporarily disable API ingress via Render maintenance mode, rotate `JWT_SECRET` and database credentials, inspect audit logs, patch root cause, and deploy remediated build.
-- **P1: Service Disruption / Authentication Failure**
-  - Users unable to log in, database connection pool exhausted, or critical billing workflow blocked.
-  - *Response Time*: $< 1$ hour.
-- **P2: Non-Critical Security / Compliance Anomaly**
-  - Elevated rate-limiting triggers, malformed request spikes, or low-severity dependency advisory.
-  - *Response Time*: $< 24$ hours.
+```bash
+# JWT Signing Key (256-bit+)
+openssl rand -hex 32
 
-### Secret Rotation Procedure
-If `JWT_SECRET` or `MONGODB_URI` is suspected of being compromised, execute the operational secret rotation runbook in [`docs/runbooks/secret_rotation.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/runbooks/secret_rotation.md).
+# Metrics Token
+openssl rand -hex 32
+
+# First-Run Bootstrap Setup Token (unset/remove after initial Owner creation)
+openssl rand -hex 24
+
+# Meta WhatsApp Token Encryption Key (32+ chars)
+openssl rand -hex 32
+```

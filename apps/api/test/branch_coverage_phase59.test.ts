@@ -11,7 +11,8 @@ import { BillsService } from '../src/modules/bills/bills.service.js';
 import { BillPdfService, BillPdfRenderError } from '../src/modules/bills/pdf.service.js';
 import { DashboardService } from '../src/modules/dashboard/dashboard.service.js';
 import { DashboardRepository } from '../src/modules/dashboard/dashboard.repository.js';
-import { setupWebSocketGateway } from '../src/ws/gateway.js';
+import { setupWebSocketGateway, closeWebSockets } from '../src/ws/gateway.js';
+import { RbacRepository } from '../src/modules/rbac/rbac.repository.js';
 import { generateTokens } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/crypto.js';
 import { ValidationError, NotFoundError } from '../src/utils/errors.js';
@@ -48,9 +49,6 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
   });
 
   afterAll(async () => {
-    if (server) {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
     if (db) {
       await db.collection('company').deleteMany({ company_id: companyId });
       await db.collection('bills').deleteMany({ company_id: companyId });
@@ -58,6 +56,11 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
       await db.collection('workers').deleteMany({ company_id: companyId });
       await db.collection('material_assignments').deleteMany({ company_id: companyId });
       await db.collection('pay_records').deleteMany({ company_id: companyId });
+    }
+    closeWebSockets(1001, 'Test teardown');
+    if (server) {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 
@@ -360,13 +363,15 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
         });
 
         const noCompToken = generateTokens({ _id: noCompUserId, email: noCompEmail, name: 'NoComp' }, '').access;
+        const spyNoPrimaryWs59 = vi.spyOn(RbacRepository, 'getPrimaryCompany').mockResolvedValueOnce(null);
         ws.send(JSON.stringify({ token: noCompToken }));
 
         const errReply = await new Promise<any>((resolve) => {
           ws.once('message', (d) => resolve(JSON.parse(d.toString())));
         });
+        spyNoPrimaryWs59.mockRestore();
         expect(errReply.type).toBe('error');
-        expect(errReply.content).toContain('No company');
+        expect(errReply.content).toContain('User not found or deactivated.');
 
         // Connect another unauthenticated WS and send token for deactivated / non-existent user
         const ws2 = new WebSocket(`ws://127.0.0.1:${wsPort}/ws/ai-assistant/`);
@@ -385,6 +390,7 @@ describe('Phase 5.9 Missing Branch Coverage Suite', () => {
         expect(errReply2.content).toContain('User not found or deactivated');
         ws2.close();
       } finally {
+        ws.close();
         await db.collection('user').deleteOne({ _id: noCompUserId });
       }
     });

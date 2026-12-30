@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
+import { Link, UNSAFE_NavigationContext } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Card from "../../components/Card";
 import api from "../../lib/api";
+import { clearSession, getCurrentUser, updateStoredUser } from "../../lib/auth";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 
 interface ProfileValues {
@@ -44,11 +46,17 @@ const initialFiles: ProfileFiles = {
 };
 
 function ProfilePage() {
+  const navCtx = useContext(UNSAFE_NavigationContext);
+  const inRouter = Boolean(navCtx);
   const queryClient = useQueryClient();
   const tenantKey = getTenantCacheKey();
+  const currentUser = getCurrentUser();
   const [values, setValues] = useState<ProfileValues>(initialValues);
   const [files, setFiles] = useState<ProfileFiles>(initialFiles);
   const [saving, setSaving] = useState(false);
+  const [twoFaSecret, setTwoFaSecret] = useState<string | null>(null);
+  const [twoFaCode, setTwoFaCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   const profileQuery = useQuery({
     queryKey: queryKeys.profile.current(tenantKey),
@@ -241,6 +249,161 @@ function ProfilePage() {
             </button>
           </div>
         </form>
+      </Card>
+
+      {/* Account Security & 2FA */}
+      <Card className="p-6 md:p-8 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Account Security & Two-Factor Auth</h2>
+            <p className="text-xs text-slate-500">
+              Manage your password, active sessions across devices, and optional TOTP two-factor authentication.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {inRouter ? (
+              <Link
+                to="/change-password"
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Change Password
+              </Link>
+            ) : (
+              <a
+                href="/change-password"
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Change Password
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.post("/auth/logout-all/");
+                  clearSession();
+                  toast.success("Logged out from all devices.");
+                  if (navCtx?.navigator) navCtx.navigator.replace("/login");
+                  else window.location.replace("/login");
+                } catch {
+                  toast.error("Failed to revoke all sessions");
+                }
+              }}
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              Logout All Devices
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {currentUser?.two_factor_enabled ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+              <div>
+                <p className="text-sm font-bold text-emerald-900">Two-Factor Authentication is Enabled</p>
+                <p className="text-xs text-emerald-700">Enter a current 6-digit code to disable 2FA.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="6-digit code"
+                  value={twoFaCode}
+                  onChange={(e) => setTwoFaCode(e.target.value)}
+                  className="w-32 rounded-xl border border-emerald-200 bg-white px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await api.post("/auth/2fa/disable/", { code: twoFaCode });
+                      if (currentUser) updateStoredUser({ ...currentUser, two_factor_enabled: false });
+                      setTwoFaCode("");
+                      toast.success("2FA disabled");
+                    } catch {
+                      toast.error("Invalid verification code");
+                    }
+                  }}
+                  className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  Disable 2FA
+                </button>
+              </div>
+            </div>
+          ) : twoFaSecret ? (
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
+              <p className="text-xs font-semibold text-slate-800">
+                Add this secret key to your authenticator app (Google Authenticator / Authy / 1Password):
+              </p>
+              <code className="block rounded-xl bg-white px-3 py-2 text-xs font-mono text-indigo-700 border border-indigo-100">
+                {twoFaSecret}
+              </code>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Enter 6-digit code"
+                  value={twoFaCode}
+                  onChange={(e) => setTwoFaCode(e.target.value)}
+                  className="w-40 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const { data } = await api.post<{ enabled: boolean; recovery_codes: string[] }>(
+                        "/auth/2fa/enable/",
+                        { code: twoFaCode }
+                      );
+                      setRecoveryCodes(data.recovery_codes);
+                      setTwoFaSecret(null);
+                      setTwoFaCode("");
+                      if (currentUser) updateStoredUser({ ...currentUser, two_factor_enabled: true });
+                      toast.success("2FA enabled! Save your recovery codes.");
+                    } catch {
+                      toast.error("Invalid verification code");
+                    }
+                  }}
+                  className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white"
+                >
+                  Verify & Enable
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Two-Factor Authentication (TOTP)</p>
+                <p className="text-xs text-slate-500">Protect your account with an authenticator app code on login.</p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const { data } = await api.post<{ secret: string }>("/auth/2fa/setup/");
+                    setTwoFaSecret(data.secret);
+                  } catch {
+                    toast.error("Could not start 2FA setup");
+                  }
+                }}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                Enable 2FA
+              </button>
+            </div>
+          )}
+
+          {recoveryCodes && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-2">
+              <p className="font-bold">Save these one-time 2FA recovery codes safely:</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+                {recoveryCodes.map((c) => (
+                  <span key={c} className="rounded bg-white px-2 py-1 border border-amber-200 text-center">
+                    {c}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </Card>
     </div>
   );

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import Card from "../../components/Card";
 import { WhatsAppInDevBadge, useWhatsAppFeatureStatus } from "../../components/WhatsAppStatusBanner";
 import api from "../../lib/api";
-import { getCurrentUser } from "../../lib/auth";
+import { getCurrentUser, userHasPermission } from "../../lib/auth";
 import { getTenantCacheKey, queryKeys, withQueryBoundary } from "../../lib/queryClient";
 
 interface SettingToggleConfig {
@@ -41,7 +41,7 @@ function SettingsPage() {
   const tenantKey = getTenantCacheKey();
   const user = getCurrentUser();
   const userRole = user?.role ?? "owner";
-  const canEditWorkspaceSettings = userRole === "owner" || userRole === "admin";
+  const canEditWorkspaceSettings = userHasPermission("settings.edit", "all", user);
   const { isInDevelopment: isWhatsAppInDev, connection: waConnection } = useWhatsAppFeatureStatus();
 
   const [draftSettings, setDraftSettings] = useState<Record<string, boolean> | null>(null);

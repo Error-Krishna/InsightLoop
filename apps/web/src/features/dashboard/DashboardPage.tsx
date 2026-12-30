@@ -63,6 +63,7 @@ interface DashboardState {
   topWorkers: TopWorkerItem[];
   billsCount: number;
   billsChange: number | null;
+  financialRestricted?: boolean;
 }
 
 const EMPTY_DATA: DashboardState = {
@@ -73,6 +74,7 @@ const EMPTY_DATA: DashboardState = {
   topWorkers: [],
   billsCount: 0,
   billsChange: null,
+  financialRestricted: false,
 };
 
 function EmptyState({ message }: { message: string }) {
@@ -151,6 +153,8 @@ function normalizeDashboardOverview(raw: Record<string, unknown> | null | undefi
           ? Number(raw.billsChange)
           : null
         : prev.billsChange,
+    financialRestricted:
+      raw.financial_restricted !== undefined ? Boolean(raw.financial_restricted) : prev.financialRestricted,
   };
 }
 
@@ -217,24 +221,34 @@ function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {data.financialRestricted && (
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs font-medium text-indigo-800">
+          Operational workspace view: Revenue, profit, and payroll totals are hidden for your role.
+        </div>
+      )}
+
       {/* KPI row */}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard
-          title="Total Revenue"
-          value={`₹${Number(data.summary?.total_revenue || 0).toLocaleString("en-IN")}`}
-          trend={data.summary?.revenue_change}
-          data={profitSeries}
-          color="#4F6BF5"
-          icon={<IndianRupee className="h-4 w-4 text-[#4F6BF5]" />}
-        />
-        <MetricCard
-          title="Total Profit"
-          value={`₹${Number(data.summary?.total_profit || 0).toLocaleString("en-IN")}`}
-          trend={data.summary?.profit_change}
-          data={profitSeries}
-          color="#10B981"
-          icon={<Activity className="h-4 w-4 text-emerald-500" />}
-        />
+      <div className={`grid gap-4 md:grid-cols-2 ${data.financialRestricted ? "xl:grid-cols-2" : "xl:grid-cols-4"}`}>
+        {!data.financialRestricted && (
+          <>
+            <MetricCard
+              title="Total Revenue"
+              value={`₹${Number(data.summary?.total_revenue || 0).toLocaleString("en-IN")}`}
+              trend={data.summary?.revenue_change}
+              data={profitSeries}
+              color="#4F6BF5"
+              icon={<IndianRupee className="h-4 w-4 text-[#4F6BF5]" />}
+            />
+            <MetricCard
+              title="Total Profit"
+              value={`₹${Number(data.summary?.total_profit || 0).toLocaleString("en-IN")}`}
+              trend={data.summary?.profit_change}
+              data={profitSeries}
+              color="#10B981"
+              icon={<Activity className="h-4 w-4 text-emerald-500" />}
+            />
+          </>
+        )}
         <MetricCard
           title="Active Workers"
           value={Number(data.summary?.active_workers || 0).toLocaleString()}

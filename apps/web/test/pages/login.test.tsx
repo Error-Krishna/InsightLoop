@@ -10,31 +10,35 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
 }));
 
-describe("LoginPage - Lifecycle States", () => {
+describe("LoginPage - Private Auth Lifecycle States", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(api, "get").mockResolvedValue({
+      data: { initialized: true, company_name: "Shiv Shambhu Jute", google_login_enabled: false },
+    });
   });
 
-  it("loading / initial state renders email, password fields and sign in button", () => {
+  it("loading / initial state renders identifier and password fields without signup link", () => {
     render(
       <MemoryRouter>
         <LoginPage />
       </MemoryRouter>
     );
-    expect(screen.getByRole("heading", { name: /Sign in to InsightLoop/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Email/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Staff Sign In/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Email or Username/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Sign in/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sign In/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Create one/i })).not.toBeInTheDocument();
   });
 
-  it("empty state disables or prompts when submitted empty", async () => {
+  it("empty state initializes fields empty", () => {
     render(
       <MemoryRouter>
         <LoginPage />
       </MemoryRouter>
     );
-    const email = screen.getByLabelText(/Email/i);
-    expect(email).toHaveValue("");
+    expect(screen.getByLabelText(/Email or Username/i)).toHaveValue("");
+    expect(screen.getByLabelText(/Password/i)).toHaveValue("");
   });
 
   it("error state handles 401 invalid credentials with toast error", async () => {
@@ -48,20 +52,27 @@ describe("LoginPage - Lifecycle States", () => {
       </MemoryRouter>
     );
 
-    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: "alice@company-a.com" } });
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), {
+      target: { value: "alice.staff" },
+    });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "wrongpass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Sign in/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Sign In/i }));
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("Invalid email or password");
     });
   });
 
-  it("success state authenticates and redirects user", async () => {
+  it("success state authenticates with username or email", async () => {
     vi.spyOn(api, "post").mockResolvedValueOnce({
       data: {
         tokens: { access: "access-token-123", refresh: "refresh-token-123" },
-        user: { id: "user-1", email: "alice@company-a.com", name: "Alice" },
+        user: {
+          id: "user-1",
+          email: "alice@shivshambhujute.com",
+          name: "Alice",
+          company_id: "comp-1",
+        },
       },
     });
 
@@ -71,14 +82,16 @@ describe("LoginPage - Lifecycle States", () => {
       </MemoryRouter>
     );
 
-    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: "alice@company-a.com" } });
-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "password123" } });
-    fireEvent.click(screen.getByRole("button", { name: /Sign in/i }));
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), {
+      target: { value: "alice.staff" },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "Password123" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sign In/i }));
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith(
         expect.stringContaining("/auth/login/"),
-        expect.objectContaining({ email: "alice@company-a.com" })
+        expect.objectContaining({ identifier: "alice.staff" })
       );
     });
   });

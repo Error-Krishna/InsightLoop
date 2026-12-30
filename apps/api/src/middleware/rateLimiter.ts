@@ -178,8 +178,13 @@ export function loginBruteForceLimiter(req: Request, res: Response, next: NextFu
     const maxAttempts = env.AUTH_RATE_LIMIT_MAX_ATTEMPTS;
     const clientIp = getClientIp(req);
     const reqBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : undefined;
-    const rawEmail = typeof reqBody?.email === 'string' ? reqBody.email : '';
-    const email = rawEmail.trim().toLowerCase();
+    const rawIdentifier =
+      typeof reqBody?.identifier === 'string' && reqBody.identifier.trim()
+        ? reqBody.identifier
+        : typeof reqBody?.email === 'string'
+        ? reqBody.email
+        : '';
+    const email = rawIdentifier.trim().toLowerCase();
     const now = Date.now();
 
     if (!email) {

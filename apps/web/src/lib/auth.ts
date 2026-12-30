@@ -1,10 +1,18 @@
+import { hasEffectivePermission, type PermissionKey } from "@insightloop/shared";
+
 export interface User {
   id: string;
   name: string;
   email: string;
+  username?: string;
   company_id: string;
   company_name?: string;
   role?: string;
+  roles?: string[];
+  permissions?: string[];
+  is_owner?: boolean;
+  must_change_password?: boolean;
+  two_factor_enabled?: boolean;
 }
 
 export interface SessionData {
@@ -45,6 +53,11 @@ export function setSession({ access, refresh, user }: SessionData): void {
   if (prevIdentity !== nextIdentity) {
     notifySessionChange();
   }
+}
+
+export function updateStoredUser(user: User): void {
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  notifySessionChange();
 }
 
 export function clearSession(): void {
@@ -99,4 +112,21 @@ export function isAuthenticated(): boolean {
 
 export function getCompanyId(): string {
   return getCurrentUser()?.company_id ?? "";
+}
+
+export function userHasPermission(
+  required: PermissionKey | readonly PermissionKey[],
+  matchMode: "all" | "any" = "all",
+  user: User | null = getCurrentUser()
+): boolean {
+  if (!user) return false;
+  if (user.is_owner || user.role === "owner" || user.roles?.includes("owner")) {
+    return true;
+  }
+  if (Array.isArray(user.permissions)) {
+    return hasEffectivePermission(user.permissions, required, matchMode);
+  }
+  // Legacy fallback if permissions array wasn't hydrated yet
+  if (user.role === "admin") return true;
+  return false;
 }

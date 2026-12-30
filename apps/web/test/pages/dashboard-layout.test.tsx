@@ -4,19 +4,23 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import DashboardLayout from "../../src/features/dashboard/DashboardLayout";
 import * as auth from "../../src/lib/auth";
+import api from "../../src/lib/api";
 
 describe("DashboardLayout - Lifecycle States", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(api, "post").mockResolvedValue({ data: {} });
   });
 
   it("loading / initial state renders navigation sidebar, header, and user avatar", () => {
     vi.spyOn(auth, "getCurrentUser").mockReturnValue({
       id: "u-1",
-      email: "alice@company-a.com",
-      name: "Alice Admin",
+      email: "owner@shivshambhujute.com",
+      name: "Deepak Goyal",
       company_id: "c-1",
-      company_name: "Acme Textiles",
+      company_name: "Shiv Shambhu Jute",
+      role: "owner",
+      is_owner: true,
     });
 
     render(
@@ -29,8 +33,8 @@ describe("DashboardLayout - Lifecycle States", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getAllByText("InsightLoop").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Alice Admin").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Shiv Shambhu Jute").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Deepak Goyal").length).toBeGreaterThan(0);
     expect(screen.getByText("Dashboard Child Content")).toBeInTheDocument();
   });
 
@@ -47,7 +51,7 @@ describe("DashboardLayout - Lifecycle States", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getAllByText("Company").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Shiv Shambhu Jute").length).toBeGreaterThan(0);
     expect(screen.getByText("Empty User Child")).toBeInTheDocument();
   });
 
@@ -55,10 +59,11 @@ describe("DashboardLayout - Lifecycle States", () => {
     const clearSpy = vi.spyOn(auth, "clearSession");
     vi.spyOn(auth, "getCurrentUser").mockReturnValue({
       id: "u-1",
-      email: "alice@company-a.com",
-      name: "Alice Admin",
+      email: "owner@shivshambhujute.com",
+      name: "Deepak Goyal",
       company_id: "c-1",
-      company_name: "Acme Textiles",
+      company_name: "Shiv Shambhu Jute",
+      role: "owner",
     });
 
     render(
@@ -77,27 +82,29 @@ describe("DashboardLayout - Lifecycle States", () => {
     expect(clearSpy).toHaveBeenCalled();
   });
 
-  it("success state renders sub-navigation and child route outlets", () => {
+  it("success state filters navigation by permissions and renders child route outlets", () => {
     vi.spyOn(auth, "getCurrentUser").mockReturnValue({
-      id: "u-1",
-      email: "alice@company-a.com",
-      name: "Alice Admin",
+      id: "u-2",
+      email: "worker@shivshambhujute.com",
+      name: "Ramesh Worker",
       company_id: "c-1",
-      company_name: "Acme Textiles",
+      company_name: "Shiv Shambhu Jute",
+      role: "worker",
+      permissions: ["dashboard.view", "production.view", "inventory.view"],
     });
 
-
     render(
-      <MemoryRouter initialEntries={["/bills/kacha"]}>
+      <MemoryRouter initialEntries={["/inventory/raw"]}>
         <Routes>
           <Route element={<DashboardLayout />}>
-            <Route path="/bills/kacha" element={<div>Active Bill Page</div>} />
+            <Route path="/inventory/raw" element={<div>Worker Inventory</div>} />
           </Route>
         </Routes>
       </MemoryRouter>
     );
 
-    expect(screen.getByText("Active Bill Page")).toBeInTheDocument();
-    expect(screen.getAllByText("Bills").length).toBeGreaterThan(0);
+    expect(screen.getByText("Worker Inventory")).toBeInTheDocument();
+    expect(screen.queryByText("Staff Accounts")).not.toBeInTheDocument();
+    expect(screen.queryByText("Audit Trail")).not.toBeInTheDocument();
   });
 });

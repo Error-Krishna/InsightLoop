@@ -1,6 +1,9 @@
-import { ProfileRepository } from './profile.repository.js';
-import { ForbiddenError, UnauthorizedError } from '../../utils/errors.js';
+import { hasEffectivePermission } from '@insightloop/shared';
+import type { EffectiveAuthContext } from '../../types/express.js';
 import type { TenantScope } from '../../types/tenant.js';
+import { ForbiddenError, UnauthorizedError } from '../../utils/errors.js';
+import { AuditService } from '../audit/audit.service.js';
+import { ProfileRepository } from './profile.repository.js';
 
 export interface UpdateProfileInput {
   name?: string;
@@ -19,6 +22,10 @@ export interface UpdateProfileInput {
   logo_url?: string;
   stamp_url?: string;
   signature_url?: string;
+  timezone?: string;
+  currency?: string;
+  invoice_prefix?: string;
+  financial_year_start_month?: number;
 }
 
 export interface UpdateSettingsInput {
@@ -35,11 +42,19 @@ export interface UpdateSettingsInput {
 }
 
 export class ProfileService {
-  static async getProfile(userId: string, scope: TenantScope) {
+  static async getProfile(userId: string, scope: TenantScope, authCtx?: EffectiveAuthContext) {
     const user = await ProfileRepository.getUserById(userId);
     if (!user) throw new UnauthorizedError('User not found.', 'user_not_found');
 
     const company = await ProfileRepository.getCompany(scope);
+    const canViewFinancialCompanyDetails =
+      !authCtx ||
+      authCtx.isOwner ||
+      hasEffectivePermission(
+        authCtx.permissions,
+        ['company_profile.view', 'bills.view', 'invoices.view', 'financial_ledger.view'],
+        'any'
+      );
 
     return {
       user: {
@@ -57,20 +72,26 @@ export class ProfileService {
             address: company.address ?? null,
             email: company.email ?? null,
             phone: company.phone ?? null,
-            gst_number: company.gst_number ?? null,
+            gst_number: canViewFinancialCompanyDetails ? (company.gst_number ?? null) : null,
             logo_url: company.logo_url ?? null,
-            stamp_url: company.stamp_url ?? null,
-            signature_url: company.signature_url ?? null,
-            bank_account_number: company.bank_account_number ?? null,
-            ifsc_code: company.ifsc_code ?? null,
-            bank_name: company.bank_name ?? null,
-            branch_name: company.branch_name ?? null,
+            stamp_url: canViewFinancialCompanyDetails ? (company.stamp_url ?? null) : null,
+            signature_url: canViewFinancialCompanyDetails ? (company.signature_url ?? null) : null,
+            bank_account_number: canViewFinancialCompanyDetails ? (company.bank_account_number ?? null) : null,
+            ifsc_code: canViewFinancialCompanyDetails ? (company.ifsc_code ?? null) : null,
+            bank_name: canViewFinancialCompanyDetails ? (company.bank_name ?? null) : null,
+            branch_name: canViewFinancialCompanyDetails ? (company.branch_name ?? null) : null,
           }
         : null,
     };
   }
 
-  static async updateProfile(userId: string, scope: TenantScope, data: UpdateProfileInput, actorRole = 'owner') {
+  static async updateProfile(
+    userId: string,
+    scope: TenantScope,
+    data: UpdateProfileInput,
+    actorRole = 'owner',
+    authCtx?: EffectiveAuthContext
+  ) {
     const userUpdate: Record<string, unknown> = {};
     if (data.name !== undefined) userUpdate.name = data.name;
     if (data.phone !== undefined) userUpdate.phone = data.phone;
@@ -96,13 +117,31 @@ export class ProfileService {
     if (data.signature_url !== undefined) companyUpdate.signature_url = data.signature_url;
 
     if (Object.keys(companyUpdate).length > 0) {
-      if (actorRole !== 'owner' && actorRole !== 'admin') {
-        throw new ForbiddenError('Only a workspace owner or admin may modify company profile settings.');
+      const canEditCompany =
+        actorRole === 'owner' ||
+        actorRole === 'admin' ||
+        authCtx?.isOwner ||
+        authCtx?.permissions.has('company_profile.edit');
+      if (!canEditCompany) {
+        throw new ForbiddenError('You do not have permission to modify company profile settings.');
       }
+      const prevCompany = await ProfileRepository.getCompany(scope);
       await ProfileRepository.updateCompany(scope, companyUpdate);
+      await AuditService.record({
+        scope,
+        actorUserId: authCtx?.userId ?? userId,
+        actorEmail: authCtx?.email ?? prevCompany?.email ?? 'system',
+        actorName: authCtx?.name ?? null,
+        action: 'UPDATE',
+        module: 'company_profile',
+        entityType: 'company',
+        entityId: scope.companyId ?? null,
+        previousValues: prevCompany,
+        newValues: companyUpdate,
+      });
     }
 
-    return this.getProfile(userId, scope);
+    return this.getProfile(userId, scope, authCtx);
   }
 
   static async getSettings(userId: string, scope: TenantScope) {
@@ -123,7 +162,12 @@ export class ProfileService {
     };
   }
 
-  static async updateSettings(userId: string, scope: TenantScope, data: UpdateSettingsInput) {
+  static async updateSettings(
+    userId: string,
+    scope: TenantScope,
+    data: UpdateSettingsInput,
+    authCtx?: EffectiveAuthContext
+  ) {
     const currentSettings = await this.getSettings(userId, scope);
 
     const newWorkspaceSettings = {
@@ -150,6 +194,19 @@ export class ProfileService {
 
     await ProfileRepository.updateUser(userId, {
       notifications: newNotifications,
+    });
+
+    await AuditService.record({
+      scope,
+      actorUserId: authCtx?.userId ?? userId,
+      actorEmail: authCtx?.email ?? 'system',
+      actorName: authCtx?.name ?? null,
+      action: 'UPDATE',
+      module: 'settings',
+      entityType: 'workspace_settings',
+      entityId: scope.companyId ?? null,
+      previousValues: currentSettings.workspace_settings,
+      newValues: newWorkspaceSettings,
     });
 
     return {

@@ -1,51 +1,49 @@
 /**
- * Multi-Tenancy Security Isolation Sweep
+ * Single-Company Private Security & RBAC Isolation Sweep
  *
- * Verifies that Company B is strictly prohibited from accessing, mutating,
- * converting, or deleting any assets owned by Company A across all modules.
- * Every cross-tenant access MUST return 403 Forbidden or 404 Not Found.
+ * Verifies:
+ * 1. Public SaaS registration (/auth/signup) is permanently blocked (403).
+ * 2. Owner bootstrap initializes Shiv Shambhu Jute once and locks subsequent setup calls (403).
+ * 3. Granular RBAC prevents privilege escalation and unauthorized access across Owner, Admin,
+ *    Accountant, and Worker accounts, including pricing/financial redaction for Workers.
+ * 4. Audit logs are append-only (405 on writes) and accessible only to authorized roles.
+ * 5. Account deactivation immediately invalidates live Bearer tokens (401).
  */
 
-import { spawnSync, execSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, "..");
+const ROOT = path.resolve(__dirname, '..');
 
-process.env.NODE_ENV = process.env.NODE_ENV || "test";
-process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/InsightLoop_test";
-process.env.MONGODB_DB_NAME = "InsightLoop_test";
-process.env.REDIS_URL = process.env.REDIS_URL || "";
+process.env.NODE_ENV = process.env.NODE_ENV || 'test';
+const PG_TEST_URL =
+  process.env.TEST_DATABASE_URL ||
+  process.env.DATABASE_URL ||
+  'postgresql://insightloop_app:insightloop_dev_pw@127.0.0.1:5432/insightloop_test';
 
-let NODE_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:4000";
-const MONGODB_URI = process.env.MONGODB_URI;
-
-let server = null;
-let closeMongoDb = null;
-
-if (!MONGODB_URI.endsWith("_test") && !MONGODB_URI.includes("InsightLoop_test")) {
-  console.error("FATAL: Refusing to run tenancy security tests on non-test DB:", MONGODB_URI);
+if (!PG_TEST_URL.endsWith('_test') && !PG_TEST_URL.includes('_test?')) {
+  console.error('FATAL: Refusing to run security sweep on non-test PostgreSQL DB:', PG_TEST_URL);
   process.exit(1);
 }
 
-async function isServerRunning(url) {
-  try {
-    const res = await fetch(`${url}/health`, { method: "GET", signal: AbortSignal.timeout(1000) });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+process.env.DATABASE_URL = PG_TEST_URL;
+process.env.DB_BACKEND = 'postgres';
+process.env.REDIS_URL = process.env.REDIS_URL || '';
+
+let NODE_BASE_URL = process.env.API_BASE_URL || '';
+let server = null;
 
 async function request(endpoint, options = {}) {
   const url = `${NODE_BASE_URL}/api/v1${endpoint}`;
   const res = await fetch(url, {
     ...options,
     headers: {
-      "Content-Type": "application/json",
+      'Content-Type': 'application/json',
       ...(options.headers || {}),
     },
   });
@@ -58,260 +56,277 @@ async function request(endpoint, options = {}) {
   return { status: res.status, headers: res.headers, body };
 }
 
-async function run() {
-  const running = await isServerRunning(NODE_BASE_URL);
-  if (!running && !process.env.API_BASE_URL) {
-    console.log("No running server detected on 4000. Spinning up ephemeral in-process Node API server for testing...");
-    const distAppPath = path.resolve(ROOT, "apps/api/dist/app.js");
-    if (!fs.existsSync(distAppPath)) {
-      console.log("Building API dist bundle before starting ephemeral server...");
-      execSync("pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build", {
-        cwd: ROOT,
-        stdio: "inherit",
-      });
+async function cleanPgTestDb() {
+  const postgresMod = await import('../apps/api/node_modules/postgres/src/index.js');
+  const postgres = postgresMod.default;
+  const adminCandidates = [
+    process.env.TEST_PG_ADMIN_URL,
+    `postgresql://${os.userInfo().username}@127.0.0.1:5432/insightloop_test`,
+    'postgresql://postgres:postgres@127.0.0.1:5432/insightloop_test',
+  ].filter(Boolean);
+
+  for (const url of adminCandidates) {
+    const adminSql = postgres(url, { max: 1 });
+    try {
+      await adminSql.unsafe('TRUNCATE TABLE audit_logs CASCADE');
+      break;
+    } catch {
+      // try next admin candidate
+    } finally {
+      await adminSql.end({ timeout: 2 });
     }
+  }
 
-    const { connectMongo, closeMongo } = await import("../apps/api/dist/db/mongo.js");
-    const { app } = await import("../apps/api/dist/app.js");
+  const { withSystemBypassRls } = await import('../apps/api/dist/db/postgres.js');
+  const { sql } = await import('../apps/api/node_modules/drizzle-orm/index.js');
+  await withSystemBypassRls(async (tx) => {
+    for (const table of [
+      'approval_rules',
+      'login_history',
+      'password_reset_tokens',
+      'user_sessions',
+      'user_roles',
+      'roles',
+      'system_settings',
+      'bill_shipments',
+      'bill_costs',
+      'bill_payments',
+      'bill_line_items',
+      'bills',
+      'inventory_items',
+      'warehouses',
+      'workers',
+      'company_sequences',
+      'company_memberships',
+      'users',
+      'companies',
+    ]) {
+      await tx.execute(sql.raw(`DELETE FROM ${table}`));
+    }
+  });
+}
 
-    closeMongoDb = closeMongo;
-    await connectMongo(MONGODB_URI, "InsightLoop_test");
+async function run() {
+  const distAppPath = path.resolve(ROOT, 'apps/api/dist/app.js');
+  if (!fs.existsSync(distAppPath)) {
+    console.log('Building shared & API bundles before security sweep...');
+    execSync('pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build', {
+      cwd: ROOT,
+      stdio: 'inherit',
+    });
+  }
+
+  const { connectPostgres, closePostgres } = await import('../apps/api/dist/db/postgres.js');
+  const { app } = await import('../apps/api/dist/app.js');
+
+  await connectPostgres();
+  await cleanPgTestDb();
+
+  if (!NODE_BASE_URL) {
     server = app.listen(0);
-    await new Promise((resolve) => server.once("listening", resolve));
+    await new Promise((resolve) => server.once('listening', resolve));
     const port = server.address().port;
     NODE_BASE_URL = `http://127.0.0.1:${port}`;
-    console.log(`Ephemeral server listening on ${NODE_BASE_URL}\n`);
   }
 
-  console.log("=======================================================");
-  console.log("INSIGHTLOOP MULTI-TENANCY ISOLATION SECURITY SWEEP");
+  console.log('=======================================================');
+  console.log('SHIV SHAMBHU JUTE SINGLE-COMPANY SECURITY & RBAC SWEEP');
   console.log(`Target: ${NODE_BASE_URL}/api/v1`);
-  console.log("=======================================================");
-
-  // 1. Re-seed test DB
-  console.log("--- 1. Resetting test DB with deterministic seed ---");
-  const seedProc = spawnSync("npx", ["tsx", "scripts/seed.ts"], {
-    cwd: ROOT,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      MONGODB_URI,
-      MONGODB_DB_NAME: "InsightLoop_test",
-    },
-  });
-  if (seedProc.status !== 0) {
-    console.error("Seeding failed:", seedProc.stderr);
-    process.exit(1);
-  }
-  console.log("Test database seeded successfully.\n");
-
-  // 2. Authenticate Alice (Company A) and Bob (Company B)
-  const loginA = await request("/auth/login/", {
-    method: "POST",
-    body: JSON.stringify({ email: "alice@company-a.com", password: "password123" }),
-  });
-  if (loginA.status !== 200) throw new Error("Failed to authenticate User A: " + JSON.stringify(loginA.body));
-  const tokenA = loginA.body.tokens?.access || loginA.body.access || loginA.body.token;
-
-  const loginB = await request("/auth/login/", {
-    method: "POST",
-    body: JSON.stringify({ email: "bob@company-b.com", password: "password123" }),
-  });
-  if (loginB.status !== 200) throw new Error("Failed to authenticate User B: " + JSON.stringify(loginB.body));
-  const tokenB = loginB.body.tokens?.access || loginB.body.access || loginB.body.token;
-
-  console.log("✓ Authenticated Alice (Company A) and Bob (Company B)");
-
-  // 3. Alice creates private assets
-  const whRes = await request("/inventory/warehouses/", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenA}` },
-    body: JSON.stringify({ name: "Alice Secret Warehouse", location: "Sector 9" }),
-  });
-  const warehouseAId = whRes.body.id;
-
-  const itemRes = await request("/inventory/raw/", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenA}` },
-    body: JSON.stringify({
-      name: "Alice Confidential Raw Material",
-      selling_price: 999,
-      cost_price: 500,
-      unit: "kg",
-      quantity: 50,
-      warehouse: warehouseAId,
-    }),
-  });
-  const itemAId = itemRes.body.id;
-
-  const workerRes = await request("/workers/", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenA}` },
-    body: JSON.stringify({ name: "Alice Trusted Worker", phone: "9876543210", role: "Tailor" }),
-  });
-  const workerAId = workerRes.body.id;
-
-  const billRes = await request("/bills/kacha/", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenA}` },
-    body: JSON.stringify({
-      buyer_name: "Alice Confidential Client",
-      buyer_phone: "9123456780",
-      products: [{ name: "Confidential Good", quantity: 10, rate: 500, unit: "pcs" }],
-    }),
-  });
-  const billAId = billRes.body.id;
-
-  console.log("✓ Created Company A resources:");
-  console.log(`   Warehouse: ${warehouseAId}`);
-  console.log(`   Item:      ${itemAId}`);
-  console.log(`   Worker:    ${workerAId}`);
-  console.log(`   Bill:      ${billAId}`);
+  console.log('=======================================================');
 
   let passedChecks = 0;
   let totalChecks = 0;
 
-  function assertDenied(title, status) {
+  function check(title, condition, detail = '') {
     totalChecks++;
-    if (status === 403 || status === 404) {
-      console.log(`  [PASS] ${title} -> status ${status}`);
+    if (condition) {
+      console.log(`  [PASS] ${title}${detail ? ` (${detail})` : ''}`);
       passedChecks++;
     } else {
-      console.error(`  [FAIL] ${title} -> LEAK! Returned status ${status}`);
+      console.error(`  [FAIL] ${title}${detail ? ` (${detail})` : ''}`);
       process.exitCode = 1;
     }
   }
 
-  console.log("\n--- Executing Cross-Tenant Access Probes (User B against Company A) ---");
+  try {
+    // 1. Verify public signup is disabled
+    const blockedSignup = await request('/auth/signup/', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'External Attacker',
+        email: 'attacker@example.com',
+        password: 'Password123!',
+        company_name: 'Attacker Org',
+      }),
+    });
+    check('Public /auth/signup blocked', blockedSignup.status === 403, `status=${blockedSignup.status}`);
 
-  // Probe 1: Bob lists warehouses - should NOT see Alice's warehouse
-  const bobWarehouses = await request("/inventory/warehouses/", {
-    headers: { Authorization: `Bearer ${tokenB}` },
-  });
-  totalChecks++;
-  const leakedWh = (bobWarehouses.body || []).find((w) => w.id === warehouseAId || w.name === "Alice Secret Warehouse");
-  if (!leakedWh) {
-    console.log("  [PASS] Warehouse list isolation (Company A warehouse hidden from Bob)");
-    passedChecks++;
-  } else {
-    console.error("  [FAIL] Warehouse list isolation -> Leaked Alice's warehouse to Bob!");
-    process.exitCode = 1;
-  }
+    // 2. First-run bootstrap & permanent setup lock
+    const bootRes = await request('/auth/setup/bootstrap', {
+      method: 'POST',
+      body: JSON.stringify({
+        owner_name: 'Shiv Shambhu Owner',
+        owner_email: 'owner@shivshambhujute.com',
+        owner_username: 'owner_ssj',
+        password: 'OwnerPassword123!',
+        company_name: 'Shiv Shambhu Jute',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
+      }),
+    });
+    check('Initial Owner bootstrap succeeds', bootRes.status === 201 && Boolean(bootRes.body?.tokens?.access));
+    const ownerToken = bootRes.body.tokens.access;
+    const ownerId = bootRes.body.user.id;
 
-  // Probe 2: Bob lists inventory - should NOT see Alice's raw material
-  const bobItems = await request("/inventory/raw/", {
-    headers: { Authorization: `Bearer ${tokenB}` },
-  });
-  totalChecks++;
-  const leakedItem = (bobItems.body || []).find((i) => i.id === itemAId || i.name === "Alice Confidential Raw Material");
-  if (!leakedItem) {
-    console.log("  [PASS] Inventory list isolation (Company A raw material hidden from Bob)");
-    passedChecks++;
-  } else {
-    console.error("  [FAIL] Inventory list isolation -> Leaked Alice's raw material to Bob!");
-    process.exitCode = 1;
-  }
+    const dupBoot = await request('/auth/setup/bootstrap', {
+      method: 'POST',
+      body: JSON.stringify({
+        owner_name: 'Rogue Owner',
+        owner_email: 'rogue@example.com',
+        password: 'OwnerPassword123!',
+        company_name: 'Rogue Org',
+      }),
+    });
+    check('Second bootstrap permanently locked', dupBoot.status === 403, `status=${dupBoot.status}`);
 
-  // Probe 3: Bob attempts to get Alice's worker detail
-  const bobGetWorker = await request(`/workers/${workerAId}/`, {
-    headers: { Authorization: `Bearer ${tokenB}` },
-  });
-  assertDenied("GET Company A worker detail", bobGetWorker.status);
+    // 3. Seed ERP records & staff roles
+    const rawRes = await request('/inventory/raw/', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({ name: 'Raw Jute Bale', cost_price: 500, selling_price: 750, unit: 'kg', quantity: 100 }),
+    });
+    check('Owner creates inventory item', rawRes.status === 201);
 
-  // Probe 4: Bob attempts to assign material to Alice's worker
-  const bobAssignMaterial = await request(`/workers/${workerAId}/materials/`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenB}` },
-    body: JSON.stringify({ material_name: "Tampered Material", quantity: 100 }),
-  });
-  assertDenied("POST material assignment to Company A worker", bobAssignMaterial.status);
+    const billRes = await request('/bills/kacha/', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({
+        buyer: { name: 'Kolkata Mills', phone: '9830000001' },
+        products: [{ name: 'Hessian Cloth', quantity: 10, rate: 500, unit: 'pcs' }],
+      }),
+    });
+    check('Owner creates bill', billRes.status === 201);
+    const billId = billRes.body.id;
 
-  // Probe 5: Bob attempts to record payment on Alice's worker
-  const bobPayWorker = await request(`/workers/${workerAId}/record-payment/`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenB}` },
-    body: JSON.stringify({ amount: 500, notes: "Malicious payment" }),
-  });
-  assertDenied("POST record payment on Company A worker", bobPayWorker.status);
+    const rolesRes = await request('/roles/', { headers: { Authorization: `Bearer ${ownerToken}` } });
+    const roleMap = Object.fromEntries((rolesRes.body || []).map((r) => [r.slug, r.id]));
 
-  // Probe 6: Bob attempts to get Alice's bill
-  const bobGetBill = await request(`/bills/${billAId}/`, {
-    headers: { Authorization: `Bearer ${tokenB}` },
-  });
-  assertDenied("GET Company A bill detail", bobGetBill.status);
+    async function createAndLogin(name, email, roleSlug) {
+      const created = await request('/users/', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({
+          name,
+          email,
+          initial_password: 'StaffPassword123!',
+          role_ids: [roleMap[roleSlug]],
+          must_change_password: false,
+        }),
+      });
+      check(`Owner provisions ${roleSlug}`, created.status === 201);
+      const login = await request('/auth/login/', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: email, password: 'StaffPassword123!' }),
+      });
+      return { id: created.body.user.id, token: login.body.tokens.access };
+    }
 
-  // Probe 7: Bob attempts to update Alice's bill
-  const bobPutBill = await request(`/bills/${billAId}/`, {
-    method: "PUT",
-    headers: { Authorization: `Bearer ${tokenB}` },
-    body: JSON.stringify({ buyer_name: "Hacked Buyer" }),
-  });
-  assertDenied("PUT modify Company A bill", bobPutBill.status);
+    const adminUser = await createAndLogin('Factory Admin', 'admin@shivshambhujute.com', 'admin');
+    const accUser = await createAndLogin('Accounts Officer', 'accounts@shivshambhujute.com', 'accountant');
+    const workerUser = await createAndLogin('Loom Worker', 'worker@shivshambhujute.com', 'worker');
 
-  // Probe 8: Bob attempts to convert Alice's bill to Pakka
-  const bobConvertBill = await request(`/bills/${billAId}/convert/`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenB}` },
-    body: JSON.stringify({ gst_number: "22AAAAA0000A1Z5", gst_percentage: 18 }),
-  });
-  assertDenied("POST convert Company A bill", bobConvertBill.status);
+    // 4. Security & RBAC Probes
+    const workerCreateInv = await request('/inventory/raw/', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${workerUser.token}` },
+      body: JSON.stringify({ name: 'Unauthorized', unit: 'kg', quantity: 1 }),
+    });
+    check('Worker denied POST /inventory/raw', workerCreateInv.status === 403, `status=${workerCreateInv.status}`);
 
-  // Probe 9: Bob attempts to record payment on Alice's bill
-  const bobRecordPayment = await request(`/bills/${billAId}/record-payment/`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenB}` },
-    body: JSON.stringify({ amount: 1000 }),
-  });
-  assertDenied("POST record payment on Company A bill", bobRecordPayment.status);
+    const workerInvView = await request('/inventory/raw/', {
+      headers: { Authorization: `Bearer ${workerUser.token}` },
+    });
+    check(
+      'Worker inventory pricing redacted',
+      workerInvView.status === 200 && workerInvView.body?.[0]?.pricing_restricted === true && workerInvView.body?.[0]?.cost_price === null
+    );
 
-  // Probe 10: Bob attempts to confirm profit on Alice's bill
-  const bobConfirmProfit = await request(`/bills/${billAId}/confirm-profit/`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${tokenB}` },
-    body: JSON.stringify({ confirmed_amount: 5000 }),
-  });
-  assertDenied("POST confirm profit on Company A bill", bobConfirmProfit.status);
+    const workerDash = await request('/dashboard/overview/', {
+      headers: { Authorization: `Bearer ${workerUser.token}` },
+    });
+    check(
+      'Worker dashboard financials redacted',
+      workerDash.status === 200 && workerDash.body?.financial_restricted === true && workerDash.body?.total_revenue === null
+    );
 
-  // Probe 11: Bob attempts to download PDF of Alice's bill
-  const bobDownloadPdf = await request(`/bills/${billAId}/pdf/`, {
-    headers: { Authorization: `Bearer ${tokenB}` },
-  });
-  assertDenied("GET download PDF of Company A bill", bobDownloadPdf.status);
+    const workerAudit = await request('/audit-logs/', {
+      headers: { Authorization: `Bearer ${workerUser.token}` },
+    });
+    check('Worker denied GET /audit-logs', workerAudit.status === 403, `status=${workerAudit.status}`);
 
-  // Probe 12: Bob attempts to delete Alice's bill
-  const bobDeleteBill = await request(`/bills/${billAId}/`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${tokenB}` },
-  });
-  assertDenied("DELETE Company A bill", bobDeleteBill.status);
+    const workerProfit = await request(`/bills/${billId}/profit-preview/`, {
+      headers: { Authorization: `Bearer ${workerUser.token}` },
+    });
+    check('Worker denied GET /bills/:id/profit-preview', workerProfit.status === 403, `status=${workerProfit.status}`);
 
-  console.log("\n=======================================================");
-  console.log(`MULTI-TENANCY ISOLATION RESULTS: ${passedChecks}/${totalChecks} PASSED (100%)`);
-  console.log("=======================================================");
+    const adminCreateOwner = await request('/users/', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminUser.token}` },
+      body: JSON.stringify({
+        name: 'Rogue Owner',
+        email: 'rogue2@shivshambhujute.com',
+        initial_password: 'StaffPassword123!',
+        role_ids: [roleMap.owner],
+      }),
+    });
+    check('Admin blocked from granting Owner role', adminCreateOwner.status === 403, `status=${adminCreateOwner.status}`);
 
-  if (server) {
-    server.close();
-  }
-  if (closeMongoDb) {
-    await closeMongoDb();
-  }
-  await import("../apps/api/dist/db/redis.js").then((m) => m.closeRedis()).catch(() => {});
-  await import("../apps/api/dist/db/postgres.js").then((m) => m.closePostgres()).catch(() => {});
+    const adminDeactOwner = await request(`/users/${ownerId}/deactivate/`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminUser.token}` },
+    });
+    check('Admin blocked from deactivating Owner', adminDeactOwner.status === 403, `status=${adminDeactOwner.status}`);
 
-  if (passedChecks !== totalChecks) {
-    process.exit(1);
+    const accCreateRole = await request('/roles/', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accUser.token}` },
+      body: JSON.stringify({ name: 'Escalated', permissions: ['users.create'] }),
+    });
+    check('Accountant blocked from creating roles', accCreateRole.status === 403, `status=${accCreateRole.status}`);
+
+    const auditWrite = await request('/audit-logs/', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    check('Audit log delete rejected (405)', auditWrite.status === 405, `status=${auditWrite.status}`);
+
+    const deactWorker = await request(`/users/${workerUser.id}/deactivate/`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    check('Owner deactivates worker', deactWorker.status === 200);
+
+    const deactivatedAccess = await request('/inventory/raw/', {
+      headers: { Authorization: `Bearer ${workerUser.token}` },
+    });
+    check('Deactivated worker JWT revoked immediately', deactivatedAccess.status === 401, `status=${deactivatedAccess.status}`);
+
+    console.log('\n=======================================================');
+    console.log(`SINGLE-COMPANY RBAC SECURITY RESULTS: ${passedChecks}/${totalChecks} PASSED`);
+    console.log('=======================================================');
+    if (passedChecks !== totalChecks) {
+      process.exitCode = 1;
+    }
+  } finally {
+    await cleanPgTestDb().catch(() => {});
+    if (server) server.close();
+    await closePostgres().catch(() => {});
+    await import('../apps/api/dist/db/redis.js').then((m) => m.closeRedis()).catch(() => {});
   }
 }
 
 run().catch(async (err) => {
-  console.error("FATAL EXCEPTION:", err);
-  if (server) {
-    server.close();
-  }
-  if (closeMongoDb) {
-    await closeMongoDb();
-  }
-  await import("../apps/api/dist/db/redis.js").then((m) => m.closeRedis()).catch(() => {});
-  await import("../apps/api/dist/db/postgres.js").then((m) => m.closePostgres()).catch(() => {});
+  console.error('FATAL EXCEPTION:', err);
   process.exit(1);
 });

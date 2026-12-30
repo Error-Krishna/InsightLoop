@@ -3,7 +3,7 @@ import type { Document, ObjectId } from 'mongodb';
 import type { TenantScope } from '../../types/tenant.js';
 import { getScopeCompanyId } from '../../types/tenant.js';
 import { fromNumeric } from '../../utils/decimal.js';
-import { resolveCompanyPgUuid, resolveMigratedEntityUuid } from '../migration/idMap.js';
+import { resolveCompanyPgUuid, resolveMigratedEntityUuids } from '../migration/idMap.js';
 import { withTenantPgSession } from '../postgres.js';
 import { billCosts, billPayments, bills, inventoryItems, materialAssignments, payRecords, workers } from '../schema/index.js';
 import { idToString, resolveExternalIdMap, toIdLike } from './compat.js';
@@ -72,8 +72,9 @@ export class PgDashboardRepository {
   static async findWorkersByIds(scope: TenantScope, ids: (ObjectId | string)[]): Promise<{ _id: ObjectId; name?: string }[]> {
     if (ids.length === 0) return [];
     const { companyUuid } = await this.requireCompanyUuid(scope);
-    const resolved = (await Promise.all(ids.map((id) => resolveMigratedEntityUuid('workers', idToString(id))))).filter(
-      (v): v is string => Boolean(v)
+    const resolved = await resolveMigratedEntityUuids(
+      'workers',
+      ids.map((id) => idToString(id))
     );
     if (resolved.length === 0) return [];
     const rows = await withTenantPgSession(companyUuid, (tx) =>
@@ -149,9 +150,9 @@ export class PgDashboardRepository {
   ): Promise<number> {
     const { companyUuid } = await this.requireCompanyUuid(scope);
     const linkedAssignmentIds = unlinkedOnly ? await this.findLinkedAssignmentIds(scope) : [];
-    const linkedAssignUuids = (
-      await Promise.all(linkedAssignmentIds.map((id) => resolveMigratedEntityUuid('material_assignments', id)))
-    ).filter((v): v is string => Boolean(v));
+    const linkedAssignUuids = unlinkedOnly
+      ? await resolveMigratedEntityUuids('material_assignments', linkedAssignmentIds)
+      : [];
 
     return withTenantPgSession(companyUuid, async (tx) => {
       const clauses = [eq(payRecords.companyId, companyUuid)];
@@ -446,8 +447,9 @@ export class PgAiRepository {
   static async findBatchWorkerPayRecords(scope: TenantScope, workerIds: (ObjectId | string)[]): Promise<Document[]> {
     if (workerIds.length === 0) return [];
     const { companyUuid, legacyCompanyId } = await this.requireCompanyUuid(scope);
-    const resolved = (await Promise.all(workerIds.map((id) => resolveMigratedEntityUuid('workers', idToString(id))))).filter(
-      (v): v is string => Boolean(v)
+    const resolved = await resolveMigratedEntityUuids(
+      'workers',
+      workerIds.map((id) => idToString(id))
     );
     if (resolved.length === 0) return [];
     const { rows, extMaps } = await withTenantPgSession(companyUuid, async (tx) => {
@@ -480,8 +482,9 @@ export class PgAiRepository {
   static async findBatchWorkerMaterials(scope: TenantScope, workerIds: (ObjectId | string)[]): Promise<Document[]> {
     if (workerIds.length === 0) return [];
     const { companyUuid, legacyCompanyId } = await this.requireCompanyUuid(scope);
-    const resolved = (await Promise.all(workerIds.map((id) => resolveMigratedEntityUuid('workers', idToString(id))))).filter(
-      (v): v is string => Boolean(v)
+    const resolved = await resolveMigratedEntityUuids(
+      'workers',
+      workerIds.map((id) => idToString(id))
     );
     if (resolved.length === 0) return [];
     const rows = await withTenantPgSession(companyUuid, (tx) =>

@@ -48,7 +48,7 @@ const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
     return Buffer.isBuffer(value) ? value : Buffer.from(value);
   },
 });
-import { companies } from './tenants.js';
+import { companies, users } from './tenants.js';
 import { bills, workers } from './operations.js';
 
 export const businessNotes = pgTable(
@@ -364,6 +364,7 @@ export const whatsappAdminUsers = pgTable(
     normalizedPhone: text('normalized_phone').notNull(),
     displayName: text('display_name').notNull(),
     email: text('email'),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     role: text('role').notNull().default('staff'),
     permissions: jsonb('permissions').$type<WhatsAppAdminPermissions>().notNull(),
     isActive: boolean('is_active').notNull().default(true),

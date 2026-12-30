@@ -11,6 +11,8 @@ export interface TokenPayload {
   company_id: string;
   name: string;
   role?: UserRole;
+  sid?: string;
+  tv?: number;
   jti: string;
   iat?: number;
   exp?: number;
@@ -31,7 +33,8 @@ export function deriveSigningKey(secret = env.JWT_SECRET): string {
 export function generateTokens(
   user: { _id: { toString(): string }; email: string; name: string; role?: UserRole },
   companyId: string,
-  secret = env.JWT_SECRET
+  secret = env.JWT_SECRET,
+  options?: { sessionId?: string; tokenVersion?: number }
 ) {
   const userIdStr = user._id.toString();
   const jtiAccess = crypto.randomUUID().replace(/-/g, '');
@@ -45,6 +48,8 @@ export function generateTokens(
     company_id: companyId,
     name: user.name,
     role,
+    ...(options?.sessionId ? { sid: options.sessionId } : {}),
+    ...(options?.tokenVersion !== undefined ? { tv: options.tokenVersion } : {}),
     jti: jtiAccess,
   };
 
@@ -55,6 +60,8 @@ export function generateTokens(
     company_id: companyId,
     name: user.name,
     role,
+    ...(options?.sessionId ? { sid: options.sessionId } : {}),
+    ...(options?.tokenVersion !== undefined ? { tv: options.tokenVersion } : {}),
     jti: jtiRefresh,
   };
 

@@ -5,6 +5,7 @@
     "created_at": "<ISO_TIMESTAMP>",
     "id": "<OBJECT_ID>",
     "location": "City North",
-    "name": "North Annex"
+    "name": "North Annex",
+    "version": 1
   }
 }

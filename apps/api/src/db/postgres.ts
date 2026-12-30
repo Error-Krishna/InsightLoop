@@ -56,6 +56,7 @@ export function getPgClient(): ReturnType<typeof postgres> | null {
     pgSqlClient = postgres(url, {
       max: env.PG_POOL_MAX || 20,
       idle_timeout: 20,
+      max_lifetime: 1800,
       connect_timeout: 10,
       prepare: false,
     });
@@ -118,8 +119,9 @@ export async function withTenantPgSession<T>(
   fn: (tx: PgTx) => Promise<T>
 ): Promise<T> {
   return withPgTransaction(async (tx) => {
-    await tx.execute(sql`SELECT set_config('app.bypass_rls', 'off', true)`);
-    await tx.execute(sql`SELECT set_config('app.current_company_id', ${companyUuid}, true)`);
+    await tx.execute(
+      sql`SELECT set_config('app.bypass_rls', 'off', true), set_config('app.current_company_id', ${companyUuid}, true)`
+    );
     return fn(tx);
   });
 }

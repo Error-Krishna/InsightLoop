@@ -158,6 +158,7 @@ export class PgBillsRepository {
           items: s.items,
         })),
         worker_assignment_ids: row.workerAssignmentIds ?? [],
+        version: row.version ?? 1,
         date: row.billDate ?? row.createdAt,
         created_at: row.createdAt,
         updated_at: row.updatedAt,
@@ -427,6 +428,9 @@ export class PgBillsRepository {
       if (setObj.shipment_confirmed !== undefined) billUpdates.shipmentConfirmed = Boolean(setObj.shipment_confirmed);
       if (setObj.shipment_confirmed_at !== undefined) {
         billUpdates.shipmentConfirmedAt = setObj.shipment_confirmed_at as Date | null;
+      }
+      if (setObj.version !== undefined) {
+        billUpdates.version = Number(setObj.version);
       }
       if (setObj.ready_to_deliver !== undefined) {
         billUpdates.readyToDeliver = setObj.ready_to_deliver as typeof bills.$inferInsert['readyToDeliver'];

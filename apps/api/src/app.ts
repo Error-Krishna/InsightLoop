@@ -25,6 +25,9 @@ import { whatsappRouter, whatsappWebhookRouter } from './modules/whatsapp/whatsa
 import { businessNotesRouter } from './modules/notebook/notebook.routes.js';
 import { businessActionsRouter } from './modules/approvals/approvals.routes.js';
 import { ledgerRouter } from './modules/ledger/ledger.routes.js';
+import { usersRouter } from './modules/users/users.routes.js';
+import { rolesRouter } from './modules/roles/roles.routes.js';
+import { auditRouter } from './modules/audit/audit.routes.js';
 import { wireAiIntelligenceHooks } from './modules/ai-intelligence/aiIntelligence.service.js';
 import { wireNotebookHooks } from './modules/notebook/notebook.service.js';
 import { StorageService, getMimeType } from './modules/storage/storage.service.js';
@@ -121,6 +124,9 @@ app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRouter);
 app.use('/api/v1/business-notes', businessNotesRouter);
 app.use('/api/v1/business-actions', businessActionsRouter);
 app.use('/api/v1/ledger', ledgerRouter);
+app.use('/api/v1/users', usersRouter);
+app.use('/api/v1/roles', rolesRouter);
+app.use('/api/v1/audit-logs', auditRouter);
 app.use('/api/v1/contact', contactRouter);
 app.use('/contact', contactRouter);
 

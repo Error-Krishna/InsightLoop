@@ -113,19 +113,33 @@ async function main() {
   let reassignedBId = null;
 
   try {
-    // 0. Setup: Register fresh isolated tenant user
-    const signupRes = await request('/auth/signup', {
+    // 0. Setup: Bootstrap private owner (or login if already initialized)
+    const bootRes = await request('/auth/setup/bootstrap', {
       method: 'POST',
       body: JSON.stringify({
-        name: 'E2E Workflow Tester',
-        email: testUserEmail,
+        owner_name: 'E2E Workflow Tester',
+        owner_email: testUserEmail,
+        owner_username: `e2e_owner_${timestamp}`,
         password: 'Password123!',
-        company_name: `Silk Master Corp ${timestamp}`,
+        company_name: 'Shiv Shambhu Jute',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
       }),
     });
-    assert(signupRes.status === 201, `Tenant signup succeeded (HTTP ${signupRes.status})`);
-    authToken = signupRes.body?.tokens?.access;
-    companyId = signupRes.body?.user?.company_id;
+    let authBody = bootRes;
+    if (bootRes.status === 403) {
+      authBody = await request('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          identifier: process.env.E2E_OWNER_EMAIL || 'alice@company-a.com',
+          password: process.env.E2E_OWNER_PASSWORD || 'password123',
+        }),
+      });
+    }
+    assert(authBody.status === 201 || authBody.status === 200, `Owner auth succeeded (HTTP ${authBody.status})`);
+    authToken = authBody.body?.tokens?.access;
+    companyId = authBody.body?.user?.company_id;
     assert(Boolean(authToken), 'Acquired JWT bearer access token');
     assert(Boolean(companyId), `Scoped to company ID: ${companyId}`);
 
@@ -208,8 +222,10 @@ async function main() {
 
     const finishedCheck4 = await request('/inventory/finished/', {}, authToken);
     const finishedItems4 = finishedCheck4.body || [];
-    const finishedQtyTotal = finishedItems4.reduce((sum, item) => sum + (item.quantity || 0), 0);
-    assert(finishedQtyTotal === 0, 'Finished product stock is 0 (make-to-order invariant)');
+    const orderFinishedQty = finishedItems4
+      .filter((item) => ['silk scarf a', 'silk shawl b'].includes((item.name || '').toLowerCase()))
+      .reduce((sum, item) => sum + (item.quantity || 0), 0);
+    assert(orderFinishedQty === 0, 'Finished product stock for order items is 0 (make-to-order invariant)');
 
     const billCheck4 = await request(`/bills/${billId}/`, {}, authToken);
     assert(billCheck4.body?.order_status === 'confirmed', 'Bill order_status is confirmed');

@@ -1,112 +1,58 @@
-# InsightLoop: Production Deployment & Infrastructure Specification
+# Shiv Shambhu Jute ERP: Production Deployment Guide
 
 **Document ID:** `docs/deployment/PRODUCTION_DEPLOYMENT.md`  
-**Date:** 2026-11-24  
-**Author:** Principal DevOps Engineer & Cloud Architect  
-**Status:** Live & Production Ready  
+**Last Updated:** 2026-12-26
 
 ---
 
-## 1. Live Production Topology & Endpoints
+## 1. Target Topology
 
-InsightLoop operates across a decoupled, edge-accelerated cloud infrastructure:
-
-| Infrastructure Component | Hosting Provider | Live Production URL / Host | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Frontend Web Client** | **Vercel** | [https://insightloop.vercel.app](https://insightloop.vercel.app) | React 19 Single Page Application edge delivery with global CDN caching. |
-| **Backend API Service** | **Render** | [https://insightloop.onrender.com](https://insightloop.onrender.com) | Node.js Express REST API & WebSocket gateway. |
-| **Database Cluster** | **MongoDB Atlas** | Managed Atlas Replica Set (ap-south-1) | Primary multi-tenant document store and GridFS binary media storage. |
-| **Edge DNS & SSL** | Vercel & Cloudflare | Automatic Managed Let's Encrypt TLS | TLS 1.3 encryption across all public ingress points. |
-
-```mermaid
-flowchart LR
-    subgraph Users ["End Users & Operators"]
-        Browser["Desktop & Mobile Browsers"]
-    end
-
-    subgraph VercelCDN ["Vercel Edge Platform"]
-        WebStatic["Static Assets & React SPA<br/>https://insightloop.vercel.app"]
-    end
-
-    subgraph RenderPlatform ["Render Web Service"]
-        API["Node.js Express Server<br/>https://insightloop.onrender.com<br/>(render-blueprint.yaml)"]
-    end
-
-    subgraph DataCloud ["Data & Media Infrastructure"]
-        Atlas[("MongoDB Atlas M10+<br/>Replica Set (ap-south-1)")]
-        GridFS[("GridFS Bucket<br/>(fs.files / fs.chunks)")]
-    end
-
-    Browser -->|HTTPS| WebStatic
-    Browser -->|API Requests: /api/v1/*| API
-    Browser -->|WebSockets: /ws/*| API
-    
-    API --> Atlas
-    API --> GridFS
-```
+- **Backend API & WebSocket Server (`apps/api`)**: Deployed on Render (`render-blueprint.yaml`) or Docker (`apps/api/Dockerfile`, `docker-compose.yml`).
+- **Frontend Private SPA (`apps/web`)**: Deployed as a static SPA on Vercel (`vercel.json`) or Cloudflare Pages (`VITE_API_BASE_URL`, `VITE_WS_BASE_URL`).
+- **Database (`PostgreSQL 17`)**: Managed PostgreSQL 17 / Neon (`DATABASE_URL` + `DATABASE_URL_UNPOOLED`) with continuous PITR / scheduled backups enabled before go-live.
+- **Optional Redis (`REDIS_URL`)**: For distributed cache & BullMQ workers; safely disabled by default (`QUEUE_ENABLED=false`).
 
 ---
 
-## 2. Render Blueprint Specification (`render-blueprint.yaml`)
+## 2. Deployment Procedure
 
-The backend API service is deployed declaratively using Render Infrastructure-as-Code:
-- **Service Name**: `insightloop-api`
-- **Environment**: `node` (Node.js 22 LTS)
-- **Plan**: `standard`
-- **Build Command**:
-  ```bash
-  pnpm install --frozen-lockfile && pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build
-  ```
-- **Start Command**:
-  ```bash
-  node apps/api/dist/server.js
-  ```
-- **Health Check Path**: `/health` (Monitors process liveness and triggers zero-downtime container replacement on failure).
-
----
-
-## 3. Vercel Frontend Configuration (`vercel.json`)
-
-The React SPA is deployed with client-side routing rewrites:
-```json
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "vite",
-  "installCommand": "pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/web build",
-  "outputDirectory": "apps/web/dist",
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
-}
-```
-
----
-
-## 4. Production Smoke Testing Verification
-
-After each production release, execute the automated smoke testing suite:
+### Step 1: Verify Configuration & Pre-Flight Gates
 ```bash
-node scripts/smoke_test.mjs
+pnpm build && pnpm typecheck && pnpm lint
+node scripts/check_render_env_parity.mjs
+node scripts/check_routed_page_tests.mjs
 ```
 
-### Manual Verification Checklist
-1. **Liveness Check**:
+### Step 2: Backup & Database Migration (PostgreSQL 17)
+1. Confirm managed PostgreSQL 17 PITR/snapshot backup is taken (see [`docs/database/BACKUP_AND_RECOVERY.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/BACKUP_AND_RECOVERY.md)).
+2. Apply Drizzle migrations using an admin/owner `DATABASE_URL_UNPOOLED`:
    ```bash
-   curl -i https://insightloop.onrender.com/health
-   # HTTP/2 200 OK -> {"status":"ok","service":"InsightLoop Node API"}
+   DATABASE_URL="$PROD_DATABASE_URL" DATABASE_URL_UNPOOLED="$PROD_DATABASE_URL_UNPOOLED" \
+     pnpm --filter @insightloop/api drizzle:migrate
    ```
-2. **Metrics Authenticated Gate**:
-   ```bash
-   # Rejects unauthenticated request:
-   curl -i https://insightloop.onrender.com/metrics
-   # HTTP/2 401 Unauthorized
+3. **If upgrading an existing multi-company database**: run the dry-run & live data transformation script (`scripts/migration/single_company_transform.ts`) per [`docs/database/MIGRATION_GUIDE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/MIGRATION_GUIDE.md) and confirm `unbalancedJournals: 0`.
+4. **If fresh installation**: set `BOOTSTRAP_SETUP_TOKEN` in Render env before booting, then complete `/setup` immediately after deploy to create the Shiv Shambhu Jute Owner account.
 
-   # Accepts authenticated request:
-   curl -i -H "Authorization: Bearer $METRICS_TOKEN" https://insightloop.onrender.com/metrics
-   # HTTP/2 200 OK -> Prometheus gauge text
+### Step 3: Build & Deploy Services
+- **Backend (Render)**:
+  - Build: `pnpm install --frozen-lockfile && pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/api build`
+  - Start: `node apps/api/dist/server.js`
+  - Health Check: `/health` and `/api/v1/health/ready`
+- **Frontend (Vercel / Static CDN)**:
+  - Build: `pnpm --filter @insightloop/shared build && pnpm --filter @insightloop/web build`
+  - Output: `apps/web/dist`
+
+### Step 4: Post-Deployment Verification
+1. Verify health & readiness:
+   ```bash
+   curl -s https://<api-host>/health
+   curl -s https://<api-host>/api/v1/health/ready
    ```
-3. **Frontend Landing Page**:
-   Load `https://insightloop.vercel.app` in an incognito window. Verify that hero, features, pricing, and login CTA render without JavaScript console errors.
-4. **Authentication Roundtrip**:
-   Log in with a verified production user. Verify redirection to `/dashboard` and that metric cards display populated data.
+2. Verify `/api/v1/auth/setup/status` returns `initialized: true`, `company_name: "Shiv Shambhu Jute"`, `google_login_enabled: false`.
+3. Verify `POST /api/v1/auth/signup` returns HTTP `403` (`PUBLIC_SIGNUP_DISABLED`).
+4. Run smoke checks:
+   ```bash
+   SMOKE_TEST_IDENTIFIER="owner@..." SMOKE_TEST_PASSWORD="..." \
+     node scripts/smoke_test.mjs https://<api-host>
+   ```
+5. Check Owner login, dashboard, bills/PDF generation, ledger reconciliation (`GET /api/v1/ledger/reconcile`), and WhatsApp connection status (`GET /api/v1/whatsapp/connection`).

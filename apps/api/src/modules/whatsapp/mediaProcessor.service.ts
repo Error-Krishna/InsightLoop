@@ -270,6 +270,7 @@ Return strictly JSON:
   private static async extractPdfTextViaPoppler(buffer: Buffer): Promise<string | null> {
     const tmpFile = path.join(os.tmpdir(), `insightloop-pdf-${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`);
     try {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- reason: tmpFile is generated strictly inside os.tmpdir() with a random temp filename
       await fs.writeFile(tmpFile, buffer);
       const { stdout } = await execFileAsync('pdftotext', ['-layout', tmpFile, '-'], {
         maxBuffer: 2 * 1024 * 1024,
@@ -280,6 +281,7 @@ Return strictly JSON:
       // SILENT-FALLBACK-REASON: pdftotext may be absent or fail on scanned PDFs; falls back cleanly
       return null;
     } finally {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- reason: cleaning up temporary file created inside os.tmpdir()
       await fs.unlink(tmpFile).catch(() => {
         // SILENT-FALLBACK-REASON: Best-effort temp file cleanup
       });

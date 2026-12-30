@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -19,6 +20,12 @@ export const companies = pgTable(
     legacyMongoId: text('legacy_mongo_id'),
     name: text('name').notNull(),
     businessType: text('business_type'),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    timezone: text('timezone').notNull().default('Asia/Kolkata'),
+    currency: text('currency').notNull().default('INR'),
+    invoicePrefix: text('invoice_prefix').notNull().default('INV'),
+    financialYearStartMonth: integer('financial_year_start_month').notNull().default(4),
+    version: integer('version').notNull().default(1),
     workspaceSettings: jsonb('workspace_settings').$type<Record<string, boolean>>(),
     address: text('address'),
     email: text('email'),
@@ -58,16 +65,31 @@ export const users = pgTable(
     profilePic: text('profile_pic'),
     role: text('role').notNull().default('owner'),
     subscription: text('subscription').notNull().default('free'),
+    isActive: boolean('is_active').notNull().default(true),
+    mustChangePassword: boolean('must_change_password').notNull().default(false),
+    failedLoginAttempts: integer('failed_login_attempts').notNull().default(0),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    tokenVersion: integer('token_version').notNull().default(1),
+    twoFactorEnabled: boolean('two_factor_enabled').notNull().default(false),
+    twoFactorSecretEncrypted: text('two_factor_secret_encrypted'),
+    twoFactorRecoveryCodes: jsonb('two_factor_recovery_codes').$type<string[]>(),
+    deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
+    deactivatedBy: uuid('deactivated_by'),
     notifications: jsonb('notifications').$type<Record<string, boolean>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     lastLogin: timestamp('last_login', { withTimezone: true }),
   },
   (t) => [
     uniqueIndex('users_email_uidx').on(t.email),
+    uniqueIndex('users_username_lower_uidx')
+      .on(sql`lower(username)`)
+      .where(sql`username IS NOT NULL AND username <> ''`),
     uniqueIndex('users_legacy_mongo_id_uidx')
       .on(t.legacyMongoId)
       .where(sql`legacy_mongo_id IS NOT NULL`),
     index('users_company_id_idx').on(t.companyId),
+    index('users_is_active_idx').on(t.isActive),
   ]
 );
 

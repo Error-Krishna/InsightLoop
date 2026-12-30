@@ -187,8 +187,8 @@ function parseDeterministicAdminPlan(text: string, context: WhatsAppAdminSession
   const billNumberHint = invMatch ? invMatch[1].toUpperCase() : null;
   const phoneMatch = /(?:^|\s|\+)(?:91)?([6-9]\d{9})\b/.exec(raw);
   const phoneHint = phoneMatch ? phoneMatch[1] : null;
-  const amountMatch = /\b(\d+(?:\.\d{1,2})?)\b/.exec(raw.replace(/,/g, ''));
-  const parsedAmount = amountMatch ? Number(amountMatch[1]) : null;
+  const amountMatch = /\b\d+\.\d{1,2}\b|\b\d+\b/.exec(raw.replace(/,/g, ''));
+  const parsedAmount = amountMatch ? Number(amountMatch[0]) : null;
 
   let period: AdminPlan['period'] = 'today';
   if (/\b(yesterday|kal)\b/i.test(lower)) period = 'yesterday';
@@ -314,6 +314,13 @@ export class WhatsAppAdminAssistantService {
 
     const record = await WhatsAppSuiteRepository.findActiveAdminByPhone(scope, normalizedPhone);
     if (record) {
+      if (record.email) {
+        const { RbacRepository } = await import('../rbac/rbac.repository.js');
+        const linkedUser = await RbacRepository.findUserByIdentifier(record.email);
+        if (linkedUser?.is_active === false) {
+          return null;
+        }
+      }
       return {
         normalizedPhone,
         displayName: record.display_name,

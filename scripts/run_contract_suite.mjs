@@ -411,20 +411,20 @@ async function main() {
     });
   }, stats);
 
-  await runTest('signup_duplicate_email', 'auth', async () => {
+  await runTest('signup_public_disabled', 'auth', async () => {
     return request('POST', '/api/v1/auth/signup/', {
       body: {
-        name: 'Alice Duplicate',
-        email: 'alice@company-a.com',
-        password: 'password123',
-        company: 'Duplicate Corp',
+        name: 'External User',
+        email: 'external@example.com',
+        password: 'Password123!',
+        company: 'External Corp',
       },
     });
   }, stats);
 
-  await runTest('signup_missing_fields', 'auth', async () => {
-    return request('POST', '/api/v1/auth/signup/', {
-      body: { name: 'Incomplete User' },
+  await runTest('bootstrap_already_completed', 'auth', async () => {
+    return request('POST', '/api/v1/auth/setup/bootstrap/', {
+      body: { owner_name: 'Second Owner', owner_email: 'second@example.com', password: 'Password123!' },
     });
   }, stats);
 

@@ -1,3 +1,5 @@
+import os from 'node:os';
+import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -18,7 +20,30 @@ const PG_TEST_URL =
   process.env.TEST_DATABASE_URL || 'postgresql://insightloop_app:insightloop_dev_pw@127.0.0.1:5432/insightloop_test';
 
 async function cleanPg(): Promise<void> {
+  const adminCandidates = [
+    process.env.TEST_PG_ADMIN_URL,
+    `postgresql://${os.userInfo().username}@127.0.0.1:5432/insightloop_test`,
+    'postgresql://postgres:postgres@127.0.0.1:5432/insightloop_test',
+  ].filter(Boolean) as string[];
+  for (const url of adminCandidates) {
+    const adminSql = postgres(url, { max: 1 });
+    try {
+      await adminSql.unsafe('TRUNCATE TABLE audit_logs CASCADE');
+      break;
+    } catch {
+      // try next admin candidate
+    } finally {
+      await adminSql.end({ timeout: 2 });
+    }
+  }
   await withSystemBypassRls(async (tx) => {
+    await tx.execute(sql`DELETE FROM approval_rules`);
+    await tx.execute(sql`DELETE FROM login_history`);
+    await tx.execute(sql`DELETE FROM password_reset_tokens`);
+    await tx.execute(sql`DELETE FROM user_sessions`);
+    await tx.execute(sql`DELETE FROM user_roles`);
+    await tx.execute(sql`DELETE FROM roles`);
+    await tx.execute(sql`DELETE FROM system_settings`);
     await tx.execute(sql`DELETE FROM whatsapp_assistant_logs`);
     await tx.execute(sql`DELETE FROM whatsapp_outbox_jobs`);
     await tx.execute(sql`DELETE FROM whatsapp_admin_users`);
@@ -98,22 +123,38 @@ describe('Unified AI Notebook & ERP Operations Agent (PostgreSQL 17)', () => {
   beforeEach(async () => {
     setLlmExecutorForTests(null);
     await cleanPg();
-    const signupA = await AuthService.signup({
-      email: 'owner-agent@company-a.test',
+    const signupA = await AuthService.bootstrap({
+      owner_name: 'Owner A',
+      owner_email: 'owner-agent@company-a.test',
       password: 'Password123!',
-      name: 'Owner A',
       company_name: 'Agent Co A',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     });
     tokenA = signupA.tokens.access;
     companyIdA = signupA.user.company_id;
 
-    const signupB = await AuthService.signup({
+    // Seed isolated company B in PG directly to test cross-tenant RLS boundary
+    const { PgAuthRepository } = await import('../src/db/pg/tenants.pg.js');
+    const { generateTokens } = await import('../src/utils/jwt.js');
+    const compBId = crypto.randomUUID();
+    const compBOid = await PgAuthRepository.createCompany({
+      company_id: compBId,
+      name: 'Agent Co B',
       email: 'owner-b@company-b.test',
-      password: 'Password123!',
-      name: 'Owner B',
-      company_name: 'Agent Co B',
     });
-    tokenB = signupB.tokens.access;
+    const userBOid = await PgAuthRepository.createUser({
+      name: 'Owner B',
+      email: 'owner-b@company-b.test',
+      company: compBOid,
+      company_id: compBId,
+      role: 'owner',
+    });
+    tokenB = generateTokens(
+      { _id: userBOid, email: 'owner-b@company-b.test', name: 'Owner B', role: 'owner' },
+      compBId
+    ).access;
   });
 
   it('asks clarifying follow-up questions instead of assuming missing details, enforces tenant isolation, and executes worker/warehouse/inventory CRUD upon approval', async () => {

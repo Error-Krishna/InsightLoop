@@ -2,7 +2,7 @@ import { ObjectId } from 'mongodb';
 import { isPgErrorCode } from '../../db/pg/compat.js';
 import { isValidEntityId } from '../../db/migration/idMap.js';
 import { InventoryRepository, type InventoryItemDoc, type WarehouseDoc } from './inventory.repository.js';
-import { NotFoundError, ValidationError } from '../../utils/errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors.js';
 import { roundPy } from '@insightloop/shared';
 import { formatDjangoIso } from '../../utils/timezone.js';
 import type { TenantScope } from '../../types/tenant.js';
@@ -17,11 +17,13 @@ export interface ItemInput {
   warehouse_id?: string | null;
   image_url?: string | null;
   sku?: string;
+  version?: number;
 }
 
 export interface WarehouseInput {
   name?: string;
   location?: string;
+  version?: number;
 }
 
 export class InventoryService {
@@ -39,6 +41,9 @@ export class InventoryService {
       warehouse_name: warehouse?.name ?? null,
       image_url: item.image_url ?? null,
       sku: item.sku ?? '',
+      ...((item as { version?: number }).version !== undefined
+        ? { version: (item as { version?: number }).version }
+        : {}),
       status: (Number(item.quantity) || 0) <= 0 ? 'Out of Stock' : 'In Stock',
       created_at: formatDjangoIso(item.created_at),
       updated_at: formatDjangoIso(item.updated_at),
@@ -50,6 +55,9 @@ export class InventoryService {
       id: wh._id.toString(),
       name: wh.name,
       location: wh.location ?? '',
+      ...((wh as { version?: number }).version !== undefined
+        ? { version: (wh as { version?: number }).version }
+        : {}),
       created_at: formatDjangoIso(wh.created_at),
     };
   }
@@ -83,6 +91,7 @@ export class InventoryService {
       warehouse_id: data.warehouse_id ?? null,
       image_url: data.image_url ?? null,
       sku,
+      version: 1,
       created_at: now,
       updated_at: now,
     });
@@ -105,7 +114,16 @@ export class InventoryService {
       throw new NotFoundError('Inventory item not found.');
     }
 
-    const updateFields: Partial<InventoryItemDoc> = {
+    const currentVersion = (existing as { version?: number }).version ?? 1;
+    if (data.version !== undefined && Number(data.version) !== currentVersion) {
+      throw new ConflictError(
+        'This inventory item was modified by another user. Reload before saving.',
+        'STALE_WRITE_CONFLICT'
+      );
+    }
+
+    const updateFields: Partial<InventoryItemDoc> & { version?: number } = {
+      version: currentVersion + 1,
       updated_at: new Date(),
     };
 
@@ -306,6 +324,7 @@ export class InventoryService {
     const created = await InventoryRepository.insertWarehouse(scope, {
       name,
       location: (data.location ?? '').trim(),
+      version: 1,
       created_at: new Date(),
     });
 
@@ -318,7 +337,17 @@ export class InventoryService {
     const existing = await InventoryRepository.findWarehouseById(scope, id);
     if (!existing) throw new NotFoundError('Warehouse not found.');
 
-    const updateFields: Partial<WarehouseDoc> = {};
+    const currentVersion = (existing as { version?: number }).version ?? 1;
+    if (data.version !== undefined && Number(data.version) !== currentVersion) {
+      throw new ConflictError(
+        'This warehouse was modified by another user. Reload before saving.',
+        'STALE_WRITE_CONFLICT'
+      );
+    }
+
+    const updateFields: Partial<WarehouseDoc> & { version?: number } = {
+      version: currentVersion + 1,
+    };
     if (data.name !== undefined) updateFields.name = (data.name ?? '').trim();
     if (data.location !== undefined) updateFields.location = (data.location ?? '').trim();
 

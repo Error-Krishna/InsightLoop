@@ -120,43 +120,51 @@ async function run() {
   }
 
   // --------------------------------------------------------------------------
-  // STEP 3: User Signup, Login, Token Refresh
+  // STEP 3: Public Signup Blocked + Login, Token Refresh
   // --------------------------------------------------------------------------
   const randomSuffix = crypto.randomBytes(4).toString('hex');
-  const userEmail = `smoke_test_${Date.now()}_${randomSuffix}@insightloop-smoke.internal`;
-  const userPassword = `SmokePass_${randomSuffix}!9`;
-  const companyName = `Smoke Corp ${randomSuffix}`;
+  const userEmail = process.env.SMOKE_TEST_IDENTIFIER || '';
+  const userPassword = process.env.SMOKE_TEST_PASSWORD || '';
 
   let accessToken = null;
   let refreshToken = null;
   let companyId = null;
 
   try {
-    const signupRes = await fetch(`${renderUrl}/api/v1/auth/signup`, {
+    const blockedSignup = await fetch(`${renderUrl}/api/v1/auth/signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: 'Smoke Tester',
-        email: userEmail,
-        password: userPassword,
-        company_name: companyName,
+        name: 'Smoke Blocked User',
+        email: `blocked_${randomSuffix}@insightloop-smoke.internal`,
+        password: `SmokePass_${randomSuffix}!9`,
+        company_name: 'External Org',
       }),
     });
-    const signupJson = await signupRes.json().catch(() => ({}));
-    const signupOk = signupRes.status === 201 && Boolean(signupJson.tokens?.access);
-    accessToken = signupJson.tokens?.access;
-    refreshToken = signupJson.tokens?.refresh;
-    companyId = signupJson.user?.company_id;
-    cleanup.accessToken = accessToken;
-
+    const blockedOk = blockedSignup.status === 403;
     report(
-      'Step 3.1 - User Signup',
-      signupOk,
-      `HTTP ${signupRes.status} ${signupRes.statusText}`,
-      `Created user: ${userEmail}, Company: ${companyName} (${companyId})`
+      'Step 3.1 - Public Signup Blocked',
+      blockedOk,
+      `HTTP ${blockedSignup.status} ${blockedSignup.statusText}`,
+      'Verified private single-company mode rejects public signup'
     );
+
+    if (userEmail && userPassword) {
+      const loginRes = await fetch(`${renderUrl}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: userEmail, password: userPassword }),
+      });
+      const loginJson = await loginRes.json().catch(() => ({}));
+      if (loginRes.status === 200 && loginJson.tokens?.access) {
+        accessToken = loginJson.tokens.access;
+        refreshToken = loginJson.tokens.refresh;
+        companyId = loginJson.user?.company_id;
+        cleanup.accessToken = accessToken;
+      }
+    }
   } catch (err) {
-    report('Step 3.1 - User Signup', false, `Signup request failed: ${err.message}`);
+    report('Step 3.1 - Public Signup Blocked', false, `Request failed: ${err.message}`);
   }
 
   if (accessToken) {

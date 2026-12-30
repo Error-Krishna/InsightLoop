@@ -22,6 +22,7 @@ import {
 import { DashboardService } from '../src/modules/dashboard/dashboard.service.js';
 import { DashboardRepository } from '../src/modules/dashboard/dashboard.repository.js';
 import { setupWebSocketGateway, closeWebSockets, wsEvents } from '../src/ws/gateway.js';
+import { RbacRepository } from '../src/modules/rbac/rbac.repository.js';
 import { generateTokens } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/crypto.js';
 import { ValidationError, NotFoundError, BadRequestError } from '../src/utils/errors.js';
@@ -58,9 +59,6 @@ describe('Branch Coverage Final Closure Suite', () => {
   });
 
   afterAll(async () => {
-    if (server) {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
     if (db) {
       await db.collection('company').deleteMany({ company_id: companyId });
       await db.collection('bills').deleteMany({ company_id: companyId });
@@ -68,6 +66,11 @@ describe('Branch Coverage Final Closure Suite', () => {
       await db.collection('workers').deleteMany({ company_id: companyId });
       await db.collection('material_assignments').deleteMany({ company_id: companyId });
       await db.collection('pay_records').deleteMany({ company_id: companyId });
+    }
+    closeWebSockets(1001, 'Test teardown');
+    if (server) {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 
@@ -440,23 +443,29 @@ describe('Branch Coverage Final Closure Suite', () => {
 
       const tokenNoComp = generateTokens({ _id: noCompUserId, email: emailNoComp, name: 'No Comp' }, '').access;
 
-      const wsDash = new WebSocket(`ws://127.0.0.1:${wsPort}/ws/dashboard/any-id/?token=${tokenNoComp}`);
-      const dashCloseCode = await new Promise<number>((resolve) => {
-        wsDash.on('close', (code) => resolve(code));
-      });
-      expect(dashCloseCode).toBe(4001);
+      const spyNoPrimaryClosure = vi.spyOn(RbacRepository, 'getPrimaryCompany').mockResolvedValue(null);
+      try {
+        const wsDash = new WebSocket(`ws://127.0.0.1:${wsPort}/ws/dashboard/any-id/?token=${tokenNoComp}`);
+        const dashCloseCode = await new Promise<number>((resolve) => {
+          wsDash.on('close', (code) => resolve(code));
+        });
+        expect(dashCloseCode).toBe(4001);
 
-      // 2. User without company in AI assistant first-message auth
-      const wsAi = new WebSocket(`ws://127.0.0.1:${wsPort}/ws/ai-assistant/`);
-      await new Promise<void>((resolve) => wsAi.once('message', () => resolve()));
+        // 2. User without company in AI assistant first-message auth
+        const wsAi = new WebSocket(`ws://127.0.0.1:${wsPort}/ws/ai-assistant/`);
+        await new Promise<void>((resolve) => wsAi.once('message', () => resolve()));
 
-      const noCompPromise = new Promise<any>((resolve) => {
-        wsAi.once('message', (d) => resolve(JSON.parse(d.toString())));
-      });
-      wsAi.send(JSON.stringify({ token: tokenNoComp }));
-      const noCompRes = await noCompPromise;
-      expect(noCompRes.type).toBe('error');
-      expect(noCompRes.content).toContain('No company');
+        const noCompPromise = new Promise<any>((resolve) => {
+          wsAi.once('message', (d) => resolve(JSON.parse(d.toString())));
+        });
+        wsAi.send(JSON.stringify({ token: tokenNoComp }));
+        const noCompRes = await noCompPromise;
+        expect(noCompRes.type).toBe('error');
+        expect(noCompRes.content).toContain('User not found or deactivated.');
+        wsAi.close();
+      } finally {
+        spyNoPrimaryClosure.mockRestore();
+      }
 
       // 3. Invalid token in first-message auth
       const wsAiInvalid = new WebSocket(`ws://127.0.0.1:${wsPort}/ws/ai-assistant/`);

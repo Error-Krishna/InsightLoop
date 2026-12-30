@@ -14,7 +14,7 @@ Every feature in InsightLoop has been audited across frontend UI components, API
 | Feature Area | Sub-Feature | Implementation Classification | Evidence / Verification Method | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **Authentication** | Password Login | **Fully implemented and verified** | `apps/api/test/auth_deep.test.ts`, `apps/web/test/pages/login.test.tsx` | PBKDF2-SHA256, 600k iterations, timing-safe compare. |
-| **Authentication** | Email Signup | **Fully implemented and verified** | `apps/api/test/auth_deep.test.ts`, `apps/web/test/pages/signup.test.tsx` | Automatic company tenant creation, orphan cleanup. |
+| **Authentication** | Owner Bootstrap Setup | **Fully implemented and verified** | `apps/api/test/auth_deep.test.ts`, `apps/web/test/pages/setup.test.tsx` | One-time private workspace initialization & RBAC seeding (public `/signup` disabled). |
 | **Authentication** | Token Refresh | **Fully implemented and verified** | `apps/web/test/auth_mutex.test.ts`, `apps/api/test/auth_deep.test.ts` | Single-flight promise mutex prevents refresh races. |
 | **Authentication** | Google Sign-In | **Fully implemented and verified** | `apps/api/test/google_login_security.test.ts` | Server-side tokeninfo verification, audience verification. |
 | **Authentication** | Password Reset | **Requires product decision** | N/A (Not in legacy monolith surface) | Currently handled via contact admin support workflow. |
@@ -61,10 +61,9 @@ Routed React views have been audited and verified across four essential lifecycl
    - Redirects to `/dashboard` or query parameter `?next=...` upon success.
    - Google Sign-In button renders and interacts with Google OAuth token exchange.
    - Verified in `apps/web/test/pages/login.test.tsx` (4 tests passing).
-3. **`SignupPage` (`/signup`)**:
-   - Collects full name, email, company name, and password.
-   - Rejects duplicate emails with actionable toast notifications.
-   - Verified in `apps/web/test/pages/signup.test.tsx` (4 tests passing).
+3. **`SetupPage` (`/setup`)**:
+   - One-time owner & company bootstrap initialization when uninitialized (`/signup` redirects to `/login`).
+   - Verified in `apps/web/test/pages/setup.test.tsx` (4 tests passing).
 4. **`DashboardLayout` (Shell)**:
    - Authenticated shell with collapsible navigation groups (`Bills`, `Inventory`).
    - Dynamic user initials badge (e.g. "AA" for Alice Admin, "KG" for Krishna Goyal).

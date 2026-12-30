@@ -1,0 +1,15 @@
+{
+  "id": "17_public_signup_disabled",
+  "description": "Public signup endpoint is permanently disabled in single-company private mode",
+  "endpoint": "/api/v1/auth/signup",
+  "method": "POST",
+  "payload": {
+    "name": "Test User",
+    "company": "Test Co",
+    "email": "external@example.com",
+    "password": "Password123!"
+  },
+  "expectedStatus": 403,
+  "expectedErrorSubstring": "Public registration is disabled",
+  "useAuth": false
+}

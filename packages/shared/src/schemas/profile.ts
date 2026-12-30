@@ -29,6 +29,11 @@ export const ProfileUpdateSchema = z.object({
   ifsc_code: z.string().optional(),
   bank_account_number: z.string().optional(),
   branch_name: z.string().optional(),
+  timezone: z.string().optional(),
+  currency: z.string().optional(),
+  invoice_prefix: z.string().optional(),
+  financial_year_start_month: z.coerce.number().int().min(1).max(12).optional(),
+  version: z.coerce.number().int().min(1).optional(),
 });
 
 export type ProfileUpdateInput = z.infer<typeof ProfileUpdateSchema>;

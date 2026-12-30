@@ -1,78 +1,81 @@
-# InsightLoop: System Architecture & Technology Stack Specification
+# Shiv Shambhu Jute ERP (InsightLoop): System Architecture & Technology Stack
 
 **Document ID:** `docs/architecture/SYSTEM_ARCHITECTURE.md`  
-**Date:** 2026-11-24  
-**Author:** Principal Software Architect  
-**Status:** Complete  
+**Last Updated:** 2026-12-26  
+**Status:** Production Architecture (Single-Company Private System)
 
 ---
 
-## 1. Monorepo Structure & Package Boundaries
+## 1. System Overview
 
-InsightLoop is organized as a Turborepo monorepo powered by pnpm workspaces:
+InsightLoop has been transformed from a multi-tenant public SaaS platform into a **private, single-company internal ERP, accounting, manufacturing, inventory, workforce, and WhatsApp operations system exclusively for Shiv Shambhu Jute**.
+
+Key architectural changes from the legacy multi-tenant design:
+- **Single-Company Workspace**: Automatically resolves the primary Shiv Shambhu Jute workspace (`companies.is_primary = true` / `system_settings.primary_company_id`). Public self-registration (`/auth/signup` -> HTTP 403 `PUBLIC_SIGNUP_DISABLED`), multi-organization onboarding, subscription plans, and tenant switchers are removed.
+- **Owner-Controlled Authentication**: Secured first-run `/setup` bootstrap (`BOOTSTRAP_SETUP_TOKEN` optional guard, permanently locked post-initialization), email/username login, Argon2id + legacy PBKDF2-SHA256 verification, forced temporary-password rotation (`must_change_password`), failed-login lockout, rotating refresh tokens with reuse detection, `logout-all`, immediate deactivation enforcement, and optional TOTP 2FA.
+- **Centralized Granular RBAC**: 23 modules x 6 actions (`view`, `create`, `edit`, `delete`, `approve`, `export`) evaluated against live database authorization state on every HTTP request and WebSocket event (`union` default, Owner-configurable `intersection`).
+- **Append-Only Audit Trail & Approval Governance**: PostgreSQL-trigger- and privilege-protected `audit_logs` plus configurable `approval_rules` enforced identically across REST APIs, AI Notebook, and WhatsApp Admin Assistant.
+- **Defense-in-Depth PostgreSQL 17 RLS Retained**: Underlying `company_id` foreign keys and PostgreSQL Row-Level Security (`FORCE ROW LEVEL SECURITY`) remain intact across all domain tables to preserve historical integrity and defense in depth.
+
+---
+
+## 2. Monorepo Structure
 
 ```
 insightloop/
 ├── apps/
 │   ├── api/                 # Node.js Express REST & WebSocket API
-│   │   ├── src/
-│   │   │   ├── config/      # Environment variables & startup invariant assertions
-│   │   │   ├── db/          # MongoDB client, index definitions, Redis client
-│   │   │   ├── middleware/  # Auth, rate limiting, request ID, timing, errorHandler
-│   │   │   ├── modules/     # Domain modules (auth, bills, inventory, workers, etc.)
-│   │   │   ├── utils/       # JWT, crypto, timezone formatting, Pino logger
-│   │   │   ├── ws/          # WebSocket gateway (/ws/dashboard, /ws/ai-assistant)
-│   │   │   ├── app.ts       # Express application configuration
-│   │   │   └── server.ts    # HTTP server, socket listener, graceful shutdown
-│   │   └── test/            # Integration, unit, and branch coverage suites
-│   └── web/                 # React 19 Single Page Application (Vite 6, Tailwind v4)
-│       ├── src/
-│       │   ├── features/    # Feature pages (dashboard, bills, inventory, etc.)
-│       │   ├── components/  # Shared UI primitives (Card, MetricCard, ErrorBoundary)
-│       │   ├── lib/         # Axios api client, auth session, WebSocket client
-│       │   ├── App.tsx      # Route definitions and code splitting
-│       │   └── main.tsx     # React DOM entrypoint
-│       └── test/            # React Testing Library & Vitest component tests
+│   │   ├── drizzle/         # Versioned SQL migrations & rollback scripts (0005_*)
+│   │   └── src/
+│   │       ├── config/      # Zod env validation & startup invariants
+│   │       ├── db/          # PostgreSQL 17 (Drizzle + postgres.js), Redis, legacy Mongo adapter
+│   │       ├── middleware/  # Live-DB requireAuth, requirePermission, requireRole, rateLimiter, errorHandler
+│   │       ├── modules/     # Domain modules:
+│   │       │                # auth, users, roles, rbac, audit, approvals, bills,
+│   │       │                # inventory, workers, ledger, dashboard, ai, ai-intelligence,
+│   │       │                # notebook, whatsapp, profile, storage, health, contact
+│   │       ├── utils/       # JWT (sid + tv), Argon2id/PBKDF2, TOTP, Pino logger
+│   │       └── ws/          # Authenticated RBAC-aware WebSocket gateway
+│   └── web/                 # React 19 + Vite 6 + Tailwind CSS v4 SPA
+│       └── src/
+│           ├── components/  # ProtectedRoute (syncs /auth/me & must_change_password), PermissionGuard
+│           └── features/    # Private login, setup, 2FA, staff directory, roles matrix, audit viewer, ERP modules
 ├── packages/
-│   ├── shared/              # Isomorphic math engine, Zod schemas, constants
-│   ├── tsconfig/            # Shared TypeScript tsconfig base presets
-│   └── eslint-config/       # Shared ESLint flat configuration presets
-├── docs/                    # Architecture, audit, database, testing, product runbooks
-└── scripts/                 # Automated validation gates, E2E runner, tenancy test
+│   └── shared/              # Shared RBAC matrix (rbac.ts), Zod schemas (schemas/rbac.ts), fixed-point math engine
+├── scripts/
+│   ├── migration/           # single_company_transform.ts idempotent data converter
+│   ├── test_tenancy_security.mjs # Single-company RBAC, privilege isolation & deactivation sweep
+│   └── check_*.mjs          # Routed page test & Render env parity gates (72/72 vars)
+└── docs/                    # Architecture, database, RBAC/security, deployment, owner guide & test reports
 ```
 
 ---
 
-## 2. Technology Stack Matrix
+## 3. Technology Stack Matrix
 
-| Layer | Technology | Version | Justification |
-| :--- | :--- | :--- | :--- |
-| **Monorepo Build** | Turborepo | 2.11+ | Intelligent task caching, dependency graph topological sorting. |
-| **Package Manager**| pnpm | 11.25+ | Strict content-addressable storage, symlinked node_modules, zero phantom dependencies. |
-| **Language Runtime**| Node.js | v22.x / v24.x | Native ES modules, high-throughput asynchronous event loop. |
-| **Backend Framework**| Express | 4.21+ | Minimal, transparent HTTP routing with battle-tested middleware ecosystem. |
-| **Database** | MongoDB | 7.0+ | Flexible document model for hierarchical manufacturing bills and ledger streams. |
-| **Database Driver**| MongoDB Native Driver | 6.13+ | Zero-overhead native BSON serialization, direct command monitoring and pooling. |
-| **Validation** | Zod | 4.6+ | Type-safe declarative schema validation and runtime data coercion. |
-| **Structured Logs**| Pino | 9.6+ | Ultra-fast JSON structured logger with trace injection and child context. |
-| **PDF Generation** | PDFKit | 0.20+ | Fast server-side vector drawing, custom TrueType fonts, precise print coordinates. |
-| **Frontend Framework**| React | 19.0+ | Modern concurrent rendering, clean declarative UI hooks. |
-| **Frontend Bundler**| Vite | 6.3+ | Lightning-fast Rollup-based production chunking and hot module replacement. |
-| **Styling** | Tailwind CSS | 4.1+ | Atomic utility-first CSS engine with zero runtime overhead. |
-| **Charts** | Recharts | 2.15+ | Responsive SVG data visualization for manufacturing financials and worker trends. |
-| **Testing** | Vitest & Supertest| 3.2+ | Native ESM test execution with in-memory Mongo test servers and snapshot parity. |
-| **E2E Testing** | Playwright & Node E2E| 1.64+ | Headless browser automation and standalone integration runners. |
+| Layer | Technology | Purpose |
+| :--- | :--- | :--- |
+| **Monorepo / Build** | Turborepo + pnpm workspaces | Topological builds, typechecks, and linting |
+| **Backend Runtime** | Node.js + Express + TypeScript | REST API (`/api/v1/*`) and WebSocket gateway |
+| **Primary Database** | PostgreSQL 17 + Drizzle ORM + `postgres` driver | ACID double-entry ledger, RLS isolation, audit triggers, optimistic `version` concurrency |
+| **Cache / Queues** | Redis (optional) + BullMQ | Dashboard caching & background WhatsApp/AI jobs with safe inline fallback |
+| **Frontend** | React 19 + Vite 6 + React Query + Tailwind CSS v4 | Permission-aware private operations UI |
+| **Validation / Math** | Zod + integer paisa decimal engine (`@insightloop/shared`) | Strict runtime schema validation & zero-float currency arithmetic |
+| **Media Storage** | PostgreSQL `storage_objects` / S3-compatible R2 | Logos, stamps, signatures, generated PDFs, WhatsApp media |
+| **Testing** | Vitest + Supertest + Testing Library | Unit, RBAC/escalation, PostgreSQL RLS/ETL, frontend, and security sweep tests |
 
 ---
 
-## 3. Communication Protocols
+## 4. Real-Time WebSocket & Redaction Channels
 
-1. **REST APIs (HTTP/1.1 & HTTP/2)**:
-   - JSON request and response payloads.
-   - Base URL: `/api/v1/`.
-   - Idempotent GET, PUT, DELETE semantics; non-idempotent POST.
-2. **WebSockets (WSS)**:
-   - Heartbeat-enabled persistent full-duplex socket channels.
-   - Paths:
-     - `/ws/dashboard/:companyId/?token=...`: Pushes real-time metric updates on invoice creation, payments, and worker progress.
-     - `/ws/ai-assistant/?token=...`: Interactive natural language operational chat with client action triggers.
+- `/ws/dashboard/:companyId/?token=...`: Requires `dashboard.view` (or Owner). Live authorization is re-checked via `RbacService.resolveEffectiveAuthContext` before emitting updates; users without financial permissions receive redacted revenue/profit fields via `sanitizeDashboardOverview`.
+- `/ws/whatsapp/:companyId/?token=...`: Requires `whatsapp.view` or `approvals.view` (or Owner).
+- `/ws/ai-assistant/?token=...`: Buffers early socket frames safely across async token resolution, validates live deactivation and `ai_notebook.view` / `reports.view` / `dashboard.view` permissions before every command, and runs commands under the user's `EffectiveAuthContext`.
+
+---
+
+## 5. Related Documentation
+
+- Target transformation & dependency matrix: [`docs/architecture/single-company-transformation.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/architecture/single-company-transformation.md)
+- RBAC & Authentication specification: [`docs/security/RBAC_AND_AUTH.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/security/RBAC_AND_AUTH.md)
+- Database schema & migrations: [`docs/database/DATABASE_ARCHITECTURE.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/DATABASE_ARCHITECTURE.md)

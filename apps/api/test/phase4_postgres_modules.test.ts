@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { ObjectId } from 'mongodb';
@@ -30,6 +31,7 @@ import { ContactRepository } from '../src/modules/contact/contact.repository.js'
 import { HealthRepository } from '../src/modules/health/health.repository.js';
 import { HealthService } from '../src/modules/health/health.service.js';
 import { resetAuthRateLimits, resetGenericRateLimits } from '../src/middleware/rateLimiter.js';
+import { hashPasswordAsync } from '../src/utils/crypto.js';
 import { generateTokens } from '../src/utils/jwt.js';
 import { createTestUser, setupTestDb, teardownTestDb } from './testHelper.js';
 
@@ -73,7 +75,30 @@ function buildWebhookPayload(params: {
 }
 
 async function cleanPgDatabase(): Promise<void> {
+  const adminCandidates = [
+    process.env.TEST_PG_ADMIN_URL,
+    `postgresql://${os.userInfo().username}@127.0.0.1:5432/insightloop_test`,
+    'postgresql://postgres:postgres@127.0.0.1:5432/insightloop_test',
+  ].filter(Boolean) as string[];
+  for (const url of adminCandidates) {
+    const adminSql = postgres(url, { max: 1 });
+    try {
+      await adminSql.unsafe('TRUNCATE TABLE audit_logs CASCADE');
+      break;
+    } catch {
+      // try next admin candidate
+    } finally {
+      await adminSql.end({ timeout: 2 });
+    }
+  }
   await withSystemBypassRls(async (tx) => {
+    await tx.execute(sql`DELETE FROM approval_rules`);
+    await tx.execute(sql`DELETE FROM login_history`);
+    await tx.execute(sql`DELETE FROM password_reset_tokens`);
+    await tx.execute(sql`DELETE FROM user_sessions`);
+    await tx.execute(sql`DELETE FROM user_roles`);
+    await tx.execute(sql`DELETE FROM roles`);
+    await tx.execute(sql`DELETE FROM system_settings`);
     await tx.execute(sql`DELETE FROM migration_id_mappings`);
     await tx.execute(sql`DELETE FROM media_assets`);
     await tx.execute(sql`DELETE FROM dead_letter_jobs`);
@@ -150,6 +175,7 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
     env.PG_MODULES = prevModules;
     env.GOOGLE_CLIENT_ID = prevGoogleClient;
     env.GOOGLE_TOKENINFO_URL = prevGoogleUrl;
+    delete process.env.AUTH_ALLOW_GOOGLE_LOGIN;
     vi.restoreAllMocks();
   });
 
@@ -168,29 +194,52 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
     await teardownTestDb();
   });
 
-  it('covers PG auth (duplicate signup 23505, refresh, Google OAuth), profile settings, contact & health probes (up/down/disabled)', async () => {
+  it('covers PG auth (disabled public signup, bootstrap, duplicate staff email 23505, refresh rotation, private Google OAuth), profile settings, contact & health probes (up/down/disabled)', async () => {
     env.DB_BACKEND = 'postgres';
     env.GOOGLE_CLIENT_ID = 'test-pg-google-client';
     env.GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
 
-    const signupRes = await request(app).post('/api/v1/auth/signup').send({
-      name: 'Meera PG',
-      email: 'Meera@PgErp.in',
+    const blockedSignup = await request(app).post('/api/v1/auth/signup').send({
+      name: 'Public',
+      email: 'pub@pgerp.in',
+      password: 'Password@123',
+      company_name: 'Public Corp',
+    });
+    expect(blockedSignup.status).toBe(403);
+
+    const bootstrapRes = await request(app).post('/api/v1/auth/setup/bootstrap').send({
+      owner_name: 'Meera PG',
+      owner_email: 'Meera@PgErp.in',
+      owner_username: 'meera_pg',
       password: 'Password@123',
       company_name: 'Meera Looms',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     });
-    expect(signupRes.status).toBe(201);
-    const { tokens, user } = signupRes.body;
+    expect(bootstrapRes.status).toBe(201);
+    const { tokens, user } = bootstrapRes.body;
 
-    // Duplicate email triggers PostgreSQL 23505 -> 400
-    const dupRes = await request(app).post('/api/v1/auth/signup').send({
-      name: 'Meera Clone',
-      email: 'meera@pgerp.in',
-      password: 'Password@123',
-      company_name: 'Clone',
-    });
-    expect(dupRes.status).toBe(400);
-    expect(String(dupRes.body.detail || dupRes.body.error || '')).toContain('Email already registered');
+    const rolesRes = await request(app)
+      .get('/api/v1/roles')
+      .set('Authorization', `Bearer ${tokens.access}`);
+    expect(rolesRes.status).toBe(200);
+    const adminRoleId = (rolesRes.body as Array<{ id: string; slug: string }>).find((r) => r.slug === 'admin')!.id;
+
+    // Duplicate email when creating staff triggers PostgreSQL 23505 -> 400
+    const dupRes = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${tokens.access}`)
+      .send({
+        name: 'Meera Clone',
+        email: 'meera@pgerp.in',
+        username: 'meera_clone',
+        initial_password: 'Password@123',
+        role_ids: [adminRoleId],
+        must_change_password: false,
+      });
+    expect(dupRes.status).toBe(409);
+    expect(String(dupRes.body.detail || dupRes.body.error || '')).toMatch(/already|in use/i);
 
     // Invalid password -> 401
     const badLogin = await request(app).post('/api/v1/auth/login').send({
@@ -199,12 +248,14 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
     });
     expect(badLogin.status).toBe(401);
 
-    // Refresh token on PG
+    // Refresh token rotation on PG
     const refreshRes = await request(app).post('/api/v1/auth/refresh').send({ refresh: tokens.refresh });
     expect(refreshRes.status).toBe(200);
     expect(typeof refreshRes.body.access).toBe('string');
+    expect(typeof refreshRes.body.refresh).toBe('string');
 
-    // Google login: new user creation + existing user subsequent login on PG
+    // Google login when enabled: rejects unprovisioned user, authenticates pre-provisioned staff user
+    process.env.AUTH_ALLOW_GOOGLE_LOGIN = 'true';
     globalThis.fetch = vi.fn(async () =>
       new Response(
         JSON.stringify({
@@ -217,6 +268,22 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
       )
     ) as typeof fetch;
 
+    const gDeny = await request(app).post('/api/v1/auth/google').send({ credential: 'tok-pg-0' });
+    expect(gDeny.status).toBe(403);
+
+    const gProvision = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${tokens.access}`)
+      .send({
+        name: 'Google PG User',
+        email: 'google.pg@example.com',
+        username: 'google_pg_user',
+        initial_password: 'Password@123',
+        role_ids: [adminRoleId],
+        must_change_password: false,
+      });
+    expect(gProvision.status).toBe(201);
+
     const g1 = await request(app).post('/api/v1/auth/google').send({ credential: 'tok-pg-1' });
     expect(g1.status).toBe(200);
     expect(g1.body.user.email).toBe('google.pg@example.com');
@@ -224,6 +291,7 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
     const g2 = await request(app).post('/api/v1/auth/google').send({ credential: 'tok-pg-2' });
     expect(g2.status).toBe(200);
     expect(g2.body.user.company_id).toBe(g1.body.user.company_id);
+    delete process.env.AUTH_ALLOW_GOOGLE_LOGIN;
 
     // Profile & settings on PG
     const getProf = await request(app).get('/api/v1/profile').set('Authorization', `Bearer ${tokens.access}`);
@@ -345,12 +413,16 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
   it('covers PG inventory, bills (kacha/convert/update/misc/reopen/delete), workers (issues/cancel/payments/mark-paid/delete), dashboard & AI SQL', async () => {
     env.DB_BACKEND = 'postgres';
 
-    const s = await request(app).post('/api/v1/auth/signup').send({
-      name: 'Ops PG',
-      email: 'ops@pgerp.in',
+    const s = await request(app).post('/api/v1/auth/setup/bootstrap').send({
+      owner_name: 'Ops PG',
+      owner_email: 'ops@pgerp.in',
       password: 'Password@123',
       company_name: 'PG Loom Works',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     });
+    expect(s.status).toBe(201);
     const token = s.body.tokens.access as string;
     const companyId = s.body.user.company_id as string;
     const scope = { companyId };
@@ -703,26 +775,62 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
     process.env.META_WEBHOOK_VERIFY_TOKEN = 'pg-verify-token';
     process.env.META_TOKEN_ENCRYPTION_KEY = 'pg-encryption-key-at-least-32-chars-long';
 
-    const userA = await request(app).post('/api/v1/auth/signup').send({
-      name: 'Owner A',
-      email: 'wa-a@pgerp.in',
+    const userA = await request(app).post('/api/v1/auth/setup/bootstrap').send({
+      owner_name: 'Owner A',
+      owner_email: 'wa-a@pgerp.in',
       password: 'Password@123',
       company_name: 'PG Silk Factory',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     });
+    expect(userA.status).toBe(201);
     const tokenA = userA.body.tokens.access as string;
     const companyAId = userA.body.user.company_id as string;
-    const staffTokenA = generateTokens(
-      { _id: new ObjectId(), email: 'staff@pgerp.in', name: 'Staff', role: 'staff' },
-      companyAId
-    ).access;
 
-    const userB = await request(app).post('/api/v1/auth/signup').send({
+    const rolesResA = await request(app)
+      .get('/api/v1/roles')
+      .set('Authorization', `Bearer ${tokenA}`);
+    const workerRoleId = (rolesResA.body as Array<{ id: string; slug: string }>).find((r) => r.slug === 'worker')!.id;
+
+    const createStaffRes = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        name: 'Staff Worker',
+        email: 'staff@pgerp.in',
+        username: 'staff_pg',
+        initial_password: 'Password@123',
+        role_ids: [workerRoleId],
+        must_change_password: false,
+      });
+    expect(createStaffRes.status).toBe(201);
+    const staffLoginRes = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'staff@pgerp.in',
+      password: 'Password@123',
+    });
+    expect(staffLoginRes.status).toBe(200);
+    const staffTokenA = staffLoginRes.body.tokens.access as string;
+
+    // Seed secondary PG workspace directly to test PG RLS defense-in-depth isolation
+    const companyBId = crypto.randomUUID();
+    const compBOid = await PgAuthRepository.createCompany({
+      company_id: companyBId,
+      name: 'Tenant B Mills',
+      email: 'wa-b@pgerp.in',
+    });
+    const userBOid = await PgAuthRepository.createUser({
       name: 'Owner B',
       email: 'wa-b@pgerp.in',
-      password: 'Password@123',
-      company_name: 'Tenant B Mills',
+      password: await hashPasswordAsync('Password@123'),
+      company: compBOid,
+      company_id: companyBId,
+      role: 'owner',
     });
-    const tokenB = userB.body.tokens.access as string;
+    const tokenB = generateTokens(
+      { _id: userBOid, email: 'wa-b@pgerp.in', name: 'Owner B', role: 'owner' },
+      companyBId
+    ).access;
 
     // Seed Jute Bag product, Pakka Bill, Worker, Unpaid PayRecord
     await request(app)
@@ -1046,6 +1154,42 @@ describe('Phase 4 Complete Module Parity on PostgreSQL 17 & Full 22-Collection E
 
     const getProp = await request(app).get(`/api/v1/business-actions/${propId}`).set('Authorization', `Bearer ${tokenA}`);
     expect(getProp.status).toBe(200);
+
+    // PG Approval Policy Rules seed, list, insert & update (plus unknown company & null threshold)
+    const { ApprovalRulesService } = await import('../src/modules/approvals/approvalRules.service.js');
+    expect(await ApprovalRulesService.listRules({ companyId: 'missing-pg-co' })).toEqual([]);
+    const listRules1 = await request(app).get('/api/v1/business-actions/rules').set('Authorization', `Bearer ${tokenA}`);
+    expect(listRules1.status).toBe(200);
+    expect(Array.isArray(listRules1.body)).toBe(true);
+    const listRules2 = await request(app).get('/api/v1/business-actions/rules').set('Authorization', `Bearer ${tokenA}`);
+    expect(listRules2.status).toBe(200);
+    const putRuleNew = await request(app)
+      .put('/api/v1/business-actions/rules/pg.custom.rule')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        action_type: 'pg.custom.rule',
+        label: 'PG Custom Rule',
+        description: 'Require approval on custom threshold',
+        enabled: true,
+        threshold_amount: 1000,
+        required_permission: 'approvals.approve',
+        approver_role_slugs: ['owner'],
+      });
+    expect(putRuleNew.status).toBe(200);
+    const putRuleUpd = await request(app)
+      .put('/api/v1/business-actions/rules/pg.custom.rule')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        action_type: 'pg.custom.rule',
+        label: 'PG Custom Rule Updated',
+        description: 'Updated threshold to null',
+        enabled: true,
+        threshold_amount: null,
+        required_permission: 'approvals.approve',
+        approver_role_slugs: ['owner', 'admin'],
+      });
+    expect(putRuleUpd.status).toBe(200);
+    expect(putRuleUpd.body.threshold_amount).toBeNull();
 
     const editProp = await request(app)
       .patch(`/api/v1/business-actions/${propId}`)

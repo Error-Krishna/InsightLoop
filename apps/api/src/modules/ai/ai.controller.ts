@@ -13,7 +13,7 @@ export class AiController {
     const command = (req.body as { command?: string }).command ?? '';
     const assistant = (req.body as { assistant?: string }).assistant ?? 'jarvis';
     const email = req.user?.email ?? '';
-    const result = await AiService.processAiCommand(scope, email, command, assistant);
+    const result = await AiService.processAiCommand(scope, email, command, assistant, req.auth);
     res.status(200).json(result);
   }
 }

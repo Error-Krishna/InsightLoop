@@ -7,7 +7,7 @@ import type { TenantScope } from '../../types/tenant.js';
 export class ProfileController {
   static async getProfile(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
-    const result = await ProfileService.getProfile(req.user!.user_id, scope);
+    const result = await ProfileService.getProfile(req.user!.user_id, scope, req.auth);
     res.status(200).json(result);
   }
 
@@ -34,7 +34,13 @@ export class ProfileController {
       }
     }
 
-    const result = await ProfileService.updateProfile(req.user!.user_id, scope, input, req.user!.role ?? 'owner');
+    const result = await ProfileService.updateProfile(
+      req.user!.user_id,
+      scope,
+      input,
+      req.auth?.isOwner || req.auth?.permissions.has('company_profile.edit') ? 'owner' : 'worker',
+      req.auth
+    );
     res.status(200).json(result);
   }
 
@@ -47,7 +53,7 @@ export class ProfileController {
   static async updateSettings(req: Request, res: Response): Promise<void> {
     const scope: TenantScope = { companyId: req.companyId! };
     const input = req.body as UpdateSettingsInput;
-    const result = await ProfileService.updateSettings(req.user!.user_id, scope, input);
+    const result = await ProfileService.updateSettings(req.user!.user_id, scope, input, req.auth);
     res.status(200).json(result);
   }
 }

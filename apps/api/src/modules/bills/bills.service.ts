@@ -4,7 +4,7 @@ import { BillsRepository, type BillDoc } from './bills.repository.js';
 import type { MaterialAssignmentDoc } from '../workers/workers.repository.js';
 import { InventoryRepository, type InventoryItemDoc } from '../inventory/inventory.repository.js';
 import { getActiveTransactionSession, withOptionalTransaction } from '../../db/transaction.js';
-import { NotFoundError, ValidationError } from '../../utils/errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors.js';
 import {
   calculateBillDerived,
   calculateBillTotals,
@@ -51,6 +51,7 @@ export interface BillInput {
     date?: string | Date;
     notes?: string;
   }[];
+  version?: number;
 }
 
 export interface PaymentInput {
@@ -263,6 +264,9 @@ export class BillsService {
       shipment_confirmed: shipmentConfirmed,
       shipment_confirmed_at: formatDjangoIso(shipmentConfirmedAt),
       order_status: derived.order_status,
+      ...((bill as { version?: number }).version !== undefined
+        ? { version: (bill as { version?: number }).version }
+        : {}),
       created_at: formatDjangoIso(bill.created_at),
       updated_at: formatDjangoIso(bill.updated_at),
     };
@@ -475,9 +479,10 @@ export class BillsService {
         ready_to_deliver: [],
         shipments: [],
         shipment_confirmed: false,
+        version: 1,
         created_at: now,
         updated_at: now,
-      };
+      } as never;
       return doc;
     };
 
@@ -510,6 +515,14 @@ export class BillsService {
 
     const existing = await BillsRepository.findBillById(scope, id);
     if (!existing) throw new NotFoundError('Bill not found.');
+
+    const currentVersion = (existing as { version?: number }).version ?? 1;
+    if (data.version !== undefined && Number(data.version) !== currentVersion) {
+      throw new ConflictError(
+        'This bill was modified by another user. Reload the latest version before saving.',
+        'STALE_WRITE_CONFLICT'
+      );
+    }
 
     if (data.bill_type && data.bill_type !== existing.bill_type) {
       throw new ValidationError(
@@ -607,6 +620,7 @@ export class BillsService {
         gst_amount: totals.gst_amount,
         discount: totals.discount,
         grand_total: totals.grand_total,
+        version: currentVersion + 1,
         updated_at: new Date(),
       };
 
@@ -653,6 +667,7 @@ export class BillsService {
       gst_amount: totals.gst_amount,
       discount: totals.discount,
       grand_total: totals.grand_total,
+      version: currentVersion + 1,
       updated_at: new Date(),
     };
 
@@ -706,6 +721,12 @@ export class BillsService {
 
     const existing = await BillsRepository.findBillById(scope, id);
     if (!existing) throw new NotFoundError('Bill not found.');
+
+    if ((existing.payments?.length ?? 0) > 0 || existing.profit_confirmed) {
+      throw new ValidationError(
+        'Cannot delete a bill with recorded payments or confirmed profit; historical financial records are preserved.'
+      );
+    }
 
     if (existing.workflow === 'order_first') {
       // R11 Guard: delete bill blocked (400) if any non-cancelled assignment or any shipment exists

@@ -32,6 +32,7 @@ function mapItemRow(row: typeof inventoryItems.$inferSelect, legacyCompanyId: st
     image_url: row.imageUrl ?? null,
     sku: row.sku,
     cost_auto_calculated: row.costAutoCalculated,
+    version: row.version ?? 1,
     created_at: row.createdAt,
     updated_at: row.updatedAt,
   };
@@ -43,6 +44,7 @@ function mapWarehouseRow(row: typeof warehouses.$inferSelect, legacyCompanyId: s
     company_id: legacyCompanyId,
     name: row.name,
     location: row.location ?? undefined,
+    version: row.version ?? 1,
     created_at: row.createdAt,
   };
 }
@@ -218,6 +220,7 @@ export class PgInventoryRepository {
           ...(update.image_url !== undefined ? { imageUrl: update.image_url } : {}),
           ...(update.sku !== undefined ? { sku: update.sku } : {}),
           ...(update.cost_auto_calculated !== undefined ? { costAutoCalculated: update.cost_auto_calculated } : {}),
+          ...(update.version !== undefined ? { version: update.version } : {}),
           updatedAt: update.updated_at instanceof Date ? update.updated_at : new Date(),
         })
         .where(and(eq(inventoryItems.companyId, companyUuid), buildIdMatchFilter(inventoryItems.id, inventoryItems.legacyMongoId, id)))
@@ -296,6 +299,7 @@ export class PgInventoryRepository {
         .set({
           ...(update.name !== undefined ? { name: update.name } : {}),
           ...(update.location !== undefined ? { location: update.location } : {}),
+          ...(update.version !== undefined ? { version: update.version } : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(warehouses.companyId, companyUuid), buildIdMatchFilter(warehouses.id, warehouses.legacyMongoId, id)))

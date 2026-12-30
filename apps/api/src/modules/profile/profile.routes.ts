@@ -3,7 +3,7 @@ import multer from 'multer';
 import { ProfileUpdateSchema, WorkspaceSettingsSchema } from '@insightloop/shared';
 import { ProfileController } from './profile.controller.js';
 import { requireAuth } from '../../middleware/auth.js';
-import { requireRole } from '../../middleware/requireRole.js';
+import { requirePermission } from '../../middleware/requireRole.js';
 import { validateRequest } from '../../middleware/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 
@@ -26,10 +26,10 @@ profileRouter.put(
   validateRequest({ body: ProfileUpdateSchema.passthrough() }),
   asyncHandler(ProfileController.updateProfile)
 );
-profileRouter.get('/settings', asyncHandler(ProfileController.getSettings));
+profileRouter.get('/settings', requirePermission(['settings.view', 'dashboard.view'], 'any'), asyncHandler(ProfileController.getSettings));
 profileRouter.put(
   '/settings',
-  requireRole(['owner', 'admin']),
+  requirePermission('settings.edit'),
   validateRequest({ body: WorkspaceSettingsSchema.passthrough() }),
   asyncHandler(ProfileController.updateSettings)
 );

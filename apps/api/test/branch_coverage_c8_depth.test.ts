@@ -12,6 +12,7 @@ import { WorkersService } from '../src/modules/workers/workers.service.js';
 import { WorkersRepository } from '../src/modules/workers/workers.repository.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { AuthRepository } from '../src/modules/auth/auth.repository.js';
+import { RbacRepository } from '../src/modules/rbac/rbac.repository.js';
 import { env } from '../src/config/env.js';
 import { hashPassword } from '../src/utils/crypto.js';
 import { generateTokens } from '../src/utils/jwt.js';
@@ -616,24 +617,16 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
   });
 
   describe('3. AuthService Deep Branch Coverage', () => {
-    it('covers duplicate email conflict and legacy string company_id fallback', async () => {
+    it('blocks public signup and handles legacy string company_id fallback', async () => {
       const email = `dup-${Date.now()}@test.com`;
-      await AuthService.signup({
-        email,
-        password: 'Password123!',
-        name: 'First User',
-        company_name: 'First Corp',
-      });
-
-      // Duplicate signup throws AppError
       await expect(
         AuthService.signup({
           email,
           password: 'Password123!',
-          name: 'Duplicate User',
-          company_name: 'Second Corp',
+          name: 'First User',
+          company_name: 'First Corp',
         })
-      ).rejects.toThrow('Email already registered.');
+      ).rejects.toThrow(/Public registration is disabled/i);
 
       // User with legacy string company and null name
       const legacyEmail = `legacy-${Date.now()}@test.com`;
@@ -648,15 +641,20 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
         created_at: new Date(),
       });
 
+      const spyNoPrimary1 = vi.spyOn(RbacRepository, 'getPrimaryCompany').mockResolvedValueOnce(null);
       const authLogin = await AuthService.login({
         email: legacyEmail,
         password: 'LegacyPassword123!',
       });
+      spyNoPrimary1.mockRestore();
       expect(authLogin.user.company_id).toBe('legacy-string-company-id');
       expect(authLogin.user.name).toBe('');
     });
 
     it('covers googleLogin error paths and id_token parameter fallback', async () => {
+      const prevGoogleLogin = env.AUTH_ALLOW_GOOGLE_LOGIN;
+      env.AUTH_ALLOW_GOOGLE_LOGIN = true;
+      try {
       // 1. Missing credentials
       await expect(AuthService.googleLogin({} as any)).rejects.toThrow('Missing Google credential.');
 
@@ -681,9 +679,36 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
       );
       spyFetchBadAud.mockRestore();
 
-      // 4. Valid google token via id_token input parameter creating a new user
+      // 4. Valid google token via id_token input parameter for pre-provisioned account
       const gEmail = `google-${Date.now()}@test.com`;
+      const unprovEmail = `unprov-${Date.now()}@test.com`;
+      await db.collection('user').insertOne({
+        _id: new ObjectId(),
+        email: gEmail,
+        name: 'Google Person',
+        company: companyId,
+        company_id: companyId,
+        role: 'owner',
+        is_active: true,
+        created_at: new Date(),
+      });
       const expectedAud = env.GOOGLE_CLIENT_ID || 'mock-google-client-id';
+
+      // Rejects unprovisioned external Google email cleanly
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          aud: expectedAud,
+          email: unprovEmail,
+          email_verified: 'true',
+          name: 'Unprovisioned',
+          sub: 'unprov-sub',
+        }),
+      } as any);
+      await expect(AuthService.googleLogin({ id_token: 'unprov-token' })).rejects.toThrow(
+        /No internal account exists for this Google email/i
+      );
+
       const spyFetchOk = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
         ok: true,
         json: async () => ({
@@ -705,19 +730,16 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
 
       spyFetchOk.mockRestore();
 
-      // 6. Google login race condition (code 11000 duplicate on createUser) with legacy company string
+      // 6. Google login with legacy company string fallback
       const raceEmail = `race-google-${Date.now()}@test.com`;
       await db.collection('user').insertOne({
         _id: new ObjectId(),
         email: raceEmail,
         name: 'Race User',
         company: 'legacy-race-company-id',
+        role: 'worker',
+        is_active: true,
         created_at: new Date(),
-      });
-      const spyRaceCreate = vi.spyOn(AuthRepository, 'createUser').mockImplementationOnce(async () => {
-        const dup: any = new Error('duplicate key');
-        dup.code = 11000;
-        throw dup;
       });
       const spyFetchRace = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
         ok: true,
@@ -731,8 +753,10 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
 
       const raceLogin = await AuthService.googleLogin({ credential: 'dummy-token' });
       expect(raceLogin.user.email).toBe(raceEmail);
-      spyRaceCreate.mockRestore();
       spyFetchRace.mockRestore();
+      } finally {
+        env.AUTH_ALLOW_GOOGLE_LOGIN = prevGoogleLogin;
+      }
     });
 
     it('covers refresh with null user name, no company login fallback, and signup regex duplicate error', async () => {
@@ -761,14 +785,13 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
         company_id: null,
         created_at: new Date(),
       });
+      const spyNoPrimary2 = vi.spyOn(RbacRepository, 'getPrimaryCompany').mockResolvedValueOnce(null);
       const noCompLogin = await AuthService.login({ email: noCompEmail, password: 'Pass123!' });
+      spyNoPrimary2.mockRestore();
       expect(noCompLogin.user.company_id).toBe('');
-      expect(noCompLogin.user.company_name).toBe('My Company');
+      expect(noCompLogin.user.company_name).toBe('Shiv Shambhu Jute');
 
-      // 3. Signup where createUser throws error with message containing 'duplicate key' without code 11000
-      const spyCreateUser = vi.spyOn(AuthRepository, 'createUser').mockRejectedValueOnce(
-        new Error('E11000 duplicate key error on index email')
-      );
+      // 3. Public signup remains blocked
       await expect(
         AuthService.signup({
           email: `regex-dup-${Date.now()}@test.com`,
@@ -776,8 +799,7 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
           name: 'Regex Dup',
           company_name: 'Regex Corp',
         })
-      ).rejects.toThrow('Email already registered.');
-      spyCreateUser.mockRestore();
+      ).rejects.toThrow(/Public registration is disabled/i);
     });
   });
 
@@ -877,9 +899,11 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
             created_at: new Date(),
           });
           const noCompToken = generateTokens({ _id: noCompOid, email: noCompEmail, name: 'No Comp' }, '').access;
+          const spyNoPrimaryWs = vi.spyOn(RbacRepository, 'getPrimaryCompany').mockResolvedValueOnce(null);
           msgHandler(JSON.stringify({ token: noCompToken }));
           await new Promise((r) => setTimeout(r, 50));
-          expect(mockWs.send).toHaveBeenCalledWith(expect.stringContaining('No company associated with user.'));
+          spyNoPrimaryWs.mockRestore();
+          expect(mockWs.send).toHaveBeenCalledWith(expect.stringContaining('User not found or deactivated.'));
 
           // 4. Message auth for user with string company (line 218)
           const strCompUserOid = new ObjectId();
@@ -916,7 +940,7 @@ describe('Branch Coverage C8 Depth Suite (High-Margin Resilience)', () => {
           headers: { host: 'localhost' },
         } as any);
         await new Promise((r) => setTimeout(r, 50));
-        expect(mockWsNoComp.close).toHaveBeenCalledWith(4001, 'No company associated with user');
+        expect(mockWsNoComp.close).toHaveBeenCalledWith(4001, 'User not found or deleted');
       }
     });
 

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { ObjectId } from 'mongodb';
 import { sql } from 'drizzle-orm';
+import postgres from 'postgres';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app.js';
@@ -13,6 +15,7 @@ import { setMediaProcessorExecutorForTests } from '../src/modules/whatsapp/media
 import { WhatsAppManagementService } from '../src/modules/whatsapp/management.service.js';
 import { WhatsAppSuiteRepository } from '../src/modules/whatsapp/whatsappSuite.repository.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
+import { PgAuthRepository } from '../src/db/pg/tenants.pg.js';
 import { BillsService } from '../src/modules/bills/bills.service.js';
 import { resetGenericRateLimits } from '../src/middleware/rateLimiter.js';
 import { resetTransactionSupportCache } from '../src/db/transaction.js';
@@ -90,10 +93,12 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
     const userA = await createTestUser();
     companyAId = userA.companyId;
     tokenA = userA.token;
-    staffTokenA = generateTokens(
-      { _id: new ObjectId(), email: 'staff@ssj.in', name: 'Staff', role: 'staff' },
-      companyAId
-    ).access;
+    const staffUserA = await createTestUser({
+      companyId: companyAId,
+      email: 'staff@ssj.in',
+      role: 'worker',
+    });
+    staffTokenA = staffUserA.token;
 
     const userB = await createTestUser();
     companyBId = userB.companyId;
@@ -614,7 +619,30 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
     await connectPostgres();
 
     const cleanPgTables = async () => {
+      const adminCandidates = [
+        process.env.TEST_PG_ADMIN_URL,
+        `postgresql://${os.userInfo().username}@127.0.0.1:5432/insightloop_test`,
+        'postgresql://postgres:postgres@127.0.0.1:5432/insightloop_test',
+      ].filter(Boolean) as string[];
+      for (const url of adminCandidates) {
+        const adminSql = postgres(url, { max: 1 });
+        try {
+          await adminSql.unsafe('TRUNCATE TABLE audit_logs CASCADE');
+          break;
+        } catch {
+          // try next
+        } finally {
+          await adminSql.end({ timeout: 2 });
+        }
+      }
       await withSystemBypassRls(async (tx) => {
+        await tx.execute(sql`DELETE FROM approval_rules`);
+        await tx.execute(sql`DELETE FROM login_history`);
+        await tx.execute(sql`DELETE FROM password_reset_tokens`);
+        await tx.execute(sql`DELETE FROM user_sessions`);
+        await tx.execute(sql`DELETE FROM user_roles`);
+        await tx.execute(sql`DELETE FROM roles`);
+        await tx.execute(sql`DELETE FROM system_settings`);
         await tx.execute(sql`DELETE FROM whatsapp_assistant_logs`);
         await tx.execute(sql`DELETE FROM whatsapp_outbox_jobs`);
         await tx.execute(sql`DELETE FROM whatsapp_admin_users`);
@@ -636,21 +664,36 @@ describe('WhatsApp Production Platform (Shiv Shambhu Jute + Multi-Tenant SaaS)',
     try {
       await cleanPgTables();
 
-      const compA = await AuthService.signup({
+      const companyAIdPg = crypto.randomUUID();
+      const compAOidPg = await PgAuthRepository.createCompany({
+        company_id: companyAIdPg,
+        name: 'Shiv Shambhu Jute',
+        email: 'ssj-pg@example.com',
+      });
+      await PgAuthRepository.createUser({
         name: 'SSJ Owner',
         email: 'ssj-pg@example.com',
-        password: 'StrongPassword123!',
-        companyName: 'Shiv Shambhu Jute',
-      });
-      const compB = await AuthService.signup({
-        name: 'Other Owner',
-        email: 'other-pg@example.com',
-        password: 'StrongPassword123!',
-        companyName: 'Other Jute Co',
+        company: compAOidPg,
+        company_id: companyAIdPg,
+        role: 'owner',
       });
 
-      const scopeA = { companyId: compA.user.company_id };
-      const scopeB = { companyId: compB.user.company_id };
+      const companyBIdPg = crypto.randomUUID();
+      const compBOidPg = await PgAuthRepository.createCompany({
+        company_id: companyBIdPg,
+        name: 'Other Jute Co',
+        email: 'other-pg@example.com',
+      });
+      await PgAuthRepository.createUser({
+        name: 'Other Owner',
+        email: 'other-pg@example.com',
+        company: compBOidPg,
+        company_id: companyBIdPg,
+        role: 'owner',
+      });
+
+      const scopeA = { companyId: companyAIdPg };
+      const scopeB = { companyId: companyBIdPg };
 
       await WhatsAppManagementService.upsertAdminUser(scopeA, 'ssj-pg@example.com', {
         phone: '919800000011',

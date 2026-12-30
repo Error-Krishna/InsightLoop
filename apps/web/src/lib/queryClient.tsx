@@ -64,6 +64,22 @@ export const queryKeys = {
     current: (tenantKey: string) => [tenantKey, "profile", "current"] as const,
     settings: (tenantKey: string) => [tenantKey, "profile", "settings"] as const,
   },
+  users: {
+    all: (tenantKey: string) => [tenantKey, "users"] as const,
+    list: (tenantKey: string) => [tenantKey, "users", "list"] as const,
+    sessions: (tenantKey: string, userId: string) => [tenantKey, "users", "sessions", userId] as const,
+  },
+  roles: {
+    all: (tenantKey: string) => [tenantKey, "roles"] as const,
+    list: (tenantKey: string) => [tenantKey, "roles", "list"] as const,
+    permissions: (tenantKey: string) => [tenantKey, "roles", "permissions"] as const,
+    security: (tenantKey: string) => [tenantKey, "roles", "security"] as const,
+  },
+  audit: {
+    all: (tenantKey: string) => [tenantKey, "audit"] as const,
+    list: (tenantKey: string, filters?: Record<string, unknown>) =>
+      filters ? ([tenantKey, "audit", "list", filters] as const) : ([tenantKey, "audit", "list"] as const),
+  },
 };
 
 export const appQueryClient = new QueryClient({

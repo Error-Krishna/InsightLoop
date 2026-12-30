@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb';
 import { connectMongo, closeMongo } from '../src/db/mongo.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { AuthRepository } from '../src/modules/auth/auth.repository.js';
+import { RbacRepository } from '../src/modules/rbac/rbac.repository.js';
 import { InventoryService } from '../src/modules/inventory/inventory.service.js';
 import { WorkersService } from '../src/modules/workers/workers.service.js';
 import { BillsService } from '../src/modules/bills/bills.service.js';
@@ -10,6 +11,7 @@ import { BillsRepository } from '../src/modules/bills/bills.repository.js';
 import { ValidationError, NotFoundError, UnauthorizedError, BadRequestError } from '../src/utils/errors.js';
 import { generateTokens } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/crypto.js';
+import { vi } from 'vitest';
 
 describe('C2: High-Density Branch Coverage Suite (Bills, Workers, Inventory, Auth)', () => {
   const companyId = 'c2-test-company-' + Date.now();
@@ -19,7 +21,16 @@ describe('C2: High-Density Branch Coverage Suite (Bills, Workers, Inventory, Aut
   beforeAll(async () => {
     db = await connectMongo();
     await db.collection('companies').deleteMany({ company_id: companyId });
-    await db.collection('user').deleteMany({ company_id: companyId });
+    await db.collection('system_settings').deleteMany({});
+    await db.collection('user_roles').deleteMany({});
+    await db.collection('roles').deleteMany({});
+    await db.collection('user_sessions').deleteMany({});
+    await db.collection('login_history').deleteMany({});
+    await db.collection('approval_rules').deleteMany({});
+    await db.collection('company_memberships').deleteMany({});
+    await db.collection('audit_logs').deleteMany({});
+    await db.collection('company').deleteMany({ $or: [{ company_id: { $regex: /^c2-|^comp-|^no-name-/ } }, { name: 'Shiv Shambhu Jute' }] });
+    await db.collection('user').deleteMany({ $or: [{ company_id: companyId }, { email: { $regex: /@test\.com$/ } }] });
     await db.collection('inventory_items').deleteMany({ company_id: companyId });
     await db.collection('warehouses').deleteMany({ company_id: companyId });
     await db.collection('workers').deleteMany({ company_id: companyId });
@@ -30,7 +41,15 @@ describe('C2: High-Density Branch Coverage Suite (Bills, Workers, Inventory, Aut
 
   afterAll(async () => {
     if (db) {
-      await db.collection('company').deleteMany({ $or: [{ company_id: { $regex: /^c2-|^comp-|^no-name-/ } }, { name: 'UUID Corp' }, { name: 'Obj Corp' }, { name: 'My Company' }] });
+      await db.collection('system_settings').deleteMany({});
+      await db.collection('user_roles').deleteMany({});
+      await db.collection('roles').deleteMany({});
+      await db.collection('user_sessions').deleteMany({});
+      await db.collection('login_history').deleteMany({});
+      await db.collection('approval_rules').deleteMany({});
+      await db.collection('company_memberships').deleteMany({});
+      await db.collection('audit_logs').deleteMany({});
+      await db.collection('company').deleteMany({ $or: [{ company_id: { $regex: /^c2-|^comp-|^no-name-/ } }, { name: 'UUID Corp' }, { name: 'Obj Corp' }, { name: 'My Company' }, { name: 'Shiv Shambhu Jute' }] });
       await db.collection('user').deleteMany({ email: { $regex: /@test\.com$/ } });
       await db.collection('inventory_items').deleteMany({ company_id: companyId });
       await db.collection('warehouses').deleteMany({ company_id: companyId });
@@ -92,71 +111,53 @@ describe('C2: High-Density Branch Coverage Suite (Bills, Workers, Inventory, Aut
       expect(res2.user.company_id).toBe(compObjUuid);
       expect(res2.user.company_name).toBe('Obj Corp');
 
+      const spyNoPrimary3 = vi.spyOn(RbacRepository, 'getPrimaryCompany').mockResolvedValueOnce(null);
       const res3 = await AuthService.login({ email: email3, password: 'ValidPassword123!' });
+      spyNoPrimary3.mockRestore();
       expect(res3.user.company_id).toBe('orphan-comp-id');
       expect(res3.user.name).toBe('');
 
       const res4 = await AuthService.login({ email: email4, password: 'ValidPassword123!' });
-      expect(res4.user.company_name).toBe('My Company');
+      expect(res4.user.company_name).toBe('Shiv Shambhu Jute');
     });
 
-    it('covers signup company name fallbacks and duplicate key handling', async () => {
-      const unique = Date.now();
-      const res1 = await AuthService.signup({
-        name: 'Alice',
-        email: `alice_${unique}@test.com`,
-        password: 'ValidPassword123!',
-        company_name: 'Alice Custom Co',
-      });
-      expect(res1.user.company_name).toBe('Alice Custom Co');
-
-      const res2 = await AuthService.signup({
-        name: 'Bob',
-        email: `bob_${unique}@test.com`,
-        password: 'ValidPassword123!',
-      });
-      expect(res2.user.company_name).toBe("Bob's Company");
-
+    it('blocks public signup in private single-company mode and initializes via bootstrap', async () => {
+      await db.collection('system_settings').deleteMany({});
+      await db.collection('user').deleteMany({});
+      await db.collection('company').deleteMany({});
+      await db.collection('user_roles').deleteMany({});
+      await db.collection('roles').deleteMany({});
       await expect(
         AuthService.signup({
-          name: 'Bob Clone',
-          email: `bob_${unique}@test.com`,
+          name: 'Alice',
+          email: `alice_${Date.now()}@test.com`,
           password: 'ValidPassword123!',
+          company_name: 'Alice Custom Co',
         })
-      ).rejects.toThrow(BadRequestError);
+      ).rejects.toThrow(/Public registration is disabled/i);
 
-      const origCreateUser = AuthRepository.createUser;
-      AuthRepository.createUser = async () => {
-        const err: any = new Error('E11000 duplicate key error');
-        err.code = 11000;
-        throw err;
-      };
-      try {
-        await expect(
-          AuthService.signup({
-            name: 'Charlie',
-            email: `charlie_${unique}@test.com`,
-            password: 'ValidPassword123!',
-          })
-        ).rejects.toThrow('Email already registered.');
-      } finally {
-        AuthRepository.createUser = origCreateUser;
-      }
+      const boot = await AuthService.bootstrap({
+        owner_name: 'Alice',
+        owner_email: `alice_boot_${Date.now()}@test.com`,
+        password: 'ValidPassword123!',
+        company_name: 'Shiv Shambhu Jute',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
+      });
+      expect(boot.user.company_name).toBe('Shiv Shambhu Jute');
 
-      AuthRepository.createUser = async () => {
-        throw new Error('Database disk full failure');
-      };
-      try {
-        await expect(
-          AuthService.signup({
-            name: 'Dan',
-            email: `dan_${unique}@test.com`,
-            password: 'ValidPassword123!',
-          })
-        ).rejects.toThrow('Database disk full failure');
-      } finally {
-        AuthRepository.createUser = origCreateUser;
-      }
+      await expect(
+        AuthService.bootstrap({
+          owner_name: 'Second',
+          owner_email: `second_${Date.now()}@test.com`,
+          password: 'ValidPassword123!',
+          company_name: 'Duplicate',
+          timezone: 'Asia/Kolkata',
+          currency: 'INR',
+          financial_year_start_month: 4,
+        })
+      ).rejects.toThrow(/already been completed/i);
     });
 
     it('covers refresh with missing user', async () => {

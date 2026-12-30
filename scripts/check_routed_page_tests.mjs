@@ -36,7 +36,10 @@ const appContent = fs.readFileSync(appTsxPath, 'utf8');
 const routeToTestMap = {
   LandingPage: 'landing.test.tsx',
   LoginPage: 'login.test.tsx',
-  SignupPage: 'signup.test.tsx',
+  SetupPage: 'setup.test.tsx',
+  ChangePasswordPage: 'change-password.test.tsx',
+  ForgotPasswordPage: 'forgot-password.test.tsx',
+  ResetPasswordPage: 'reset-password.test.tsx',
   ProtectedRoute: 'protected-route.test.tsx',
   DashboardLayout: 'dashboard-layout.test.tsx',
   DashboardPage: 'dashboard.test.tsx',
@@ -55,6 +58,9 @@ const routeToTestMap = {
   WhatsAppInboxPage: 'whatsapp-inbox.test.tsx',
   AiNotebookPage: 'ai-notebook.test.tsx',
   ApprovalsCenterPage: 'approvals-center.test.tsx',
+  UsersPage: 'users.test.tsx',
+  RolesPage: 'roles.test.tsx',
+  AuditLogsPage: 'audit-logs.test.tsx',
 };
 
 // Find all lazy imported components or element={<Component />}

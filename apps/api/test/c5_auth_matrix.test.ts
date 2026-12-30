@@ -99,18 +99,16 @@ describe('C5: Comprehensive Auth Matrix Suite', () => {
         .set('Authorization', `Bearer ${token}`);
 
       expect(res.status).toBe(401);
-      expect(res.body.detail).toMatch(/User not found|Token is invalid or expired|Given token not valid for any token type/i);
+      expect(res.body.detail).toMatch(/Session is invalid|User not found|Token is invalid or expired|Given token not valid for any token type/i);
     });
   });
 
   describe('3. Wrong Password vs Unknown Email Identical Envelope & Timing Safe', () => {
     it('returns byte-identical error envelope for unknown email and wrong password', async () => {
-      // 1. Signup a real user
-      await request(app).post('/api/v1/auth/signup').send({
-        name: 'Known User',
+      // 1. Provision a real user
+      await createTestUser({
         email: 'known@example.com',
         password: 'ValidPassword123!',
-        company_name: 'Known Corp',
       });
 
       // 2. Login with unknown email

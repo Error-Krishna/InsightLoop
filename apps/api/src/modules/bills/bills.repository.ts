@@ -82,6 +82,7 @@ export interface BillDoc {
     }[];
   }[];
   worker_assignment_ids?: string[];
+  version?: number;
   date?: Date | string;
   created_at?: Date;
   updated_at?: Date;

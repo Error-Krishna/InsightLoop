@@ -1,9 +1,23 @@
 import { z } from 'zod';
+import { StrongPasswordSchema } from './rbac.js';
 
-export const LoginSchema = z.object({
-  email: z.preprocess((val) => (typeof val === 'string' ? val.trim().toLowerCase() : val), z.string().email('A valid email address is required.')),
-  password: z.string().min(1, 'Password is required.'),
-});
+export const LoginSchema = z
+  .object({
+    identifier: z.preprocess(
+      (val) => (typeof val === 'string' ? val.trim().toLowerCase() : val),
+      z.string().min(1, 'Email or username is required.').optional()
+    ),
+    email: z.preprocess(
+      (val) => (typeof val === 'string' ? val.trim().toLowerCase() : val),
+      z.string().min(1, 'Email or username is required.').optional()
+    ),
+    password: z.string().min(1, 'Password is required.'),
+    totp_code: z.string().trim().optional(),
+  })
+  .refine((data) => Boolean((data.identifier ?? data.email ?? '').trim()), {
+    message: 'Email or username is required.',
+    path: ['identifier'],
+  });
 
 export type LoginInput = z.infer<typeof LoginSchema>;
 
@@ -35,3 +49,32 @@ export const GoogleLoginSchema = z.object({
 });
 
 export type GoogleLoginInput = z.infer<typeof GoogleLoginSchema>;
+
+export const ChangePasswordSchema = z.object({
+  current_password: z.string().min(1, 'Current password is required.').optional(),
+  new_password: StrongPasswordSchema,
+});
+
+export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>;
+
+export const ForgotPasswordSchema = z.object({
+  identifier: z.preprocess(
+    (val) => (typeof val === 'string' ? val.trim().toLowerCase() : val),
+    z.string().min(1, 'Email or username is required.')
+  ),
+});
+
+export type ForgotPasswordInput = z.infer<typeof ForgotPasswordSchema>;
+
+export const ResetPasswordSchema = z.object({
+  token: z.string().trim().min(1, 'Reset token is required.'),
+  new_password: StrongPasswordSchema,
+});
+
+export type ResetPasswordInput = z.infer<typeof ResetPasswordSchema>;
+
+export const VerifyTwoFactorSchema = z.object({
+  code: z.string().trim().min(6, 'Verification code is required.').max(16),
+});
+
+export type VerifyTwoFactorInput = z.infer<typeof VerifyTwoFactorSchema>;

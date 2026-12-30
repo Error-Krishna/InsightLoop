@@ -5,7 +5,7 @@ import { setupTestDb, teardownTestDb, clearDatabase, getDb, app } from './testHe
 import { env } from '../src/config/env.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 
-describe('B10: Signup Race Conditions & Refresh Token Edge Cases Suite', () => {
+describe('B10: Bootstrap Race Conditions & Refresh Token Rotation Suite', () => {
   beforeAll(async () => {
     await setupTestDb();
   });
@@ -18,46 +18,53 @@ describe('B10: Signup Race Conditions & Refresh Token Edge Cases Suite', () => {
     await clearDatabase();
   });
 
-  // (a) Concurrent duplicate signup: exactly one 201, one 400, no orphan company
-  it('handles 2 concurrent signups with identical email: exactly one 201, one 400, and zero orphan companies', async () => {
-    const signupData = {
-      name: 'Racer Alex',
-      email: 'racer.alex@concurrent-race.com',
-      password: 'password123',
-      company_name: 'Alex Enterprises',
+  // (a) Public signup permanently disabled + concurrent owner bootstrap race safety
+  it('blocks public signup with 403 and handles 2 concurrent bootstrap calls: one 201, one 403, zero orphan companies', async () => {
+    const blockedSignup = await request(app).post('/api/v1/auth/signup/').send({
+      name: 'Public Attacker',
+      email: 'attacker@example.com',
+      password: 'StrongPassword123!',
+      company_name: 'Attacker LLC',
+    });
+    expect(blockedSignup.status).toBe(403);
+    expect(blockedSignup.body.code).toBe('PUBLIC_SIGNUP_DISABLED');
+
+    const bootstrapData = {
+      owner_name: 'Racer Alex',
+      owner_email: 'racer.alex@shivshambhujute.com',
+      owner_username: 'racer_alex',
+      password: 'StrongPassword123!',
+      company_name: 'Shiv Shambhu Jute',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     };
 
-    // Fire 2 simultaneous signup requests
     const [res1, res2] = await Promise.all([
-      request(app).post('/api/v1/auth/signup/').send(signupData),
-      request(app).post('/api/v1/auth/signup/').send(signupData),
+      request(app).post('/api/v1/auth/setup/bootstrap').send(bootstrapData),
+      request(app).post('/api/v1/auth/setup/bootstrap').send(bootstrapData),
     ]);
 
     const statuses = [res1.status, res2.status].sort();
-    expect(statuses).toEqual([201, 400]);
+    expect(statuses).toEqual([201, 403]);
 
-    const failRes = res1.status === 400 ? res1 : res2;
+    const failRes = res1.status === 403 ? res1 : res2;
     const successRes = res1.status === 201 ? res1 : res2;
 
-    // Successful response must contain user and tokens
-    expect(successRes.body.user.email).toBe(signupData.email);
+    expect(successRes.body.user.email).toBe(bootstrapData.owner_email);
     expect(successRes.body.tokens.access).toBeDefined();
+    expect(failRes.body.code).toBe('SETUP_ALREADY_COMPLETED');
 
-    // Failed response must be a clean 400 with "Email already registered." and zero 500 error leak
-    expect(failRes.body.detail).toBe('Email already registered.');
-    expect(failRes.body.code).not.toBe('INTERNAL_SERVER_ERROR');
-
-    // DB Verification: exactly 1 User document, and exactly 1 Company document in DB (no orphan company)
     const db = getDb();
-    const userCount = await db.collection('user').countDocuments({ email: signupData.email });
+    const userCount = await db.collection('user').countDocuments({ email: bootstrapData.owner_email });
     expect(userCount).toBe(1);
 
-    const companyCount = await db.collection('company').countDocuments({ email: signupData.email });
+    const companyCount = await db.collection('company').countDocuments({});
     expect(companyCount).toBe(1);
   });
 
-  // (b) Refresh token edge cases
-  describe('(b) Refresh token edge cases (matching Django SimpleJWT defaults)', () => {
+  // (b) Refresh token edge cases and secure rotation
+  describe('(b) Refresh token edge cases & rotation', () => {
     it('returns 401 "Token is invalid or expired" when refresh token is expired', async () => {
       const expiredRefreshToken = jwt.sign(
         {
@@ -92,42 +99,46 @@ describe('B10: Signup Race Conditions & Refresh Token Edge Cases Suite', () => {
       expect(res.body.detail).toMatch(/Refresh token is required/i);
     });
 
-    it('allows using a non-rotating refresh token multiple times, matching Django simplejwt defaults', async () => {
-      // 1. Sign up user to get valid tokens
-      const signupRes = await request(app).post('/api/v1/auth/signup/').send({
-        name: 'Token Reuser',
-        email: 'reuser@example.com',
-        password: 'password123',
-        company_name: 'Reuse Corp',
+    it('rotates session refresh tokens and revokes the session if a stale refresh token is reused', async () => {
+      const bootRes = await request(app).post('/api/v1/auth/setup/bootstrap').send({
+        owner_name: 'Token Rotator',
+        owner_email: 'rotator@shivshambhujute.com',
+        password: 'StrongPassword123!',
+        company_name: 'Shiv Shambhu Jute',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
       });
-      expect(signupRes.status).toBe(201);
-      const refreshToken = signupRes.body.tokens.refresh;
+      expect(bootRes.status).toBe(201);
+      const refresh1 = bootRes.body.tokens.refresh;
 
-      // 2. Use refresh token first time
-      const refreshRes1 = await request(app).post('/api/v1/auth/refresh/').send({ refresh: refreshToken });
+      // 1. First refresh succeeds and rotates refresh token
+      const refreshRes1 = await request(app).post('/api/v1/auth/refresh/').send({ refresh: refresh1 });
       expect(refreshRes1.status).toBe(200);
       expect(refreshRes1.body.access).toBeDefined();
+      expect(refreshRes1.body.refresh).toBeDefined();
+      expect(refreshRes1.body.refresh).not.toBe(refresh1);
 
-      // 3. Use the exact same refresh token a second time (non-rotating SimpleJWT default)
-      const refreshRes2 = await request(app).post('/api/v1/auth/refresh/').send({ refresh: refreshToken });
-      expect(refreshRes2.status).toBe(200);
-      expect(refreshRes2.body.access).toBeDefined();
+      // 2. Reusing old refresh1 triggers reuse detection & revokes session
+      const reuseRes = await request(app).post('/api/v1/auth/refresh/').send({ refresh: refresh1 });
+      expect(reuseRes.status).toBe(401);
 
-      // Both minted access tokens are valid
-      const access1 = refreshRes1.body.access;
-      const access2 = refreshRes2.body.access;
-      expect(typeof access1).toBe('string');
-      expect(typeof access2).toBe('string');
+      // 3. Even refresh2 from the compromised session is now revoked
+      const postRevokeRes = await request(app).post('/api/v1/auth/refresh/').send({ refresh: refreshRes1.body.refresh });
+      expect(postRevokeRes.status).toBe(401);
     });
 
     it('rejects access token passed to refresh endpoint with 401', async () => {
-      const signupRes = await request(app).post('/api/v1/auth/signup/').send({
-        name: 'Access User',
-        email: 'access@example.com',
-        password: 'password123',
-        company_name: 'Access Corp',
+      const bootRes = await request(app).post('/api/v1/auth/setup/bootstrap').send({
+        owner_name: 'Access User',
+        owner_email: 'access@shivshambhujute.com',
+        password: 'StrongPassword123!',
+        company_name: 'Shiv Shambhu Jute',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        financial_year_start_month: 4,
       });
-      const accessToken = signupRes.body.tokens.access;
+      const accessToken = bootRes.body.tokens.access;
 
       const res = await request(app).post('/api/v1/auth/refresh/').send({ refresh: accessToken });
       expect(res.status).toBe(401);

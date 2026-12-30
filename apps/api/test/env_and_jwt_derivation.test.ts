@@ -73,7 +73,7 @@ describe('A2: Production Fail-Fast Env & Bidirectional JWT Key Derivation', () =
       ).toThrow(/CORS_ORIGIN is required/);
     });
 
-    it('refuses to boot in production if GOOGLE_CLIENT_ID is missing', () => {
+    it('refuses to boot in production if AUTH_ALLOW_GOOGLE_LOGIN=true and GOOGLE_CLIENT_ID is missing', () => {
       expect(() =>
         validateEnv({
           NODE_ENV: 'production',
@@ -81,8 +81,22 @@ describe('A2: Production Fail-Fast Env & Bidirectional JWT Key Derivation', () =
           MONGODB_DB_NAME: 'insightloop_prod',
           JWT_SECRET: 'super-secure-production-random-secret-key-99',
           CORS_ORIGIN: 'https://app.insightloop.io',
+          AUTH_ALLOW_GOOGLE_LOGIN: 'true',
+          METRICS_TOKEN: 'prod-metrics-token-secret-32-chars',
         })
       ).toThrow(/GOOGLE_CLIENT_ID is required/);
+
+      // In private single-company mode with Google login disabled, GOOGLE_CLIENT_ID is optional
+      const parsedPrivate = validateEnv({
+        NODE_ENV: 'production',
+        MONGODB_URI: 'mongodb+srv://prod.mongo.internal/insightloop_prod',
+        MONGODB_DB_NAME: 'insightloop_prod',
+        JWT_SECRET: 'super-secure-production-random-secret-key-99',
+        CORS_ORIGIN: 'https://app.insightloop.io',
+        AUTH_ALLOW_GOOGLE_LOGIN: 'false',
+        METRICS_TOKEN: 'prod-metrics-token-secret-32-chars',
+      });
+      expect(parsedPrivate.AUTH_ALLOW_GOOGLE_LOGIN).toBe(false);
     });
 
     it('refuses to boot in production if METRICS_TOKEN is missing', () => {

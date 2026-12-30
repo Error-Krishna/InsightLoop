@@ -65,6 +65,12 @@ export class ConflictError extends AppError {
   }
 }
 
+export class LockedError extends AppError {
+  constructor(detail = 'Account is temporarily locked due to repeated failed attempts.', code = 'ACCOUNT_LOCKED') {
+    super(detail, 423, code);
+  }
+}
+
 export class BadGatewayError extends AppError {
   constructor(detail = 'Bad gateway.', code?: string) {
     super(detail, 502, code);

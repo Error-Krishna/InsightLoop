@@ -22,6 +22,7 @@ function mapWorkerRow(row: typeof workers.$inferSelect, legacyCompanyId: string)
     image_url: row.imageUrl ?? null,
     joining_date: row.joiningDate ?? undefined,
     is_active: row.isActive,
+    version: row.version ?? 1,
     created_at: row.createdAt,
     updated_at: row.updatedAt,
   };
@@ -204,6 +205,7 @@ export class PgWorkersRepository {
           ...(update.phone !== undefined ? { phone: update.phone } : {}),
           ...(update.image_url !== undefined ? { imageUrl: update.image_url } : {}),
           ...(update.is_active !== undefined ? { isActive: update.is_active } : {}),
+          ...(update.version !== undefined ? { version: update.version } : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(workers.companyId, companyUuid), buildIdMatchFilter(workers.id, workers.legacyMongoId, id)))

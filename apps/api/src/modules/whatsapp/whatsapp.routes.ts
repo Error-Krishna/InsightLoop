@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/auth.js';
-import { requireRole } from '../../middleware/requireRole.js';
+import { requirePermission } from '../../middleware/requireRole.js';
 import { createKeyRateLimiter } from '../../middleware/rateLimiter.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { WhatsAppController } from './whatsapp.controller.js';
@@ -21,40 +21,40 @@ export const whatsappRouter = Router();
 
 whatsappRouter.use(requireAuth);
 
-whatsappRouter.get('/connection', asyncHandler(WhatsAppController.getConnection));
-whatsappRouter.get('/onboarding/config', (req, res) => {
+whatsappRouter.get('/connection', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.getConnection));
+whatsappRouter.get('/onboarding/config', requirePermission('whatsapp.view'), (req, res) => {
   WhatsAppController.getOnboardingConfig(req, res);
 });
-whatsappRouter.post('/onboarding/embedded-signup', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.embeddedSignup));
-whatsappRouter.post('/profile/sync', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.syncProfile));
-whatsappRouter.put('/profile', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.updateProfile));
-whatsappRouter.post('/connect', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.connect));
-whatsappRouter.post('/disconnect', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.disconnect));
-whatsappRouter.post('/test-send', sendRateLimiter, asyncHandler(WhatsAppController.testSend));
+whatsappRouter.post('/onboarding/embedded-signup', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.embeddedSignup));
+whatsappRouter.post('/profile/sync', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.syncProfile));
+whatsappRouter.put('/profile', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.updateProfile));
+whatsappRouter.post('/connect', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.connect));
+whatsappRouter.post('/disconnect', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.disconnect));
+whatsappRouter.post('/test-send', requirePermission('whatsapp.create'), sendRateLimiter, asyncHandler(WhatsAppController.testSend));
 
-whatsappRouter.get('/conversations', asyncHandler(WhatsAppController.listConversations));
-whatsappRouter.get('/contacts', asyncHandler(WhatsAppController.listContacts));
-whatsappRouter.get('/conversations/:id/messages', asyncHandler(WhatsAppController.getConversationMessages));
-whatsappRouter.put('/conversations/:id/control', asyncHandler(WhatsAppController.updateConversationControl));
-whatsappRouter.post('/messages', sendRateLimiter, asyncHandler(WhatsAppController.sendMessage));
-whatsappRouter.post('/reminders', sendRateLimiter, asyncHandler(WhatsAppController.sendPaymentReminder));
-whatsappRouter.get('/media/:messageId', asyncHandler(WhatsAppController.getMedia));
+whatsappRouter.get('/conversations', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.listConversations));
+whatsappRouter.get('/contacts', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.listContacts));
+whatsappRouter.get('/conversations/:id/messages', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.getConversationMessages));
+whatsappRouter.put('/conversations/:id/control', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.updateConversationControl));
+whatsappRouter.post('/messages', requirePermission('whatsapp.create'), sendRateLimiter, asyncHandler(WhatsAppController.sendMessage));
+whatsappRouter.post('/reminders', requirePermission('whatsapp.create'), sendRateLimiter, asyncHandler(WhatsAppController.sendPaymentReminder));
+whatsappRouter.get('/media/:messageId', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.getMedia));
 
-whatsappRouter.get('/templates', asyncHandler(WhatsAppController.listTemplates));
-whatsappRouter.post('/templates/sync', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.syncTemplates));
-whatsappRouter.post('/templates', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.createTemplate));
-whatsappRouter.delete('/templates/:id', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.deleteTemplate));
+whatsappRouter.get('/templates', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.listTemplates));
+whatsappRouter.post('/templates/sync', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.syncTemplates));
+whatsappRouter.post('/templates', requirePermission('whatsapp.create'), asyncHandler(WhatsAppController.createTemplate));
+whatsappRouter.delete('/templates/:id', requirePermission('whatsapp.delete'), asyncHandler(WhatsAppController.deleteTemplate));
 
-whatsappRouter.get('/automations', asyncHandler(WhatsAppController.listAutomations));
-whatsappRouter.put('/automations', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.upsertAutomation));
+whatsappRouter.get('/automations', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.listAutomations));
+whatsappRouter.put('/automations', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.upsertAutomation));
 
-whatsappRouter.get('/admin-users', asyncHandler(WhatsAppController.listAdminUsers));
-whatsappRouter.post('/admin-users', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.upsertAdminUser));
-whatsappRouter.delete('/admin-users/:id', requireRole(['owner', 'admin']), asyncHandler(WhatsAppController.deleteAdminUser));
-whatsappRouter.get('/assistant-logs', asyncHandler(WhatsAppController.listAssistantLogs));
+whatsappRouter.get('/admin-users', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.listAdminUsers));
+whatsappRouter.post('/admin-users', requirePermission('whatsapp.edit'), asyncHandler(WhatsAppController.upsertAdminUser));
+whatsappRouter.delete('/admin-users/:id', requirePermission('whatsapp.delete'), asyncHandler(WhatsAppController.deleteAdminUser));
+whatsappRouter.get('/assistant-logs', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.listAssistantLogs));
 
-whatsappRouter.get('/analytics', asyncHandler(WhatsAppController.getAnalytics));
-whatsappRouter.post('/outbox/:id/retry', sendRateLimiter, asyncHandler(WhatsAppController.retryOutboxJob));
+whatsappRouter.get('/analytics', requirePermission('whatsapp.view'), asyncHandler(WhatsAppController.getAnalytics));
+whatsappRouter.post('/outbox/:id/retry', requirePermission('whatsapp.create'), sendRateLimiter, asyncHandler(WhatsAppController.retryOutboxJob));
 
 export const whatsappWebhookRouter = Router();
 

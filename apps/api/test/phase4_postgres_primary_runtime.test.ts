@@ -1,3 +1,5 @@
+import os from 'node:os';
+import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -19,7 +21,30 @@ const PG_TEST_URL =
   process.env.TEST_DATABASE_URL || 'postgresql://insightloop_app:insightloop_dev_pw@127.0.0.1:5432/insightloop_test';
 
 async function cleanPg(): Promise<void> {
+  const adminCandidates = [
+    process.env.TEST_PG_ADMIN_URL,
+    `postgresql://${os.userInfo().username}@127.0.0.1:5432/insightloop_test`,
+    'postgresql://postgres:postgres@127.0.0.1:5432/insightloop_test',
+  ].filter(Boolean) as string[];
+  for (const url of adminCandidates) {
+    const adminSql = postgres(url, { max: 1 });
+    try {
+      await adminSql.unsafe('TRUNCATE TABLE audit_logs CASCADE');
+      break;
+    } catch {
+      // try next admin candidate
+    } finally {
+      await adminSql.end({ timeout: 2 });
+    }
+  }
   await withSystemBypassRls(async (tx) => {
+    await tx.execute(sql`DELETE FROM approval_rules`);
+    await tx.execute(sql`DELETE FROM login_history`);
+    await tx.execute(sql`DELETE FROM password_reset_tokens`);
+    await tx.execute(sql`DELETE FROM user_sessions`);
+    await tx.execute(sql`DELETE FROM user_roles`);
+    await tx.execute(sql`DELETE FROM roles`);
+    await tx.execute(sql`DELETE FROM system_settings`);
     await tx.execute(sql`DELETE FROM whatsapp_assistant_logs`);
     await tx.execute(sql`DELETE FROM whatsapp_outbox_jobs`);
     await tx.execute(sql`DELETE FROM whatsapp_admin_users`);
@@ -160,11 +185,14 @@ describe('Phase 1 Launch Readiness: PostgreSQL as Primary & Only Runtime Databas
   it('stores, serves over HTTP /media/*, exists, and deletes binary assets in PostgreSQL without MongoDB', async () => {
     expect(StorageService.getDriver()).toBeInstanceOf(PgStorageDriver);
 
-    const signup = await AuthService.signup({
-      name: 'PG Storage Owner',
-      email: 'pgstorage@insightloop.io',
+    const signup = await AuthService.bootstrap({
+      owner_name: 'PG Storage Owner',
+      owner_email: 'pgstorage@insightloop.io',
       password: 'Password123!',
-      company: 'PG Binary Co',
+      company_name: 'PG Binary Co',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      financial_year_start_month: 4,
     });
 
     const key = `profile/${signup.user.company_id}/logo_${Date.now()}.png`;
@@ -197,13 +225,14 @@ describe('Phase 1 Launch Readiness: PostgreSQL as Primary & Only Runtime Databas
   });
 
   it('executes transactional workflows atomically in PostgreSQL with zero MongoDB connection', async () => {
-    const signup = await AuthService.signup({
-      name: 'PG Only Owner',
+    const { PgAuthRepository } = await import('../src/db/pg/tenants.pg.js');
+    const compId = crypto.randomUUID();
+    const compOid = await PgAuthRepository.createCompany({
+      company_id: compId,
+      name: 'PG Only Factory',
       email: 'pgonly@insightloop.io',
-      password: 'Password123!',
-      company: 'PG Only Factory',
     });
-    const scope = { companyId: signup.user.company_id };
+    const scope = { companyId: compOid.toString() };
 
     const txRes = await withOptionalTransaction(async () => {
       const bill = await BillsService.createBill(scope, 'kacha', {
@@ -223,17 +252,35 @@ describe('Phase 1 Launch Readiness: PostgreSQL as Primary & Only Runtime Databas
   });
 
   it('enforces owner/admin role on workspace settings, honors ai_assistant_enabled toggle, and reports WhatsApp in_development status', async () => {
-    const signup = await AuthService.signup({
+    const { PgAuthRepository } = await import('../src/db/pg/tenants.pg.js');
+    const compId = crypto.randomUUID();
+    const compOid = await PgAuthRepository.createCompany({
+      company_id: compId,
+      name: 'Settings Factory',
+      email: 'settingsowner@insightloop.io',
+    });
+    const ownerOid = await PgAuthRepository.createUser({
       name: 'Settings Owner',
       email: 'settingsowner@insightloop.io',
-      password: 'Password123!',
-      company: 'Settings Factory',
+      company: compOid,
+      company_id: compOid.toString(),
+      role: 'owner',
     });
-    expect(signup.tokens.access).toBeTruthy();
+    const ownerToken = generateTokens(
+      { _id: ownerOid, email: 'settingsowner@insightloop.io', name: 'Settings Owner', role: 'owner' },
+      compOid.toString()
+    ).access;
 
+    const memberOid = await PgAuthRepository.createUser({
+      name: 'Worker Member',
+      email: 'settingsmember@insightloop.io',
+      company: compOid,
+      company_id: compOid.toString(),
+      role: 'worker',
+    });
     const memberToken = generateTokens(
-      { _id: signup.user.id, email: signup.user.email, name: signup.user.name, role: 'member' },
-      signup.user.company_id
+      { _id: memberOid, email: 'settingsmember@insightloop.io', name: 'Worker Member', role: 'worker' },
+      compOid.toString()
     ).access;
 
     // Non-admin member cannot mutate workspace settings (403)
@@ -246,13 +293,13 @@ describe('Phase 1 Launch Readiness: PostgreSQL as Primary & Only Runtime Databas
     // Owner disables AI Analytics Assistant via settings endpoint
     const ownerPutRes = await request(app)
       .put('/api/v1/profile/settings')
-      .set('Authorization', `Bearer ${signup.tokens.access}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
       .send({ ai_assistant_enabled: false });
     expect(ownerPutRes.status).toBe(200);
     expect(ownerPutRes.body.workspace_settings.ai_assistant_enabled).toBe(false);
 
-    const scope = { companyId: signup.user.company_id };
-    const aiDisabledRes = await AiService.processAiCommand(scope, signup.user.email, 'Show revenue trends');
+    const scope = { companyId: compOid.toString() };
+    const aiDisabledRes = await AiService.processAiCommand(scope, 'settingsowner@insightloop.io', 'Show revenue trends');
     expect(aiDisabledRes.action).toBe('error');
     expect(String(aiDisabledRes.content)).toMatch(/AI Analytics Assistant is disabled/i);
 

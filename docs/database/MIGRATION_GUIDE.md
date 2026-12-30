@@ -1,102 +1,77 @@
-# InsightLoop: Database Migration & Schema Evolution Guide
+# Shiv Shambhu Jute ERP: Database Migration & Single-Company Data Transformation Guide
 
 **Document ID:** `docs/database/MIGRATION_GUIDE.md`  
-**Date:** 2026-11-24  
-**Author:** Database Administrator & Staff DevOps Engineer  
-**Status:** Complete  
+**Last Updated:** 2026-12-26  
+**Target Schema:** PostgreSQL 17 Migration `0005_single_company_rbac_audit.sql`
 
 ---
 
-## 1. Schema Migration Strategy
+## 1. Overview & Safety Principles
 
-InsightLoop manages schema evolution through deterministic, version-controlled migrations recorded in the `schema_migrations` collection.
-
-### 1.1 Migration Tracking Invariant
-- Collection: `schema_migrations`
-- Current Schema Version: `1` (defined in `EXPECTED_SCHEMA_VERSION` in `apps/api/src/config/startupInvariants.ts`)
-- Tracking Document:
-  ```json
-  {
-    "_id": { "$oid": "..." },
-    "name": "current_version",
-    "version": 1,
-    "applied_at": { "$date": "2026-10-18T12:00:00.000Z" }
-  }
-  ```
-- **Fail-Fast Boot Gate**: During server boot, `assertStartupInvariants(db)` queries `schema_migrations`. If the database schema version does not equal `EXPECTED_SCHEMA_VERSION`, the server aborts startup immediately with a `StartupInvariantError`. This guarantees that outdated or unmigrated code cannot execute against incompatible data models.
+Transforming an existing InsightLoop PostgreSQL database to the single-company Shiv Shambhu Jute architecture happens in two distinct, additive, reversible phases:
+1. **Additive Schema Migration (`0005_single_company_rbac_audit.sql`)**: Adds `system_settings`, `roles`, `user_roles`, `user_sessions`, `login_history`, `password_reset_tokens`, tamper-resistant `audit_logs`, `approval_rules`, user security columns, and entity `version`/`archived_*` columns without dropping or overwriting existing business records.
+2. **Idempotent Data Migration (`scripts/migration/single_company_transform.ts`)**: Identifies the Shiv Shambhu Jute company record, seeds the 4 customizable default roles (`owner`, `admin`, `accountant`, `worker`) and default `approval_rules`, maps existing Shiv Shambhu Jute users into `user_roles`, retains non-primary legacy company records read-only/unselected (`is_primary = false`) rather than deleting or merging them silently, deactivates users belonging strictly to unrelated legacy SaaS companies, and verifies financial/inventory/sequence/WhatsApp integrity.
 
 ---
 
-## 2. Additive Index Migrations
+## 2. Pre-Migration Checklist (Mandatory Before Production Run)
 
-Indexes are defined additively to ensure zero-downtime rolling upgrades on production replica sets:
-- **Automatic Migration**: `ensureIndexes()` in `apps/api/src/db/mongo.ts` runs automatically upon `connectMongo()`.
-- **Standalone Index Migration Script**:
-  ```bash
-  node scripts/apply_indexes_additive.mjs
-  ```
-  This script safely builds compound indexes with background/additive semantics and verifies that all existing collections possess their required unique constraints.
+1. **Verified Database Backup**: Create an on-demand snapshot / `pg_dump --format=custom` backup per [`docs/database/BACKUP_AND_RECOVERY.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/BACKUP_AND_RECOVERY.md).
+2. **Inventory Inspection**: Inspect existing companies, user counts, financial balances, and WhatsApp connections:
+   ```bash
+   npx tsx scripts/migration/single_company_transform.ts --dry-run
+   ```
+   Review `totalCompaniesFound`, `primaryCompanyName`, and `otherCompaniesDisposition`. If multiple company names match or ambiguity exists, pass `--company-id <uuid>` explicitly.
+3. **Staging Verification**: Test migration and rollback against a production-like staging database copy first (using `DATABASE_URL_UNPOOLED` and `DATABASE_URL`).
 
 ---
 
-## 3. Step-by-Step Production Migration Runbook
+## 3. Production Execution Steps
 
-Before executing any schema migration or data transformation on production MongoDB Atlas:
+### Step 1: Apply Drizzle Schema Migration `0005`
 
-### Step 1: Pre-Migration Health & Snapshot Check
-1. Verify cluster health:
-   ```bash
-   curl -s -H "Authorization: Bearer $METRICS_TOKEN" https://insightloop.onrender.com/health/detailed | jq .
-   ```
-2. Trigger an on-demand snapshot backup in MongoDB Atlas:
-   - Navigate to **Atlas Dashboard -> Clusters -> InsightLoop -> Backup**.
-   - Click **Take Snapshot Now**.
-   - Note the snapshot ID before proceeding.
+> **Important:** Both `DATABASE_URL_UNPOOLED` and `DATABASE_URL` must point to the intended target database because `apps/api/drizzle.config.ts` prefers `DATABASE_URL_UNPOOLED`. Use an admin/owner PostgreSQL role so the `audit_logs` trigger and `insightloop_app` privilege grants apply cleanly.
 
-### Step 2: Dry-Run Migration on Staging / Test Replica
-1. Seed the test database:
-   ```bash
-   pnpm tsx scripts/seed.ts mongodb://localhost:27017/InsightLoop_test
-   ```
-2. Execute migration script against test database:
-   ```bash
-   MONGODB_URI=mongodb://localhost:27017/InsightLoop_test node scripts/apply_indexes_additive.mjs
-   ```
-3. Run the complete automated test suite to confirm zero regressions:
-   ```bash
-   pnpm test
-   pnpm test:contracts
-   pnpm test:tenancy
-   ```
+```bash
+DATABASE_URL="$PROD_DATABASE_URL" DATABASE_URL_UNPOOLED="$PROD_DATABASE_URL_UNPOOLED" \
+  pnpm --filter @insightloop/api drizzle:migrate
+```
 
-### Step 3: Production Execution
-1. Set maintenance window or announce brief maintenance.
-2. Run migration script against production cluster:
-   ```bash
-   MONGODB_URI="$PROD_MONGODB_URI" MONGODB_DB_NAME="InsightLoop" node scripts/apply_indexes_additive.mjs
-   ```
-3. Deploy new application release on Render.
-4. Verify startup invariant logs:
-   ```bash
-   render logs --service insightloop-api | grep "Connected to MongoDB"
-   ```
+### Step 2: Run the Single-Company Data Transformation Script
 
-### Step 4: Verification & Smoke Test
-1. Query health endpoint:
-   ```bash
-   curl https://insightloop.onrender.com/health
-   # Expected response: {"status":"ok","service":"InsightLoop Node API"}
-   ```
-2. Execute smoke tests against production endpoints (`scripts/smoke_test.mjs`).
+Dry run first:
+```bash
+DATABASE_URL="$PROD_DATABASE_URL" \
+  npx tsx scripts/migration/single_company_transform.ts --dry-run --company-name "Shiv Shambhu Jute"
+```
+
+Execute transformation:
+```bash
+DATABASE_URL="$PROD_DATABASE_URL" \
+  npx tsx scripts/migration/single_company_transform.ts --company-name "Shiv Shambhu Jute"
+```
+
+### Step 3: Post-Migration Reconciliation Checks
+
+Verify every metric returned in the migration JSON report:
+- `primaryCompanyName` == `"Shiv Shambhu Jute"`
+- `rolesSeeded` == `["owner", "admin", "accountant", "worker"]`
+- `verification.unbalancedJournals` == `0`
+- `verification.billsCount`, `inventoryCount`, `workersCount`, `sequencesCount`, `whatsappConnectionsCount` match pre-migration baseline counts for Shiv Shambhu Jute
+- Verify Owner authentication via `/api/v1/auth/login` and `/api/v1/auth/setup/status` (`initialized: true`)
+- Verify WhatsApp connection status via `GET /api/v1/whatsapp/connection`
 
 ---
 
-## 4. Rollback Strategy
+## 4. Rollback Procedure
 
-If a migration fails or unexpected data errors occur:
-1. **Application Rollback**: Roll back the web service deployment on Render to the previous verified commit.
-2. **Database Snapshot Restore**:
-   - In MongoDB Atlas, select the pre-migration snapshot taken in Step 1.
-   - Choose **Restore Snapshot -> Restore to this cluster** (or restore to a new target cluster if forensic analysis is needed).
-3. **Verify Index Integrity**:
-   - Check index status in Atlas to ensure replica set synchronization.
+If validation fails or application rollback is required before accepting new governance records:
+
+1. **Revert Application Deployment** to the prior verified release.
+2. **Execute Additive Rollback Script** (drops only new `0005` governance tables/columns; preserves 100% of `bills`, `inventory_items`, `workers`, `financial_journal_entries`, `company_sequences`, and `whatsapp_*` tables):
+   ```bash
+   psql "$PROD_DATABASE_URL_UNPOOLED" -f apps/api/drizzle/rollback_0005_single_company_rbac_audit.sql
+   ```
+3. **Remove Drizzle Tracking Entry for `0005`**:
+   Inspect `drizzle.__drizzle_migrations` and delete only the `0005` row (`SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 3;`).
+4. **Full Database Restore (if needed)**: Restore pre-migration backup snapshot per [`docs/database/BACKUP_AND_RECOVERY.md`](file:///Users/krishnagoyal/Development/personal%20projects/Insightloop/docs/database/BACKUP_AND_RECOVERY.md).

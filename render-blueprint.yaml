@@ -19,7 +19,7 @@ services:
       - key: TRUST_PROXY
         value: 1
       - key: APP_TIME_ZONE
-        value: UTC
+        value: Asia/Kolkata
       - key: HTTP_REQUEST_TIMEOUT_MS
         value: 30000
       - key: DATABASE_URL
@@ -66,6 +66,14 @@ services:
         value: 900000
       - key: AUTH_RATE_LIMIT_MAX_ATTEMPTS
         value: 10
+      - key: AUTH_ALLOW_GOOGLE_LOGIN
+        value: false
+      - key: BOOTSTRAP_SETUP_TOKEN
+        sync: false
+      - key: AUTH_MAX_FAILED_ATTEMPTS
+        value: 5
+      - key: AUTH_LOCKOUT_MINUTES
+        value: 15
       - key: STORAGE_DRIVER
         value: postgres
       - key: S3_BUCKET_NAME

@@ -160,8 +160,8 @@
 | insightloop/bills/templates/bills/invoice.html | PORTED | apps/api/src/modules/bills/pdf.service.ts | apps/api/test/pdf_parity.test.ts#renders pakka standard bill and matches Django text content and rupee symbol | None |
 | insightloop/templates/base.html | SUPERSEDED | apps/web/src/App.tsx | Replaced by React Root component and layout router | None |
 | insightloop/templates/landing/home.html | SUPERSEDED | apps/web/src/features/landing/LandingPage.tsx | Replaced by React landing page component | None |
-| insightloop/templates/landing/login-signup.html | SUPERSEDED | apps/web/src/features/auth/LoginPage.tsx | Replaced by React authentication pages (LoginPage and SignupPage) | None |
-| insightloop/templates/landing/social_signup_company.html | SUPERSEDED | apps/web/src/features/auth/SignupPage.tsx | Replaced by React tenant onboarding workflow | None |
+| insightloop/templates/landing/login-signup.html | SUPERSEDED | apps/web/src/features/auth/LoginPage.tsx | Replaced by React authentication pages (`LoginPage` and private `SetupPage`) | None |
+| insightloop/templates/landing/social_signup_company.html | SUPERSEDED | apps/web/src/features/auth/SetupPage.tsx | Replaced by React private single-company setup workflow (`/setup`; `/signup` redirects to `/login`) | None |
 | insightloop/templates/dashboard/Dashboard.html | SUPERSEDED | apps/web/src/features/dashboard/DashboardPage.tsx | Replaced by React single-page dashboard component | None |
 | insightloop/templates/insights/InsightDetails.html | DEAD-CODE | N/A (Removed) | Insights UI view removed per user request | None |
 | insightloop/templates/misc/Billing.html | SUPERSEDED | apps/web/src/features/bills/BillManager.tsx | Replaced by React billing and invoice management component | None |

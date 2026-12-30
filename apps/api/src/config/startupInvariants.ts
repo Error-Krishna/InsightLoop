@@ -20,7 +20,19 @@ const KNOWN_INSECURE_SECRETS = new Set([
   'secret',
 ]);
 
-const REQUIRED_PG_TABLES = ['companies', 'users', 'bills', 'inventory_items', 'storage_objects'] as const;
+const REQUIRED_PG_TABLES = [
+  'companies',
+  'users',
+  'roles',
+  'user_roles',
+  'user_sessions',
+  'system_settings',
+  'audit_logs',
+  'approval_rules',
+  'bills',
+  'inventory_items',
+  'storage_objects',
+] as const;
 
 export function validateStartupEnvAndJwt(options?: {
   jwtSecret?: string;

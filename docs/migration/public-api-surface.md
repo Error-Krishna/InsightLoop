@@ -57,6 +57,9 @@ This document catalogs registered Express API routes that are not directly invok
 | `GET`  | `/api/v1/ledger/entries` | API Surface | Append-only financial journal entries list for accounting reconciliation. |
 | `GET`  | `/api/v1/ledger/reconcile` | API Surface | Ledger-to-bill-payment and worker pay_record reconciliation report. |
 | `POST` | `/api/v1/ledger/groups/:groupId/reverse` | API Surface | Owner/admin compensating reversal entry creation for a journal group. |
+| `POST` | `/api/v1/auth/signup` | Compatibility Guard | Legacy public signup endpoint returning 403 `PUBLIC_SIGNUP_DISABLED` in private single-company mode. |
+| `GET`  | `/api/v1/roles/permissions` | API Surface | RBAC permission matrix catalog endpoint used alongside `/roles/` management. |
+| `ALL`  | `/api/v1/audit-logs*` | Append-Only Guard | Method guard enforcing `405 Method Not Allowed` on any mutation attempt against immutable audit logs. |
 
 ## 5. Deprecated Server-Rendered Django Shadow Routes (`NEEDS-TRAFFIC-EVIDENCE`)
 These routes are registered in Express to monitor uncataloged legacy traffic. They set `X-InsightLoop-Shadow-Route: legacy-django-view` and respond with 404 JSON while logging access hits to Pino structured logs.

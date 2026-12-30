@@ -1,17 +1,15 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
+import PermissionGuard from "./components/PermissionGuard";
 import ErrorBoundary from "./components/ErrorBoundary";
 import DashboardLayout from "./features/dashboard/DashboardLayout";
 
-// Route-level code splitting: each page is only fetched when its route is
-// actually visited, instead of every page (charts, PDF/WhatsApp flows,
-// etc.) being bundled into one large initial JS file. recharts in
-// particular (used only by the Dashboard) is one of the heaviest
-// dependencies here, so keeping it out of the main bundle meaningfully
-// helps first-load time for everyone landing on, say, a bill page first.
 const LoginPage = lazy(() => import("./features/auth/LoginPage"));
-const SignupPage = lazy(() => import("./features/auth/SignupPage"));
+const SetupPage = lazy(() => import("./features/auth/SetupPage"));
+const ChangePasswordPage = lazy(() => import("./features/auth/ChangePasswordPage"));
+const ForgotPasswordPage = lazy(() => import("./features/auth/ForgotPasswordPage"));
+const ResetPasswordPage = lazy(() => import("./features/auth/ResetPasswordPage"));
 const KachaBillPage = lazy(() => import("./features/bills/KachaBillPage"));
 const PakkaBillPage = lazy(() => import("./features/bills/PakkaBillPage"));
 const OrderDetailPage = lazy(() => import("./features/bills/OrderDetailPage"));
@@ -29,6 +27,9 @@ const WhatsAppInboxPage = lazy(() => import("./features/whatsapp/WhatsAppInboxPa
 const AiNotebookPage = lazy(() => import("./features/notebook/AiNotebookPage"));
 const ApprovalsCenterPage = lazy(() => import("./features/approvals/ApprovalsCenterPage"));
 const WorkersPage = lazy(() => import("./features/workers/WorkersPage"));
+const UsersPage = lazy(() => import("./features/users/UsersPage"));
+const RolesPage = lazy(() => import("./features/roles/RolesPage"));
+const AuditLogsPage = lazy(() => import("./features/audit/AuditLogsPage"));
 
 function RouteFallback() {
   return (
@@ -45,27 +46,168 @@ export default function App() {
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/signup" element={<SignupPage />} />
+          <Route path="/setup" element={<SetupPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          {/* Public SaaS signup removed; redirect cleanly to private login */}
+          <Route path="/signup" element={<Navigate to="/login" replace />} />
 
           <Route element={<ProtectedRoute />}>
+            <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route element={<DashboardLayout />}>
-              <Route path="/dashboard" element={<DashboardPage />} />
-              <Route path="/bills/kacha" element={<KachaBillPage />} />
-              <Route path="/bills/pakka" element={<PakkaBillPage />} />
-              <Route path="/bills/order/:id" element={<OrderDetailPage />} />
-              <Route path="/inventory/finished" element={<FinishedInventoryPage />} />
-              <Route path="/inventory/semi-finished" element={<SemiFinishedInventoryPage />} />
-              <Route path="/inventory/raw" element={<RawInventoryPage />} />
-              <Route path="/inventory/warehouses" element={<WarehousesPage />} />
-              <Route path="/workers" element={<WorkersPage />} />
-              <Route path="/ai-assistant" element={<ChatPage />} />
+              <Route
+                path="/dashboard"
+                element={
+                  <PermissionGuard required="dashboard.view">
+                    <DashboardPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/bills/kacha"
+                element={
+                  <PermissionGuard required={["bills.view", "orders.view"]}>
+                    <KachaBillPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/bills/pakka"
+                element={
+                  <PermissionGuard required={["invoices.view", "orders.view"]}>
+                    <PakkaBillPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/bills/order/:id"
+                element={
+                  <PermissionGuard required={["bills.view", "invoices.view", "orders.view"]}>
+                    <OrderDetailPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/inventory/finished"
+                element={
+                  <PermissionGuard required="inventory.view">
+                    <FinishedInventoryPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/inventory/semi-finished"
+                element={
+                  <PermissionGuard required="inventory.view">
+                    <SemiFinishedInventoryPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/inventory/raw"
+                element={
+                  <PermissionGuard required="inventory.view">
+                    <RawInventoryPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/inventory/warehouses"
+                element={
+                  <PermissionGuard required={["warehouses.view", "inventory.view"]}>
+                    <WarehousesPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/workers"
+                element={
+                  <PermissionGuard required={["workers.view", "production.view"]}>
+                    <WorkersPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/ai-assistant"
+                element={
+                  <PermissionGuard required={["ai_notebook.view", "reports.view", "dashboard.view"]}>
+                    <ChatPage />
+                  </PermissionGuard>
+                }
+              />
               <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/whatsapp" element={<WhatsAppInboxPage />} />
-              <Route path="/whatsapp/:conversationId" element={<WhatsAppInboxPage />} />
-              <Route path="/ai-notebook" element={<AiNotebookPage />} />
-              <Route path="/approvals" element={<ApprovalsCenterPage />} />
-              <Route path="/settings/integrations/whatsapp" element={<WhatsAppSettingsPage />} />
+              <Route
+                path="/settings"
+                element={
+                  <PermissionGuard required={["settings.view", "company_profile.view"]}>
+                    <SettingsPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/whatsapp"
+                element={
+                  <PermissionGuard required="whatsapp.view">
+                    <WhatsAppInboxPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/whatsapp/:conversationId"
+                element={
+                  <PermissionGuard required="whatsapp.view">
+                    <WhatsAppInboxPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/ai-notebook"
+                element={
+                  <PermissionGuard required="ai_notebook.view">
+                    <AiNotebookPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/approvals"
+                element={
+                  <PermissionGuard required={["approvals.view", "business_actions.view"]}>
+                    <ApprovalsCenterPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/settings/integrations/whatsapp"
+                element={
+                  <PermissionGuard required="whatsapp.view">
+                    <WhatsAppSettingsPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/users"
+                element={
+                  <PermissionGuard required="users.view">
+                    <UsersPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/roles"
+                element={
+                  <PermissionGuard required="roles.view">
+                    <RolesPage />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/audit-logs"
+                element={
+                  <PermissionGuard required="audit_logs.view">
+                    <AuditLogsPage />
+                  </PermissionGuard>
+                }
+              />
             </Route>
           </Route>
 
